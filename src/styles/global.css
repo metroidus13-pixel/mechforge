@@ -512,3 +512,6 @@ small { font-size: 0.75em; opacity: 0.7; }
 .arena-pick button.on { border-color: var(--accent); color: var(--accent); background: rgba(255, 138, 42, 0.08); }
 .arena-pick button:disabled { cursor: default; }
 .ready-btn { font-size: 18px; padding: 12px; }
+
+/* duel builder */
+.duel-side .build-btn { width: 100%; margin: 10px 0 6px; }

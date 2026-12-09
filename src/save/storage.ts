@@ -2,7 +2,8 @@ import type { Loadout } from '../mech/types';
 import { DEFAULT_PLAYER_LOADOUT } from '../data/archetypes';
 import { hasPart, PARTS } from '../data/parts';
 import { hasWeapon, WEAPONS } from '../data/weapons';
-import { hasMod, MAX_LEVEL } from '../data/weaponMods';
+import { hasMod, MAX_LEVEL, WEAPON_MODS } from '../data/weaponMods';
+import { MISSIONS } from '../data/missions';
 import { validContract } from '../data/contracts';
 import { validDecal } from '../mech/decals';
 import type { MissionDef } from '../data/missions';
@@ -35,6 +36,9 @@ export interface Profile {
   bestTimes: Record<string, number>;
   duelWins: number;
   duelLosses: number;
+  /** Duel-only build, made in the duel garage with every non-boss item unlocked. Separate from the campaign frame. */
+  duelLoadout: Loadout | null;
+  duelDesigns: Loadout[];
   settings: Settings;
 }
 
@@ -87,6 +91,8 @@ export function defaultProfile(): Profile {
     bestTimes: {},
     duelWins: 0,
     duelLosses: 0,
+    duelLoadout: null,
+    duelDesigns: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -141,11 +147,56 @@ export function loadProfile(): Profile {
       bestTimes: Object.fromEntries(Object.entries(data.bestTimes ?? {}).filter(([k, v]) => typeof k === 'string' && typeof v === 'number' && isFinite(v) && v > 0)),
       duelWins: Number(data.duelWins) || 0,
       duelLosses: Number(data.duelLosses) || 0,
+      duelLoadout: validLoadout(data.duelLoadout) ? stripRare(data.duelLoadout) : null,
+      duelDesigns: Array.isArray(data.duelDesigns) ? data.duelDesigns.filter(validLoadout).map(stripRare).slice(0, MAX_DESIGNS) : [],
       settings: validSettings(data.settings),
     };
   } catch {
     return def;
   }
+}
+
+// ---- duel builds: everything unlocked except boss rewards ----
+
+const isRare = (id: string) => PARTS.some((p) => p.id === id && p.rare) || WEAPONS.some((w) => w.id === id && w.rare);
+
+/** Swap boss-reward parts for the stock part and drop boss-reward weapons, so a duel build stays legal. */
+export function stripRare(l: Loadout): Loadout {
+  const out = structuredClone(l);
+  for (const k of Object.keys(out.parts) as (keyof Loadout['parts'])[]) if (isRare(out.parts[k])) out.parts[k] = DEFAULT_PLAYER_LOADOUT.parts[k];
+  for (const k of Object.keys(out.weapons) as (keyof Loadout['weapons'])[]) {
+    const w = out.weapons[k];
+    if (w && isRare(w)) { out.weapons[k] = null; if (out.tuning) delete out.tuning[k]; }
+  }
+  return out;
+}
+
+/** Every weapon at Mk IV, the same for both pilots. */
+export const DUEL_LEVELS: Record<string, number> = Object.fromEntries(WEAPONS.map((w) => [w.id, MAX_LEVEL]));
+
+/** The build used in duels: the duel garage's frame, or a copy of the campaign frame until one is made. */
+export function duelLoadout(p: Profile): Loadout {
+  return { ...(p.duelLoadout ?? stripRare(p.loadout)), levels: DUEL_LEVELS };
+}
+
+/**
+ * A stand-in profile for the duel garage: every non-boss part, weapon and module owned, every tier open,
+ * every weapon at Mk IV. Only its loadout and designs are kept (see fromDuelSandbox).
+ */
+export function duelSandbox(p: Profile): Profile {
+  return {
+    ...p,
+    credits: 0,
+    completed: MISSIONS.map((m) => m.id),
+    owned: [...PARTS.filter((x) => !x.rare).map((x) => x.id), ...WEAPONS.filter((x) => !x.rare).map((x) => x.id), ...WEAPON_MODS.map((m) => m.id)],
+    weaponLevels: DUEL_LEVELS,
+    loadout: p.duelLoadout ?? stripRare(p.loadout),
+    designs: p.duelDesigns,
+  };
+}
+
+export function fromDuelSandbox(p: Profile, sandbox: Profile): Profile {
+  return { ...p, duelLoadout: stripRare(sandbox.loadout), duelDesigns: sandbox.designs.map(stripRare) };
 }
 
 /** Tier gating: tier 2 after one cleared operation, tier 3 after three, tier 4 after all five. */

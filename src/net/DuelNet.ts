@@ -82,8 +82,13 @@ export class DuelNet {
     this.statusListeners.forEach((f) => f());
   }
 
+  private meName = 'Pilot';
+  private meLoadout: (() => Loadout) | null = null;
+
   /** Register this browser's code with the broker so a friend can call it. */
   open(name: string, loadout: () => Loadout): void {
+    this.meName = name;
+    this.meLoadout = loadout;
     if (this.peer) return;
     // claude.ai previews (and some privacy setups) remove WebRTC entirely
     if (typeof RTCPeerConnection === 'undefined') {
@@ -103,7 +108,7 @@ export class DuelNet {
     peer.on('connection', (c) => {
       if (this.conn) { c.on('open', () => { c.send({ t: 'bye' }); c.close(); }); return; }
       this.isHost = true;
-      this.attach(c, name, loadout);
+      this.attach(c);
     });
     peer.on('disconnected', () => {
       // lost the broker (not the friend): retry a few times, then report
@@ -135,20 +140,23 @@ export class DuelNet {
   connect(friendCode: string, name: string, loadout: () => Loadout): void {
     const code = cleanCode(friendCode);
     if (!this.peer || code.length !== 6) return;
+    this.meName = name;
+    this.meLoadout = loadout;
     if (code === this.code) { this.setStatus(this.status, 'That is your own code. Enter your friend\'s code.'); return; }
     this.isHost = false;
     this.setStatus('connecting');
     const c = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
-    this.attach(c, name, loadout);
+    this.attach(c);
     // the broker reports unknown codes as a peer error; also give up after a while
     window.setTimeout(() => { if (this.status === 'connecting' && this.conn === c && !c.open) { this.conn = null; c.close(); this.setStatus('waiting', 'No answer from that code.'); } }, 12000);
   }
 
-  private attach(c: DataConnection, name: string, loadout: () => Loadout): void {
+  private attach(c: DataConnection): void {
     this.conn = c;
     c.on('open', () => {
       this.setStatus('connected');
-      this.send({ t: 'hello', v: PROTOCOL, name, loadout: loadout() });
+      // always the latest build: the lobby may have changed it since the code was opened
+      if (this.meLoadout) this.send({ t: 'hello', v: PROTOCOL, name: this.meName, loadout: this.meLoadout() });
     });
     c.on('data', (d) => {
       const m = d as NetMsg;
@@ -185,6 +193,8 @@ export class DuelNet {
 
   /** Re-send our build (after switching designs in the lobby). */
   updateLoadout(name: string, loadout: Loadout): void {
+    this.meName = name;
+    this.meLoadout = () => loadout;
     this.send({ t: 'hello', v: PROTOCOL, name, loadout });
   }
 

@@ -3,7 +3,7 @@ import { MainMenu } from './ui/MainMenu';
 import { BattleView } from './ui/BattleView';
 import { ResultScreen } from './ui/ResultScreen';
 import { Garage } from './ui/Garage';
-import { loadProfile, saveProfile, defaultProfile, battleLoadout, type Profile } from './save/storage';
+import { loadProfile, saveProfile, defaultProfile, battleLoadout, duelLoadout, type Profile } from './save/storage';
 import type { MissionDef } from './data/missions';
 import type { BattleResult } from './game/Battle';
 import { audio } from './engine/AudioEngine';
@@ -74,7 +74,7 @@ export default function App() {
         key={screen.run}
         duel={duel}
         mission={mission}
-        loadout={battleLoadout(profile)}
+        loadout={duel ? duelLoadout(profile) : battleLoadout(profile)}
         settings={profile.settings}
         onFinish={(r) => (duel ? finishDuel(r, duel.remoteName) : finish(mission, r))}
         onQuit={() => {
@@ -103,7 +103,7 @@ export default function App() {
         net={duelNet()}
         profile={profile}
         onStart={startDuel}
-        onSelectDesign={(l) => setProfile((p) => ({ ...p, loadout: l }))}
+        onProfile={setProfile}
         onExit={() => setScreen({ id: 'menu' })}
       />
     );

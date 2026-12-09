@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { DuelNet } from '../net/DuelNet';
 import { cleanCode } from '../net/DuelNet';
 import { ARENA_NAMES, type ArenaId } from '../data/missions';
-import { battleLoadout, validLoadout, type Profile } from '../save/storage';
+import { duelLoadout, duelSandbox, fromDuelSandbox, stripRare, validLoadout, type Profile } from '../save/storage';
+import { Garage } from './Garage';
 import { computeMechStats } from '../mech/stats';
 import type { Loadout } from '../mech/types';
 import { MechPreview } from './MechPreview';
@@ -15,13 +16,13 @@ interface Props {
   net: DuelNet;
   profile: Profile;
   onStart: (arena: ArenaId, remoteName: string, remoteLoadout: Loadout, host: boolean) => void;
-  onSelectDesign: (l: Loadout) => void;
+  onProfile: (p: Profile) => void;
   onExit: () => void;
 }
 
 const ARENAS: ArenaId[] = ['industrial', 'industrial_night', 'mesa'];
 
-export function DuelLobby({ net, profile, onStart, onSelectDesign, onExit }: Props) {
+export function DuelLobby({ net, profile, onStart, onProfile, onExit }: Props) {
   // re-render on any link status change
   const version = useSyncExternalStore(
     (cb) => net.onStatus(cb),
@@ -32,22 +33,25 @@ export function DuelLobby({ net, profile, onStart, onSelectDesign, onExit }: Pro
   const [ready, setReady] = useState(false);
   const [remoteReady, setRemoteReady] = useState(false);
   const [copied, setCopied] = useState(false);
-  const mine = useMemo(() => battleLoadout(profile), [profile]);
+  // first visit: start in the duel builder so each pilot designs a duel frame before linking up
+  const [building, setBuilding] = useState(() => !profile.duelLoadout);
+  const mine = useMemo(() => duelLoadout(profile), [profile]);
+  const myName = mine.name || 'Pilot';
   const myIssues = useMemo(() => computeMechStats(mine).issues, [mine]);
   const remote = net.remoteLoadout && validLoadout(structuredClone(net.remoteLoadout)) ? net.remoteLoadout : null;
   void version;
 
   // open our code with the broker
   useEffect(() => {
-    net.open(profile.loadout.name || 'Pilot', () => battleLoadout(profile));
+    net.open(myName, () => mine);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // keep the opponent up to date with our build
   useEffect(() => {
-    if (net.connected) net.updateLoadout(profile.loadout.name || 'Pilot', mine);
+    net.updateLoadout(myName, mine); // sends it if linked, and is what we send on the next link
     setReady(false);
-  }, [mine, net, profile.loadout.name]);
+  }, [mine, net, myName]);
 
   useEffect(() => {
     const off = net.onMessage((m) => {
@@ -84,6 +88,17 @@ export function DuelLobby({ net, profile, onStart, onSelectDesign, onExit }: Pro
     net.send({ t: 'ready', ready: false });
   };
 
+  if (building) {
+    return (
+      <Garage
+        sandbox
+        profile={duelSandbox(profile)}
+        onChange={(s) => onProfile(fromDuelSandbox(profile, s))}
+        onExit={() => { setBuilding(false); setReady(false); net.send({ t: 'ready', ready: false }); }}
+      />
+    );
+  }
+
   return (
     <div className="duel-root">
       <header className="menu-header">
@@ -101,19 +116,23 @@ export function DuelLobby({ net, profile, onStart, onSelectDesign, onExit }: Pro
       <main className="duel-main">
         <section className="panel duel-side">
           <div className="panel-head"><span>YOUR FRAME</span>{ready && <span className="ready-tag">READY</span>}</div>
-          <div className="duel-name">{profile.loadout.name}</div>
+          <div className="duel-name">{mine.name}</div>
           <div className="duel-preview"><MechPreview loadout={mine} /></div>
-          {profile.designs.length > 0 && (
+          <button className="btn primary build-btn" onClick={() => { audio.resume(); audio.play('ui'); setReady(false); net.send({ t: 'ready', ready: false }); setBuilding(true); }}>
+            ⚙ BUILD DUEL MECH
+          </button>
+          <div className="dim small-note">Duel garage: every part, weapon and module unlocked except boss rewards; all weapons at Mk IV. Your campaign mech is not changed.</div>
+          {profile.duelDesigns.length > 0 && (
             <div className="hangar-strip">
-              <span className="hs-label">HANGAR</span>
-              {profile.designs.map((d) => (
-                <button key={d.name} className={`hs-chip ${d.name === profile.loadout.name ? 'on' : ''}`} onClick={() => onSelectDesign(structuredClone(d))}>
+              <span className="hs-label">DUEL HANGAR</span>
+              {profile.duelDesigns.map((d) => (
+                <button key={d.name} className={`hs-chip ${d.name === mine.name ? 'on' : ''}`} onClick={() => onProfile({ ...profile, duelLoadout: stripRare(d) })}>
                   <i style={{ background: d.paint.primary, borderColor: d.paint.glow }} />{d.name}
                 </button>
               ))}
             </div>
           )}
-          {myIssues.length > 0 && <div className="issues">Your build has problems ({myIssues[0]}). Fix it in the garage first.</div>}
+          {myIssues.length > 0 && <div className="issues">Your build has problems ({myIssues[0]}). Fix it in the duel builder first.</div>}
         </section>
 
         <section className="panel duel-center">
@@ -133,9 +152,9 @@ export function DuelLobby({ net, profile, onStart, onSelectDesign, onExit }: Pro
               <span>OR ENTER YOUR FRIEND'S CODE</span>
               <div className="join-row">
                 <input className="mono" value={friend} maxLength={6} placeholder="ABC123" onChange={(e) => setFriend(cleanCode(e.target.value))}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && friend.length === 6) net.connect(friend, profile.loadout.name || 'Pilot', () => battleLoadout(profile)); }} />
+                  onKeyDown={(e) => { if (e.key === 'Enter' && friend.length === 6) net.connect(friend, myName, () => mine); }} />
                 <button className="btn primary" disabled={friend.length !== 6 || net.status !== 'waiting'}
-                  onClick={() => { audio.resume(); audio.play('ui'); net.connect(friend, profile.loadout.name || 'Pilot', () => battleLoadout(profile)); }}>
+                  onClick={() => { audio.resume(); audio.play('ui'); net.connect(friend, myName, () => mine); }}>
                   LINK UP
                 </button>
               </div>

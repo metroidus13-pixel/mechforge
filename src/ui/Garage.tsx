@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { PARTS, getPart } from '../data/parts';
 import { WEAPONS, getWeapon, weaponDps, weaponFitsMount } from '../data/weapons';
 import { computeMechStats, type MechStats } from '../mech/stats';
@@ -76,10 +76,19 @@ interface Props {
   profile: Profile;
   onChange: (p: Profile) => void;
   onExit: () => void;
+  /** Duel builder mode: the profile is a stand-in with every non-boss item unlocked. */
+  sandbox?: boolean;
 }
 
 /** Garage: modular construction, armory/shop, paint, saved designs and live telemetry. */
-export function Garage({ profile, onChange, onExit }: Props) {
+/** True in the duel builder: everything is free and unlocked, so prices, selling and filters are hidden. */
+const SandboxCtx = createContext(false);
+
+export function Garage(props: Props) {
+  return <SandboxCtx.Provider value={!!props.sandbox}><GarageInner {...props} /></SandboxCtx.Provider>;
+}
+
+function GarageInner({ profile, onChange, onExit, sandbox }: Props) {
   const [sel, setSel] = useState<Sel>({ kind: 'part', slot: 'torso' });
   const [hover, setHover] = useState<Loadout | null>(null);
   const [initial] = useState<Loadout>(() => structuredClone(profile.loadout));
@@ -160,15 +169,21 @@ export function Garage({ profile, onChange, onExit }: Props) {
         <div className="logo">
           <span className="logo-mark">◢◤</span>
           <span className="logo-text">MECH<b>FORGE</b></span>
-          <span className="logo-sub">ENGINEERING BAY</span>
+          <span className="logo-sub">{sandbox ? 'DUEL BUILDER' : 'ENGINEERING BAY'}</span>
         </div>
         <div className="name-field">
           <span>DESIGNATION</span>
           <input value={loadout.name} maxLength={24} onChange={(e) => setLoadout({ ...loadout, name: e.target.value })} />
         </div>
         <div className="header-stats">
-          <div><span>CREDITS</span><b className="mono credits">₵ {profile.credits.toLocaleString()}</b></div>
-          <div><span>FRAME VALUE</span><b className="mono">₵ {stats.cost.toLocaleString()}</b></div>
+          {sandbox ? (
+            <div><span>DUEL RULES</span><b className="mono">ALL UNLOCKED · MK IV</b></div>
+          ) : (
+            <>
+              <div><span>CREDITS</span><b className="mono credits">₵ {profile.credits.toLocaleString()}</b></div>
+              <div><span>FRAME VALUE</span><b className="mono">₵ {stats.cost.toLocaleString()}</b></div>
+            </>
+          )}
           <button className="btn small" onClick={() => { click(); setLoadout(structuredClone(initial)); }}>REVERT</button>
           <button className="btn small primary" onClick={() => { click(); onExit(); }}>DONE</button>
         </div>
@@ -359,6 +374,8 @@ export function Garage({ profile, onChange, onExit }: Props) {
 }
 
 function Price({ id, price, profile, unlocked, req, rare }: { id: string; price: number; profile: Profile; unlocked: boolean; req: number; rare?: boolean }) {
+  const sandbox = useContext(SandboxCtx);
+  if (sandbox) return rare ? <span className="tag rare">BOSS ONLY · NOT IN DUELS</span> : <span className="tag owned">UNLOCKED</span>;
   if (profile.owned.includes(id)) return <span className={`tag owned ${rare ? 'rare' : ''}`}>{rare ? 'RARE · OWNED' : 'OWNED'}</span>;
   if (rare) return <span className="tag rare">BOSS REWARD</span>;
   if (!unlocked) return <span className="tag locked">LOCKED · CLEAR {req}</span>;
@@ -379,6 +396,7 @@ function EmblemIcon({ id }: { id: EmblemId }) {
 }
 
 function SellLine({ id, price, usedBy, onSell }: { id: string; price: number; usedBy: (id: string) => string | null; onSell: (id: string) => void }) {
+  if (useContext(SandboxCtx)) return null;
   const why = usedBy(id);
   const refund = Math.round(price * SELL_RATIO);
   return (
@@ -399,6 +417,7 @@ function passes(f: Filter, id: string, price: number, unlocked: boolean, p: Prof
   return true;
 }
 function FilterBar({ filter, setFilter, shown, total }: { filter: Filter; setFilter: (f: Filter) => void; shown: number; total: number }) {
+  if (useContext(SandboxCtx)) return null;
   return (
     <div className="filter-bar">
       {(['all', 'owned', 'afford'] as Filter[]).map((f) => (
@@ -549,6 +568,7 @@ function TuningPanel({ slot, loadout, profile, onHover, onTune, onUpgrade }: {
   onTune: (t: WeaponTuning, buy?: WeaponModDef) => void;
   onUpgrade: (wid: string, cost: number) => void;
 }) {
+  const sandbox = useContext(SandboxCtx);
   const wid = loadout.weapons[slot]!;
   const base = getWeapon(wid);
   const tuning = loadout.tuning?.[slot] ?? {};
@@ -630,7 +650,7 @@ function TuningPanel({ slot, loadout, profile, onHover, onTune, onUpgrade }: {
                       onMouseEnter={() => hov({ ...tuning, [ms]: m.id })} onMouseLeave={() => hov(null)}
                       onClick={() => { if (!can || installed === m.id) return; onTune({ ...tuning, [ms]: m.id }, owned ? undefined : m); }}>
                       <b>{m.name}</b>
-                      {owned ? <span className="tag owned">OWNED</span> : <span className={`tag price ${!can ? 'short' : ''}`}>₵ {m.price.toLocaleString()}</span>}
+                      {owned ? <span className="tag owned">{sandbox ? 'UNLOCKED' : 'OWNED'}</span> : <span className={`tag price ${!can ? 'short' : ''}`}>₵ {m.price.toLocaleString()}</span>}
                       <span className="mod-desc">{m.description}</span>
                     </button>
                   );
@@ -640,7 +660,7 @@ function TuningPanel({ slot, loadout, profile, onHover, onTune, onUpgrade }: {
           </div>
         );
       })}
-      <div className="dim small-note">Purchased modules are reusable on any compatible weapon.</div>
+      {!sandbox && <div className="dim small-note">Purchased modules are reusable on any compatible weapon.</div>}
     </div>
   );
 }
