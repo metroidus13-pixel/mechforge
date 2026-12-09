@@ -1,0 +1,112 @@
+import { ARCHETYPES } from '../data/archetypes';
+import { getPart, hasPart } from '../data/parts';
+import { getWeapon, hasWeapon } from '../data/weapons';
+import type { MissionDef } from '../data/missions';
+import { RANK_PAY_BONUS, REPAIR_CAP, REPAIR_PER_DAMAGE, SALVAGE_CHANCE, rankIndex, xpForBattle } from '../data/progression';
+import { generateContract } from '../data/contracts';
+import type { Profile } from '../save/storage';
+import type { BattleResult } from './Battle';
+
+export interface Settlement {
+  gross: number;
+  rankBonus: number;
+  repair: number;
+  repairCovered: boolean;
+  net: number;
+  xp: number;
+  rankBefore: number;
+  rankAfter: number;
+  salvage: { id: string; name: string }[];
+  newBest: boolean;
+  firstClear: boolean;
+  /** Rare part won from a boss (or bonus credits if already owned). */
+  bossReward: { id: string; name: string; duplicateCredits: number } | null;
+}
+
+/** Credits paid instead when a boss's rare part is already owned. */
+export const BOSS_DUPLICATE_CREDITS = 6000;
+
+function isRare(id: string): boolean {
+  return (hasPart(id) && !!getPart(id).rare) || (hasWeapon(id) && !!getWeapon(id).rare);
+}
+
+export function itemName(id: string): string {
+  return hasPart(id) ? getPart(id).name : hasWeapon(id) ? getWeapon(id).name : id;
+}
+
+export function itemPrice(id: string): number {
+  return hasPart(id) ? getPart(id).price : hasWeapon(id) ? getWeapon(id).price : 0;
+}
+
+/** Roll salvage from destroyed enemies: unowned, purchasable parts and weapons they carried. */
+function rollSalvage(result: BattleResult, mission: MissionDef, owned: Set<string>): string[] {
+  if (!result.victory) return [];
+  const chance = SALVAGE_CHANCE * (mission.modifier === 'salvage' ? 2 : 1);
+  const got: string[] = [];
+  for (const arch of result.killed) {
+    if (Math.random() >= chance) continue;
+    const l = ARCHETYPES[arch].loadout;
+    const ids = [...Object.values(l.parts), ...Object.values(l.weapons).filter((w): w is string => !!w)];
+    const candidates = ids.filter((id) => !owned.has(id) && !got.includes(id) && itemPrice(id) > 0 && !isRare(id));
+    if (!candidates.length) continue;
+    got.push(candidates[Math.floor(Math.random() * candidates.length)]);
+  }
+  return got;
+}
+
+/**
+ * Apply a finished battle to the profile: pay (with rank bonus), repair bill, xp, salvage,
+ * records, campaign progress and the bounty board.
+ */
+export function settleBattle(p: Profile, mission: MissionDef, result: BattleResult): { profile: Profile; settlement: Settlement } {
+  const rankBefore = rankIndex(p.xp);
+  const gross = result.credits;
+  const rankBonus = Math.round(gross * rankBefore * RANK_PAY_BONUS);
+  const repairCovered = mission.modifier === 'covered';
+  const rawRepair = Math.round(result.damageTaken * REPAIR_PER_DAMAGE);
+  const repair = repairCovered ? 0 : Math.min(rawRepair, Math.round((gross + rankBonus) * REPAIR_CAP));
+  // a destroyed boss always yields its rare part (or credits if you already have it)
+  let bossReward: Settlement['bossReward'] = null;
+  if (result.victory) {
+    for (const arch of result.killed) {
+      const b = ARCHETYPES[arch].boss;
+      if (!b) continue;
+      const dup = p.owned.includes(b.reward);
+      bossReward = { id: b.reward, name: itemName(b.reward), duplicateCredits: dup ? BOSS_DUPLICATE_CREDITS : 0 };
+    }
+  }
+  const net = gross + rankBonus - repair + (bossReward?.duplicateCredits ?? 0);
+  const xp = xpForBattle(result.victory, result.kills, mission.difficulty);
+  const salvage = rollSalvage(result, mission, new Set(p.owned));
+  const prevBest = p.bestTimes[mission.id];
+  const newBest = result.victory && !mission.contract && (prevBest === undefined || result.time < prevBest);
+  const firstClear = result.victory && !mission.contract && !p.completed.includes(mission.id);
+  const completed = firstClear ? [...p.completed, mission.id] : p.completed;
+  const newXp = p.xp + xp;
+
+  // a won contract leaves the board and a fresh one takes its place
+  let contracts = p.contracts;
+  if (mission.contract && result.victory) {
+    contracts = p.contracts.map((c) => (c.id === mission.id ? generateContract(completed.length, rankIndex(newXp)) : c));
+  }
+
+  const profile: Profile = {
+    ...p,
+    credits: p.credits + net,
+    wins: p.wins + (result.victory ? 1 : 0),
+    losses: p.losses + (result.victory ? 0 : 1),
+    kills: p.kills + result.kills,
+    completed,
+    xp: newXp,
+    owned: [...p.owned, ...salvage, ...(bossReward && !bossReward.duplicateCredits ? [bossReward.id] : [])],
+    contracts,
+    bestTimes: newBest ? { ...p.bestTimes, [mission.id]: Math.round(result.time * 10) / 10 } : p.bestTimes,
+  };
+  return {
+    profile,
+    settlement: {
+      gross, rankBonus, repair, repairCovered, net, xp, rankBefore, rankAfter: rankIndex(newXp),
+      salvage: salvage.map((id) => ({ id, name: itemName(id) })), newBest, firstClear, bossReward,
+    },
+  };
+}

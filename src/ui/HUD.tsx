@@ -1,0 +1,142 @@
+import type { HudState, HudWeapon } from '../game/hudStore';
+
+const CAT_ICON: Record<string, string> = {
+  machinegun: 'MG', autocannon: 'AC', shotgun: 'SG', sniper: 'RL', energyRifle: 'ER', laser: 'LZ',
+  missile: 'MS', rocket: 'RP', artillery: 'HA', melee: 'ML',
+};
+
+function Bar({ value, max, cls, label, warn }: { value: number; max: number; cls: string; label: string; warn?: boolean }) {
+  const pct = Math.max(0, Math.min(1, value / Math.max(1, max))) * 100;
+  return (
+    <div className={`hud-bar ${cls} ${warn ? 'warn' : ''}`}>
+      <div className="hud-bar-label">
+        <span>{label}</span>
+        <span className="mono">{Math.round(value)}<small>/{Math.round(max)}</small></span>
+      </div>
+      <div className="hud-bar-track">
+        <div className="hud-bar-fill" style={{ width: `${pct}%` }} />
+        <div className="hud-bar-ticks" />
+      </div>
+    </div>
+  );
+}
+
+function WeaponRow({ w }: { w: HudWeapon }) {
+  const status = w.reloading ? 'RELOADING' : w.magazine > 0 ? `${w.ammo}/${w.magazine}` : w.energy > 0 ? `${w.energy} EN` : 'READY';
+  return (
+    <div className={`hud-weapon ${w.reloading ? 'reloading' : ''} ${w.readiness >= 1 && !w.reloading ? 'ready' : ''}`}>
+      <div className="hw-key">{w.group}</div>
+      <div className="hw-icon">{CAT_ICON[w.category]}</div>
+      <div className="hw-body">
+        <div className="hw-name">{w.name} <span className="hw-mk">{['Mk I', 'Mk II', 'Mk III', 'Mk IV'][w.level]}{w.mods ? ` · ${w.mods} mod${w.mods > 1 ? 's' : ''}` : ''}</span></div>
+        <div className="hw-track"><div className="hw-fill" style={{ width: `${Math.min(1, w.readiness) * 100}%` }} /></div>
+      </div>
+      <div className={`hw-status mono ${w.inRange ? 'in-range' : 'out-range'}`}>
+        {status}
+        <small>{w.range}m</small>
+      </div>
+    </div>
+  );
+}
+
+export function HUD({ s }: { s: HudState }) {
+  const heatPct = s.heat / s.heatMax;
+  const struct = s.structure / s.structureMax;
+  const mm = Math.floor(s.time / 60), ss = Math.floor(s.time % 60).toString().padStart(2, '0');
+  return (
+    <div className="hud">
+      <div className={`damage-vignette ${struct < 0.3 ? 'critical' : ''}`} />
+      {/* crosshair */}
+      <div className={`crosshair ${s.overheated ? 'overheated' : ''}`}>
+        <div className="ch-ring" />
+        <div className="ch-dot" />
+        <div className="ch-range mono">{s.aimDistance >= 900 ? '---' : `${Math.round(s.aimDistance)}m`}</div>
+        <svg className="ch-heat" viewBox="0 0 100 100">
+          <path d="M 18 70 A 38 38 0 0 1 18 30" className="arc-bg" />
+          <path d="M 18 70 A 38 38 0 0 1 18 30" className="arc-fill" style={{ strokeDasharray: `${heatPct * 52} 100` }} />
+          <path d="M 82 30 A 38 38 0 0 1 82 70" className="arc-bg" />
+          <path d="M 82 70 A 38 38 0 0 0 82 30" className="arc-en" style={{ strokeDasharray: `${(s.energy / s.energyMax) * 52} 100` }} />
+        </svg>
+      </div>
+
+      {/* top bar */}
+      <div className="hud-top">
+        <div className="ht-block">
+          <span className="ht-label">OPERATION</span>
+          <span className="ht-value">{s.missionName}</span>
+        </div>
+        <div className="ht-block center">
+          <span className="ht-label">HOSTILES</span>
+          <span className="ht-value big">{s.enemiesLeft}<small>/{s.enemiesTotal}</small></span>
+        </div>
+        <div className="ht-block right">
+          <span className="ht-label">MISSION TIME</span>
+          <span className="ht-value mono">{mm}:{ss}</span>
+        </div>
+      </div>
+
+      {s.boss && (
+        <div className={`hud-boss ${s.boss.shielded ? 'shielded' : ''}`}>
+          <div className="hb-name"><b>{s.boss.name}</b><span>{s.boss.title}</span>{s.boss.shielded && <em>SHIELDED</em>}</div>
+          <div className="hb-track">
+            <div className="hb-armor" style={{ width: `${(s.boss.armor / Math.max(1, s.boss.armorMax)) * 100}%` }} />
+            <div className="hb-fill" style={{ width: `${(s.boss.structure / Math.max(1, s.boss.structureMax)) * 100}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* messages */}
+      <div className="hud-messages">
+        {s.messages.map((m) => (
+          <div key={m.id} className={`hud-msg ${m.kind}`}>{m.text}</div>
+        ))}
+      </div>
+
+      {/* frame status */}
+      <div className="hud-panel hud-status">
+        <div className="panel-title"><span>{s.mechName}</span><span className="mono dim">{Math.round(s.speed)} km/h</span></div>
+        <Bar value={s.armor} max={s.armorMax} cls="armor" label="ARMOUR" />
+        <Bar value={s.structure} max={s.structureMax} cls="structure" label="STRUCTURE" warn={struct < 0.3} />
+        <Bar value={s.energy} max={s.energyMax} cls="energy" label="ENERGY" />
+        <Bar value={s.heat} max={s.heatMax} cls={`heat ${s.overheated ? 'over' : heatPct > 0.75 ? 'hot' : ''}`} label={s.overheated ? 'OVERHEAT — WEAPONS LOCKED' : 'HEAT'} />
+        <div className="status-flags">
+          <span className={s.boosting ? 'on' : ''}>BOOST</span>
+          <span className={s.airborne ? 'on' : ''}>{s.mobility === 'jump' ? 'JUMP JET' : 'EVADE'}</span>
+          <span className={s.overheated ? 'on warn' : ''}>COOLING</span>
+        </div>
+      </div>
+
+      {/* weapons */}
+      <div className="hud-panel hud-weapons">
+        <div className="panel-title"><span>WEAPON SYSTEMS</span><span className="dim">R · RELOAD</span></div>
+        {s.weapons.map((w) => <WeaponRow key={w.slot} w={w} />)}
+      </div>
+
+      {/* target */}
+      {s.target && (
+        <div className="hud-panel hud-target">
+          <div className="panel-title"><span>TARGET</span><span className="dim">TAB · CYCLE</span></div>
+          <div className="tg-name">{s.target.name}</div>
+          <div className="tg-meta mono">
+            <span>{s.target.archetype.toUpperCase()}</span>
+            <span>{Math.round(s.target.distance)}m</span>
+            <span className="tg-ai">{s.target.ai.toUpperCase()}</span>
+          </div>
+          <Bar value={s.target.armor} max={s.target.armorMax} cls="armor small" label="ARMOUR" />
+          <Bar value={s.target.structure} max={s.target.structureMax} cls="structure small" label="STRUCTURE" />
+          <div className={`tg-lock ${s.target.lockProgress >= 1 ? 'locked' : ''}`}>
+            <div style={{ width: `${s.target.lockProgress * 100}%` }} />
+            <span>{s.target.lockProgress >= 1 ? 'MISSILE LOCK' : 'ACQUIRING LOCK'}</span>
+          </div>
+        </div>
+      )}
+
+      <div className="hud-controls">
+        <span><b>WASD</b> move</span><span><b>MOUSE</b> aim</span><span><b>LMB</b> primary</span><span><b>RMB</b> secondary</span>
+        <span><b>SHIFT</b> boost</span><span><b>SPACE</b> {s.mobility === 'jump' ? 'jump' : 'evade'}</span><span><b>R</b> reload</span>
+        <span><b>TAB</b> target</span><span><b>WHEEL</b> zoom</span><span><b>ESC</b> pause</span>
+        <span className="dim">{s.fps} fps</span>
+      </div>
+    </div>
+  );
+}

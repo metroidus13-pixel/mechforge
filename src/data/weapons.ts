@@ -1,0 +1,118 @@
+import type { WeaponDef, WeaponMount } from '../mech/types';
+
+// Weapon balance data. Every number here feeds directly into combat.
+
+export const WEAPONS: WeaponDef[] = [
+  {
+    id: 'mg_chatter', category: 'machinegun', name: 'HMG-7 Chatter', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    mount: 'arm', size: 1, weight: 4, damage: 7, fireRate: 11, range: 130, accuracy: 0.86, projectileSpeed: 430,
+    magazine: 110, reloadTime: 3.0, heat: 0.75, energy: 0, projectile: 'bullet', color: '#ffc46b',
+    description: 'High rate of fire, low damage per round. Shreds armour at close range.',
+  },
+  {
+    id: 'mg_sentry', category: 'machinegun', name: 'SMG-24 Sentry Pod', maker: 'Orrin Armaments', tier: 1, price: 2800,
+    mount: 'shoulder', size: 1, weight: 3, damage: 5, fireRate: 9, range: 110, accuracy: 0.8, projectileSpeed: 400,
+    magazine: 90, reloadTime: 3.2, heat: 0.6, energy: 0, projectile: 'bullet', color: '#ffd28a',
+    description: 'Shoulder-mounted suppression gun.',
+  },
+  {
+    id: 'ac_breaker', category: 'autocannon', name: 'AC-30 Breaker', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    mount: 'arm', size: 2, weight: 8, damage: 26, fireRate: 3.2, range: 210, accuracy: 0.92, projectileSpeed: 340,
+    magazine: 24, reloadTime: 3.4, heat: 2.8, energy: 0, projectile: 'shell', splash: 1.8, color: '#ffae4a',
+    description: 'Explosive cannon rounds with small blast radius.',
+  },
+  {
+    id: 'ac_hammer', category: 'autocannon', name: 'AC-50 Sledge', maker: 'Kessler Heavy Industries', tier: 2, price: 7400,
+    mount: 'any', size: 3, weight: 13, damage: 44, fireRate: 2.2, range: 230, accuracy: 0.9, projectileSpeed: 320,
+    magazine: 16, reloadTime: 4.0, heat: 4.5, energy: 0, projectile: 'shell', splash: 2.6, color: '#ff9a3a',
+    description: 'Heavy-calibre autocannon. Punishing sustained fire.',
+  },
+  {
+    id: 'sg_thunder', category: 'shotgun', name: 'SG-12 Thunderclap', maker: 'Kessler Heavy Industries', tier: 1, price: 3200,
+    mount: 'arm', size: 2, weight: 7, damage: 10, pellets: 10, fireRate: 1.3, range: 45, accuracy: 0.6, projectileSpeed: 320,
+    magazine: 6, reloadTime: 3.0, heat: 4, energy: 0, projectile: 'pellet', color: '#ffcf7a',
+    description: 'Devastating close-range spread.',
+  },
+  {
+    id: 'sn_longbow', category: 'sniper', name: 'LR-90 Longbow', maker: 'Orrin Armaments', tier: 2, price: 6800,
+    mount: 'arm', size: 2, weight: 9, damage: 125, fireRate: 0.55, range: 460, accuracy: 0.995, projectileSpeed: 1150,
+    magazine: 5, reloadTime: 4.0, heat: 10, energy: 0, projectile: 'slug', color: '#bfe8ff',
+    description: 'Long-range precision railgun. One shot, one decision.',
+  },
+  {
+    id: 'er_lancet', category: 'energyRifle', name: 'ER-4 Lancet', maker: 'Seraph Systems', tier: 1, price: 3800,
+    mount: 'arm', size: 1, weight: 5, damage: 22, fireRate: 3.0, range: 230, accuracy: 0.94, projectileSpeed: 240,
+    magazine: 0, reloadTime: 0, heat: 2.6, energy: 8, projectile: 'bolt', color: '#5ff2ff',
+    description: 'Plasma bolts powered by the mech reactor. No ammunition.',
+  },
+  {
+    id: 'er_ion', category: 'energyRifle', name: 'ER-12 Ion Repeater', maker: 'Seraph Systems', tier: 3, price: 9200,
+    mount: 'arm', size: 2, weight: 7, damage: 18, fireRate: 6.0, range: 200, accuracy: 0.9, projectileSpeed: 260,
+    magazine: 0, reloadTime: 0, heat: 2.0, energy: 6, projectile: 'bolt', color: '#9b7bff',
+    description: 'Rapid ion bolts. Energy hungry.',
+  },
+  {
+    id: 'lz_sunspear', category: 'laser', name: 'LX-9 Sunspear', maker: 'Seraph Systems', tier: 2, price: 8600,
+    mount: 'any', size: 3, weight: 11, damage: 90, fireRate: 0.75, range: 320, accuracy: 1, projectileSpeed: 0,
+    magazine: 0, reloadTime: 0, heat: 15, energy: 30, projectile: 'beam', color: '#ff4a6e',
+    description: 'Instant-hit heavy laser. Massive heat and energy cost.',
+  },
+  {
+    id: 'ms_hornet', category: 'missile', name: 'MS-6 Hornet Swarm', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    mount: 'shoulder', size: 2, weight: 7, damage: 20, burst: 6, fireRate: 0.45, range: 320, accuracy: 0.85,
+    projectileSpeed: 80, homing: 2.6, splash: 3, magazine: 4, reloadTime: 5.5, heat: 5, energy: 0, projectile: 'missile',
+    color: '#ffe7b0', description: 'Six-missile salvo. Homes on a Tab-locked target.',
+  },
+  {
+    id: 'rp_hail', category: 'rocket', name: 'RP-16 Hailstorm', maker: 'Kessler Heavy Industries', tier: 1, price: 2600,
+    mount: 'shoulder', size: 2, weight: 6, damage: 24, burst: 8, fireRate: 0.5, range: 220, accuracy: 0.8,
+    projectileSpeed: 120, splash: 3.5, magazine: 3, reloadTime: 5.0, heat: 6, energy: 0, projectile: 'rocket',
+    color: '#ffb36b', description: 'Dumb-fire rocket barrage. Saturates an area.',
+  },
+  {
+    id: 'ha_quake', category: 'artillery', name: 'HA-155 Quake', maker: 'Kessler Heavy Industries', tier: 2, price: 9400,
+    mount: 'shoulder', size: 3, weight: 14, damage: 170, fireRate: 0.28, range: 420, accuracy: 0.9,
+    projectileSpeed: 75, splash: 9, magazine: 3, reloadTime: 6.0, heat: 12, energy: 0, projectile: 'artillery',
+    color: '#ff8a2a', description: 'Ballistic siege shells. Huge blast, slow arc.',
+  },
+  {
+    id: 'ha_colossus', category: 'artillery', name: 'CX-300 Colossus Mortar', maker: 'Red Mesa Warlord', tier: 4, price: 18000, rare: true,
+    mount: 'shoulder', size: 3, weight: 13, damage: 150, fireRate: 0.5, range: 440, accuracy: 0.92,
+    projectileSpeed: 85, splash: 11, magazine: 4, reloadTime: 5.0, heat: 10, energy: 0, projectile: 'artillery',
+    color: '#ffd04a', description: 'Pried off the Colossus. Faster cycling siege mortar with a wider blast.',
+  },
+  {
+    id: 'ml_cleaver', category: 'melee', name: 'MB-2 Cleaver', maker: 'Kessler Heavy Industries', tier: 1, price: 2400,
+    mount: 'arm', size: 2, weight: 6, damage: 150, fireRate: 0.9, range: 8, accuracy: 1, projectileSpeed: 0,
+    magazine: 0, reloadTime: 0, heat: 4, energy: 4, projectile: 'melee', color: '#ff7a3a',
+    description: 'Heated hydraulic blade. Lunges at targets within reach.',
+  },
+  {
+    id: 'ml_lance', category: 'melee', name: 'PL-7 Plasma Lance', maker: 'Seraph Systems', tier: 3, price: 8800,
+    mount: 'arm', size: 2, weight: 5, damage: 210, fireRate: 0.7, range: 10, accuracy: 1, projectileSpeed: 0,
+    magazine: 0, reloadTime: 0, heat: 8, energy: 14, projectile: 'melee', color: '#7af0ff',
+    description: 'Plasma-sheathed lance. Long reach, high energy cost.',
+  },
+];
+
+const WEAPON_MAP = new Map(WEAPONS.map((w) => [w.id, w]));
+
+export function getWeapon(id: string): WeaponDef {
+  const w = WEAPON_MAP.get(id);
+  if (!w) throw new Error(`Unknown weapon: ${id}`);
+  return w;
+}
+
+export function hasWeapon(id: string): boolean {
+  return WEAPON_MAP.has(id);
+}
+
+export function weaponFitsMount(w: WeaponDef, mount: 'arm' | 'shoulder'): boolean {
+  const m: WeaponMount = w.mount;
+  return m === 'any' || m === mount;
+}
+
+/** Damage per second at sustained fire (ignoring heat), used for UI comparisons. */
+export function weaponDps(w: WeaponDef): number {
+  return w.damage * (w.pellets ?? 1) * (w.burst ?? 1) * w.fireRate;
+}

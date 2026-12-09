@@ -1,0 +1,275 @@
+import type { PartCategory, PartDef } from '../mech/types';
+
+// Balance data for every mech component. All gameplay-relevant numbers live here.
+
+export const PARTS: PartDef[] = [
+  // ───────────── HEADS ─────────────
+  {
+    id: 'head_vx1', category: 'head', name: 'VX-1 Sentinel', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 2.5, structure: 60, energyDraw: 1, style: 'visor',
+    description: 'Standard-issue sensor head with a wide combat visor.',
+    stats: { sensorRange: 260, lockTime: 1.6, accuracy: 1.0 },
+  },
+  {
+    id: 'head_nightmare', category: 'head', name: 'NM-0 Nightmare Eye', maker: 'Unknown', tier: 4, price: 15000, rare: true,
+    weight: 2.5, structure: 80, energyDraw: 2, style: 'mono',
+    description: 'Torn from the Nightmare. Extreme sensor range, near-instant lock, razor-tight grouping.',
+    stats: { sensorRange: 520, lockTime: 0.55, accuracy: 0.7 },
+  },
+  {
+    id: 'head_cyclops', category: 'head', name: 'MK-3 Cyclops', maker: 'Orrin Armaments', tier: 2, price: 5200,
+    weight: 2.0, structure: 45, energyDraw: 2, style: 'mono',
+    description: 'Mono-optic precision unit. Tighter weapon grouping, fragile housing.',
+    stats: { sensorRange: 320, lockTime: 1.4, accuracy: 0.78 },
+  },
+  {
+    id: 'head_oracle', category: 'head', name: 'OR-9 Oracle', maker: 'Seraph Systems', tier: 3, price: 9800,
+    weight: 3.5, structure: 70, energyDraw: 4, style: 'dome',
+    description: 'Sensor dome with long-range radar and fast missile lock.',
+    stats: { sensorRange: 450, lockTime: 0.8, accuracy: 0.9 },
+  },
+  {
+    id: 'head_bulwark', category: 'head', name: 'HB-6 Bulwark', maker: 'Kessler Heavy Industries', tier: 2, price: 4800,
+    weight: 4.5, structure: 120, energyDraw: 1, style: 'crest',
+    description: 'Armoured command head. Slow lock, very hard to break.',
+    stats: { sensorRange: 240, lockTime: 2.0, accuracy: 1.05 },
+  },
+
+  // ───────────── TORSOS ─────────────
+  {
+    id: 'torso_t40', category: 'torso', name: 'T-40 Warden', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 16, structure: 420, energyDraw: 2, style: 'standard',
+    description: 'Balanced combat core with good twist range.',
+    stats: { twistLimit: 1.9, cooling: 6 },
+  },
+  {
+    id: 'torso_goliath', category: 'torso', name: 'GX-1 Goliath Core', maker: 'Foundry 7 Black Works', tier: 4, price: 16000, rare: true,
+    weight: 20, structure: 760, energyDraw: 2, style: 'heavy',
+    description: 'Salvaged from the Goliath. Fortress-grade structure with a reinforced reactor jacket.',
+    stats: { twistLimit: 1.7, cooling: 10 },
+  },
+  {
+    id: 'torso_wasp', category: 'torso', name: 'LT-22 Wasp', maker: 'Orrin Armaments', tier: 2, price: 6400,
+    weight: 10, structure: 300, energyDraw: 1, style: 'light',
+    description: 'Lightweight sloped frame for fast skirmishers.',
+    stats: { twistLimit: 2.6, cooling: 8 },
+  },
+  {
+    id: 'torso_titan', category: 'torso', name: 'HT-90 Colossus', maker: 'Kessler Heavy Industries', tier: 3, price: 12500,
+    weight: 26, structure: 680, energyDraw: 3, style: 'heavy',
+    description: 'Fortress-class torso. Massive structure, limited twist.',
+    stats: { twistLimit: 1.2, cooling: 5 },
+  },
+  {
+    id: 'torso_aegis', category: 'torso', name: 'AX-5 Aegis', maker: 'Seraph Systems', tier: 3, price: 11000,
+    weight: 15, structure: 470, energyDraw: 4, style: 'angular',
+    description: 'Faceted stealth chassis with integrated heat sinks.',
+    stats: { twistLimit: 2.0, cooling: 12 },
+  },
+
+  // ───────────── ARMS ─────────────
+  {
+    id: 'arm_a10', category: 'arm', name: 'A-10 Workhorse', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 6, structure: 150, energyDraw: 0.5, style: 'standard',
+    description: 'Reliable medium arm. Mounts up to medium weapons.',
+    stats: { hardpoint: 2, accuracy: 1.0, meleeBonus: 1.0 },
+  },
+  {
+    id: 'arm_finch', category: 'arm', name: 'AL-3 Finch', maker: 'Orrin Armaments', tier: 2, price: 3600,
+    weight: 3.5, structure: 100, energyDraw: 0.5, style: 'light',
+    description: 'Precision servos for steady aim. Light weapons only.',
+    stats: { hardpoint: 1, accuracy: 0.8, meleeBonus: 0.7 },
+  },
+  {
+    id: 'arm_crusher', category: 'arm', name: 'AH-8 Crusher', maker: 'Kessler Heavy Industries', tier: 2, price: 5800,
+    weight: 10, structure: 230, energyDraw: 1, style: 'heavy',
+    description: 'Hydraulic heavy arm. Mounts heavy weapons, brutal in melee.',
+    stats: { hardpoint: 3, accuracy: 1.12, meleeBonus: 1.4 },
+  },
+
+  // ───────────── SHOULDERS ─────────────
+  {
+    id: 'sh_s20', category: 'shoulder', name: 'S-20 Pauldron', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 3, structure: 90, energyDraw: 0, style: 'plate',
+    description: 'Standard shoulder pylon. Medium hardpoint.',
+    stats: { hardpoint: 2 },
+  },
+  {
+    id: 'sh_light', category: 'shoulder', name: 'SL-1 Sparrow Rail', maker: 'Orrin Armaments', tier: 1, price: 1800,
+    weight: 1.5, structure: 50, energyDraw: 0, style: 'rail',
+    description: 'Minimal rail mount for light systems.',
+    stats: { hardpoint: 1 },
+  },
+  {
+    id: 'sh_heavy', category: 'shoulder', name: 'SH-7 Rampart', maker: 'Kessler Heavy Industries', tier: 2, price: 5200,
+    weight: 6, structure: 160, energyDraw: 0.5, style: 'heavy',
+    description: 'Reinforced pylon able to carry heavy artillery.',
+    stats: { hardpoint: 3 },
+  },
+
+  // ───────────── LEGS ─────────────
+  {
+    id: 'legs_strider', category: 'legs', name: 'LG-20 Strider', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 14, structure: 300, energyDraw: 1, style: 'biped',
+    description: 'All-round bipedal legs with jump jets.',
+    stats: { speed: 11, capacity: 105, mobility: 'jump', jumpPower: 13, turnRate: 2.4, legStyle: 'biped' },
+  },
+  {
+    id: 'legs_kestrel', category: 'legs', name: 'RJ-5 Kestrel', maker: 'Orrin Armaments', tier: 2, price: 7400,
+    weight: 10, structure: 200, energyDraw: 1, style: 'reverse',
+    description: 'Reverse-joint sprinter legs with lateral evade thrusters.',
+    stats: { speed: 15, capacity: 78, mobility: 'dash', jumpPower: 9, turnRate: 3.4, legStyle: 'reverse' },
+  },
+  {
+    id: 'legs_bastion', category: 'legs', name: 'HL-40 Bastion', maker: 'Kessler Heavy Industries', tier: 3, price: 11800,
+    weight: 24, structure: 480, energyDraw: 2, style: 'heavy',
+    description: 'Siege legs with enormous load capacity.',
+    stats: { speed: 8, capacity: 175, mobility: 'jump', jumpPower: 8, turnRate: 1.6, legStyle: 'heavy' },
+  },
+  {
+    id: 'legs_vanguard', category: 'legs', name: 'RJ-9 Vanguard', maker: 'Seraph Systems', tier: 3, price: 13200,
+    weight: 14, structure: 280, energyDraw: 2, style: 'reverse',
+    description: 'Advanced reverse-joint legs balancing load and agility.',
+    stats: { speed: 13, capacity: 110, mobility: 'dash', jumpPower: 11, turnRate: 3.0, legStyle: 'reverse' },
+  },
+
+  // ───────────── FEET ─────────────
+  {
+    id: 'feet_std', category: 'feet', name: 'F-1 Standard Pads', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 3, structure: 60, energyDraw: 0, style: 'standard',
+    description: 'General purpose articulated feet.',
+    stats: { traction: 1.0, stability: 0.3 },
+  },
+  {
+    id: 'feet_talon', category: 'feet', name: 'FT-4 Talons', maker: 'Orrin Armaments', tier: 2, price: 2600,
+    weight: 2, structure: 45, energyDraw: 0, style: 'talon',
+    description: 'Clawed feet for sharp acceleration and turns.',
+    stats: { traction: 1.35, stability: 0.15 },
+  },
+  {
+    id: 'feet_anchor', category: 'feet', name: 'FA-9 Anchors', maker: 'Kessler Heavy Industries', tier: 2, price: 3000,
+    weight: 5, structure: 90, energyDraw: 0, style: 'wide',
+    description: 'Wide stabiliser feet. Shrug off recoil and impacts.',
+    stats: { traction: 0.85, stability: 0.65 },
+  },
+
+  // ───────────── ENGINES ─────────────
+  {
+    id: 'eng_e400', category: 'engine', name: 'E-400 Drumfire', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 8, structure: 0, energyDraw: 0, style: 'standard',
+    description: 'Dependable fusion engine.',
+    stats: { power: 620, cooling: 10, boostThrust: 1.7, boostCost: 22 },
+  },
+  {
+    id: 'eng_ion', category: 'engine', name: 'EX-6 Ion Burner', maker: 'Seraph Systems', tier: 2, price: 8200,
+    weight: 7, structure: 0, energyDraw: 2, style: 'twin',
+    description: 'High-thrust engine with superb boost, runs hot.',
+    stats: { power: 760, cooling: 7, boostThrust: 2.1, boostCost: 26 },
+  },
+  {
+    id: 'eng_reactor', category: 'engine', name: 'RX-12 Leviathan', maker: 'Kessler Heavy Industries', tier: 3, price: 14500,
+    weight: 14, structure: 0, energyDraw: 0, style: 'reactor',
+    description: 'Heavy reactor. Moves enormous frames, excellent cooling.',
+    stats: { power: 1050, cooling: 14, boostThrust: 1.6, boostCost: 20 },
+  },
+
+  // ───────────── POWER SYSTEMS ─────────────
+  {
+    id: 'pwr_cell', category: 'power', name: 'PC-1 Cell Bank', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 3, structure: 0, energyDraw: 0, style: 'cell',
+    description: 'Basic capacitor bank.',
+    stats: { energyCapacity: 100, energyRegen: 22 },
+  },
+  {
+    id: 'pwr_capacitor', category: 'power', name: 'PX-4 Surge Capacitor', maker: 'Seraph Systems', tier: 2, price: 6000,
+    weight: 4, structure: 0, energyDraw: 0, style: 'capacitor',
+    description: 'Large reservoir for energy weapons and boosting.',
+    stats: { energyCapacity: 170, energyRegen: 24 },
+  },
+  {
+    id: 'pwr_fusion', category: 'power', name: 'PF-8 Fusion Core', maker: 'Kessler Heavy Industries', tier: 3, price: 10500,
+    weight: 6, structure: 0, energyDraw: 0, style: 'fusion',
+    description: 'Fast-recharging fusion core.',
+    stats: { energyCapacity: 130, energyRegen: 40 },
+  },
+
+  // ───────────── ARMOUR ─────────────
+  {
+    id: 'arm_composite', category: 'armor', name: 'Composite Plating', maker: 'Halvard Dynamics', tier: 1, price: 0,
+    weight: 8, structure: 0, energyDraw: 0, style: 'composite',
+    description: 'Layered composite plates.',
+    stats: { armorPoints: 320, resist: 0.12 },
+  },
+  {
+    id: 'arm_light', category: 'armor', name: 'Ceramic Skin', maker: 'Orrin Armaments', tier: 1, price: 2400,
+    weight: 4, structure: 0, energyDraw: 0, style: 'light',
+    description: 'Thin ceramic armour for speed builds.',
+    stats: { armorPoints: 190, resist: 0.08 },
+  },
+  {
+    id: 'arm_reactive', category: 'armor', name: 'Reactive Bulwark', maker: 'Kessler Heavy Industries', tier: 2, price: 7800,
+    weight: 15, structure: 0, energyDraw: 0, style: 'reactive',
+    description: 'Thick reactive blocks. Heavy, very resistant.',
+    stats: { armorPoints: 560, resist: 0.22 },
+  },
+  {
+    id: 'arm_ablative', category: 'armor', name: 'Ablative Lattice', maker: 'Seraph Systems', tier: 3, price: 11200,
+    weight: 9, structure: 0, energyDraw: 1, style: 'ablative',
+    description: 'Advanced lattice with excellent weight-to-protection.',
+    stats: { armorPoints: 430, resist: 0.2 },
+  },
+
+  // ───────────── UTILITY ─────────────
+  {
+    id: 'util_none', category: 'utility', name: 'Empty Bay', maker: '—', tier: 1, price: 0,
+    weight: 0, structure: 0, energyDraw: 0, style: 'none',
+    description: 'No utility module installed.',
+    stats: { effect: 'none', effectValue: 0 },
+  },
+  {
+    id: 'util_coolant', category: 'utility', name: 'CX Coolant Loop', maker: 'Halvard Dynamics', tier: 1, price: 2200,
+    weight: 2, structure: 0, energyDraw: 1, style: 'coolant',
+    description: 'Extra radiators: +8 heat dissipation per second.',
+    stats: { effect: 'coolant', effectValue: 8 },
+  },
+  {
+    id: 'util_repair', category: 'utility', name: 'RN Nanite Repair', maker: 'Seraph Systems', tier: 2, price: 7600,
+    weight: 3, structure: 0, energyDraw: 3, style: 'repair',
+    description: 'Restores 6 structure per second out of combat damage.',
+    stats: { effect: 'repair', effectValue: 6 },
+  },
+  {
+    id: 'util_shield', category: 'utility', name: 'SG Deflector', maker: 'Seraph Systems', tier: 3, price: 9800,
+    weight: 3, structure: 0, energyDraw: 2, style: 'shield',
+    description: 'Energy deflector: absorbs 35% of damage using energy.',
+    stats: { effect: 'shield', effectValue: 0.35 },
+  },
+  {
+    id: 'util_targeting', category: 'utility', name: 'TC Targeting Computer', maker: 'Orrin Armaments', tier: 2, price: 5400,
+    weight: 1.5, structure: 0, energyDraw: 2, style: 'targeting',
+    description: '25% tighter spread and faster missile lock.',
+    stats: { effect: 'targeting', effectValue: 0.25 },
+  },
+  {
+    id: 'util_ammo', category: 'utility', name: 'AF Autoloader', maker: 'Kessler Heavy Industries', tier: 1, price: 3000,
+    weight: 2.5, structure: 0, energyDraw: 0, style: 'ammo',
+    description: 'Reload times reduced by 35%.',
+    stats: { effect: 'ammo', effectValue: 0.35 },
+  },
+];
+
+const PART_MAP = new Map(PARTS.map((p) => [p.id, p]));
+
+export function getPart(id: string): PartDef {
+  const p = PART_MAP.get(id);
+  if (!p) throw new Error(`Unknown part: ${id}`);
+  return p;
+}
+
+export function hasPart(id: string): boolean {
+  return PART_MAP.has(id);
+}
+
+export function partsByCategory(cat: PartCategory): PartDef[] {
+  return PARTS.filter((p) => p.category === cat);
+}

@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MainMenu } from './ui/MainMenu';
+import { BattleView } from './ui/BattleView';
+import { ResultScreen } from './ui/ResultScreen';
+import { Garage } from './ui/Garage';
+import { loadProfile, saveProfile, defaultProfile, battleLoadout, type Profile } from './save/storage';
+import type { MissionDef } from './data/missions';
+import type { BattleResult } from './game/Battle';
+import { audio } from './engine/AudioEngine';
+import { DuelNet } from './net/DuelNet';
+import { DuelLobby } from './ui/DuelLobby';
+import { DuelResult } from './ui/DuelResult';
+import type { DuelSetup } from './game/Battle';
+import type { ArenaId } from './data/missions';
+import type { Loadout } from './mech/types';
+import { settleBattle, type Settlement } from './game/economy';
+import { generateBoard, REFRESH_COST } from './data/contracts';
+import { rankIndex } from './data/progression';
+
+type Screen = { id: 'menu' } | { id: 'garage' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
+
+export default function App() {
+  const [profile, setProfile] = useState<Profile>(() => loadProfile());
+  const [screen, setScreen] = useState<Screen>({ id: 'menu' });
+  const profileRef = useRef(profile);
+  const netRef = useRef<DuelNet | null>(null);
+  const duelNet = () => (netRef.current ??= new DuelNet());
+  profileRef.current = profile;
+
+  useEffect(() => saveProfile(profile), [profile]);
+  useEffect(() => {
+    audio.setVolume(profile.settings.volume);
+  }, [profile.settings.volume]);
+  useEffect(() => {
+    audio.musicVolume = profile.settings.music;
+  }, [profile.settings.music]);
+  useEffect(() => {
+    audio.music(screen.id === 'battle' ? 'battle' : 'menu');
+    if (screen.id === 'battle' && !screen.duel) netRef.current?.leave();
+  }, [screen.id]);
+  // the bounty board opens after the first campaign operation
+  useEffect(() => {
+    if (profile.completed.length >= 1 && profile.contracts.length === 0)
+      setProfile((p) => ({ ...p, contracts: generateBoard(p.completed.length, rankIndex(p.xp)) }));
+  }, [profile.completed.length, profile.contracts.length]);
+
+  const startDuel = useCallback((arena: ArenaId, remoteName: string, remoteLoadout: Loadout, host: boolean) => {
+    const mission: MissionDef = {
+      id: 'duel', name: `Duel vs ${remoteName}`, arena, difficulty: 1, reward: 0, enemies: [], tips: [],
+      briefing: `1v1 against ${remoteName}. First frame destroyed loses.`,
+    };
+    setScreen({ id: 'battle', mission, run: Date.now(), duel: { net: duelNet(), host, remoteName, remoteLoadout } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const finishDuel = useCallback((result: BattleResult, opponent: string) => {
+    setProfile((p) => ({ ...p, duelWins: p.duelWins + (result.victory ? 1 : 0), duelLosses: p.duelLosses + (result.victory ? 0 : 1) }));
+    setScreen({ id: 'duelResult', result, opponent });
+  }, []);
+
+  const finish = useCallback((mission: MissionDef, result: BattleResult) => {
+    // settle once, from the profile as it is now, so the result screen and the save agree
+    const { profile: next, settlement } = settleBattle(profileRef.current, mission, result);
+    profileRef.current = next;
+    setProfile(next);
+    setScreen({ id: 'result', mission, result, settlement });
+  }, []);
+
+  if (screen.id === 'battle') {
+    const mission = screen.mission;
+    const duel = screen.duel;
+    return (
+      <BattleView
+        key={screen.run}
+        duel={duel}
+        mission={mission}
+        loadout={battleLoadout(profile)}
+        settings={profile.settings}
+        onFinish={(r) => (duel ? finishDuel(r, duel.remoteName) : finish(mission, r))}
+        onQuit={() => {
+          if (duel) { duel.net.send({ t: 'dead' }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [] }, duel.remoteName); return; }
+          setScreen({ id: 'menu' });
+        }}
+        onTutorialSeen={() => setProfile((p) => ({ ...p, settings: { ...p.settings, tutorialSeen: true } }))}
+      />
+    );
+  }
+  if (screen.id === 'result') {
+    return (
+      <ResultScreen
+        result={screen.result}
+        settlement={screen.settlement}
+        mission={screen.mission}
+        credits={profile.credits}
+        onContinue={() => setScreen({ id: 'menu' })}
+        onRetry={() => setScreen({ id: 'battle', mission: screen.mission, run: Date.now() })}
+      />
+    );
+  }
+  if (screen.id === 'duel') {
+    return (
+      <DuelLobby
+        net={duelNet()}
+        profile={profile}
+        onStart={startDuel}
+        onSelectDesign={(l) => setProfile((p) => ({ ...p, loadout: l }))}
+        onExit={() => setScreen({ id: 'menu' })}
+      />
+    );
+  }
+  if (screen.id === 'duelResult') {
+    return <DuelResult result={screen.result} opponent={screen.opponent} onLobby={() => setScreen({ id: 'duel' })} />;
+  }
+  if (screen.id === 'garage') {
+    return <Garage profile={profile} onChange={setProfile} onExit={() => setScreen({ id: 'menu' })} />;
+  }
+  return (
+    <MainMenu
+      onGarage={() => setScreen({ id: 'garage' })}
+      onDuel={() => setScreen({ id: 'duel' })}
+      profile={profile}
+      onDeploy={(m) => setScreen({ id: 'battle', mission: m, run: Date.now() })}
+      onSettings={(s) => setProfile((p) => ({ ...p, settings: s }))}
+      onReset={() => setProfile(defaultProfile())}
+      onSelectDesign={(l) => setProfile((p) => ({ ...p, loadout: l }))}
+      onRefreshBoard={() => setProfile((p) => p.credits < REFRESH_COST ? p : ({ ...p, credits: p.credits - REFRESH_COST, contracts: generateBoard(p.completed.length, rankIndex(p.xp)) }))}
+    />
+  );
+}

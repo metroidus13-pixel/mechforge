@@ -1,0 +1,101 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Battle, type BattleResult, type DuelSetup } from '../game/Battle';
+import type { Settings } from '../save/storage';
+import type { MissionDef } from '../data/missions';
+import type { Loadout } from '../mech/types';
+import { HUD } from './HUD';
+import { initialHud, Store, type HudState } from '../game/hudStore';
+
+const emptyStore = new Store<HudState>(initialHud());
+
+interface Props {
+  mission: MissionDef;
+  loadout: Loadout;
+  settings: Settings;
+  onTutorialSeen: () => void;
+  duel?: DuelSetup;
+  onFinish: (r: BattleResult) => void;
+  onQuit: () => void;
+}
+
+export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [battle, setBattle] = useState<Battle | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [runId, setRunId] = useState(0);
+  const store = battle?.hud ?? emptyStore;
+  const s = useSyncExternalStore(store.subscribe, store.get);
+
+  useEffect(() => {
+    const b = new Battle(ref.current!, mission, loadout, { ...settings, duel }, onFinish);
+    let alive = true;
+    b.start()
+      .then(() => {
+        if (alive) setBattle(b);
+        (window as unknown as { __battle?: Battle }).__battle = b;
+      })
+      .catch((e: unknown) => setError(String(e)));
+    return () => {
+      alive = false;
+      b.dispose();
+      setBattle(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId]);
+
+  const showStart = battle && !s.started;
+  return (
+    <div className="battle-root" ref={ref}>
+      {battle && <HUD s={s} />}
+      {!battle && !error && (
+        <div className="overlay-center loading">
+          <div className="spinner" />
+          <div>Deploying to {mission.name}…</div>
+        </div>
+      )}
+      {error && <div className="overlay-center"><h2>Failed to start</h2><p>{error}</p><button className="btn" onClick={onQuit}>Back</button></div>}
+      {battle && s.phase === 'intro' && s.locked && (
+        <div className="countdown"><span>{s.countdown}</span><small>SYSTEMS ONLINE</small></div>
+      )}
+      {showStart && (
+        <div className="overlay-center click-start" onClick={() => { battle.requestLock(); if (!settings.tutorialSeen) onTutorialSeen(); }}>
+          <div className={`cs-box ${!settings.tutorialSeen ? 'wide' : ''}`}>
+            <h2>{mission.name}</h2>
+            <p>{mission.briefing}</p>
+            {!settings.tutorialSeen && (
+              <div className="tutorial">
+                <div className="tut-title">FIRST DEPLOYMENT · PILOT BRIEFING</div>
+                <div className="tut-grid">
+                  <div><b>W A S D</b><span>Walk the frame. The torso always follows your aim.</span></div>
+                  <div><b>MOUSE</b><span>Aim the torso and arms. Scroll to zoom the camera.</span></div>
+                  <div><b>LMB / RMB</b><span>Fire primary / secondary weapon groups (set per weapon in the garage).</span></div>
+                  <div><b>SHIFT</b><span>Boost. Uses energy, watch the blue bar.</span></div>
+                  <div><b>SPACE</b><span>Jump jets or evasive dash, depending on your legs.</span></div>
+                  <div><b>TAB</b><span>Lock the next target. Missiles home on a locked target.</span></div>
+                  <div><b>R</b><span>Reload. Firing too long overheats your weapons.</span></div>
+                  <div><b>ESC</b><span>Pause, restart or abandon the mission.</span></div>
+                </div>
+                <div className="tut-foot">Destroy every hostile frame to win. Damage you take costs credits to repair afterwards. Each mission has a <b>?</b> hint button on the main menu.</div>
+              </div>
+            )}
+            <button className="btn primary">CLICK TO ENGAGE</button>
+            <div className="cs-hint">Mouse is captured for aiming (if your browser blocks that, the cursor aims and screen edges turn). Press ESC to pause.</div>
+          </div>
+        </div>
+      )}
+      {battle && s.paused && (
+        <div className="overlay-center pause">
+          <div className="cs-box">
+            <h2>{duel ? 'DUEL MENU' : 'PAUSED'}</h2>
+            <div className="pause-buttons">
+              <button className="btn primary" onClick={() => battle.requestLock()}>RESUME</button>
+              {!duel && <button className="btn" onClick={() => setRunId((n) => n + 1)}>RESTART MISSION</button>}
+              {duel && <div className="dim small-note">The duel keeps running while this menu is open.</div>}
+              <button className="btn danger" onClick={onQuit}>{duel ? 'FORFEIT DUEL' : 'ABANDON (NO REWARD)'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

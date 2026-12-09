@@ -1,0 +1,67 @@
+import * as THREE from 'three';
+import type { Input } from '../engine/Input';
+import type { CameraRig } from './CameraRig';
+import type { Mech, MechCommand } from './Mech';
+import { emptyCommand } from './Mech';
+import { audio } from '../engine/AudioEngine';
+
+/** Translates keyboard/mouse input into mech commands. */
+export class PlayerController {
+  readonly cmd: MechCommand = emptyCommand();
+  private right = new THREE.Vector3();
+
+  constructor(private input: Input, private rig: CameraRig) {}
+
+  update(mech: Mech, enemies: Mech[]): MechCommand {
+    const inp = this.input;
+    const c = this.cmd;
+    const m = inp.consumeMouse();
+    if (inp.locked) this.rig.rotate(m.dx, m.dy, inp.sensitivity);
+    if (m.wheel) this.rig.zoom(m.wheel);
+
+    let f = 0, r = 0;
+    if (inp.isDown('KeyW')) f += 1;
+    if (inp.isDown('KeyS')) f -= 1;
+    if (inp.isDown('KeyD')) r += 1;
+    if (inp.isDown('KeyA')) r -= 1;
+    const yaw = this.rig.yaw;
+    this.rig.getRight(this.right);
+    c.move.set(Math.sin(yaw) * f + this.right.x * r, Math.cos(yaw) * f + this.right.z * r);
+    if (c.move.lengthSq() > 1) c.move.normalize();
+
+    c.aimPoint.copy(this.rig.aimPoint);
+    c.firePrimary = inp.locked && inp.mouseDown(0);
+    c.fireSecondary = inp.locked && inp.mouseDown(2);
+    c.boost = inp.isDown('ShiftLeft') || inp.isDown('ShiftRight');
+    c.jump = inp.wasPressed('Space');
+    c.jumpHeld = inp.isDown('Space');
+    c.reload = inp.wasPressed('KeyR');
+
+    if (inp.wasPressed('Tab')) this.cycleTarget(mech, enemies);
+    if (mech.lockTarget && !mech.lockTarget.alive) mech.lockTarget = null;
+    // auto-target whatever is under the crosshair when nothing is selected
+    if (!mech.lockTarget && this.rig.aimHitMech >= 0) {
+      const t = enemies.find((e) => e.id === this.rig.aimHitMech && e.alive);
+      if (t) mech.lockTarget = t;
+    }
+    return c;
+  }
+
+  /** Tab: cycle targets ordered by angle from the crosshair. */
+  private cycleTarget(mech: Mech, enemies: Mech[]): void {
+    const alive = enemies.filter((e) => e.alive);
+    if (!alive.length) return;
+    const yaw = this.rig.yaw;
+    const scored = alive
+      .map((e) => {
+        const a = Math.atan2(e.position.x - mech.position.x, e.position.z - mech.position.z);
+        return { e, s: Math.abs(Math.atan2(Math.sin(a - yaw), Math.cos(a - yaw))) };
+      })
+      .sort((a, b) => a.s - b.s)
+      .map((x) => x.e);
+    const idx = mech.lockTarget ? scored.indexOf(mech.lockTarget) : -1;
+    mech.lockTarget = scored[(idx + 1) % scored.length];
+    mech.lockProgress = 0;
+    audio.play('ui');
+  }
+}

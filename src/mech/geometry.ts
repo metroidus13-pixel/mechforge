@@ -1,0 +1,91 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { cachedGeo } from '../engine/materials';
+
+// Procedural geometry primitives used to build mechanical forms.
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
+  const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
+  return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => new RoundedBoxGeometry(w, h, d, 2, rr));
+}
+
+/**
+ * Chamfered armour plate: an octagonal profile in X/Y extruded along Z, with a small bevel.
+ * `taper` shrinks the top edge (0..0.5) to make sloped plates.
+ */
+export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0): THREE.BufferGeometry {
+  return cachedGeo(`plate:${r3(w)}:${r3(h)}:${r3(d)}:${r3(chamfer)}:${r3(taper)}`, () => {
+    const c = Math.min(chamfer, w / 3, h / 3);
+    const hw = w / 2, hh = h / 2, tw = hw * (1 - taper);
+    const s = new THREE.Shape();
+    s.moveTo(-hw + c, -hh);
+    s.lineTo(hw - c, -hh);
+    s.lineTo(hw, -hh + c);
+    s.lineTo(tw, hh - c);
+    s.lineTo(tw - c, hh);
+    s.lineTo(-tw + c, hh);
+    s.lineTo(-tw, hh - c);
+    s.lineTo(-hw, -hh + c);
+    s.closePath();
+    const bev = Math.min(0.04, d / 4);
+    const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 1, curveSegments: 1 });
+    g.translate(0, 0, -(d - bev * 2) / 2);
+    g.computeVertexNormals();
+    // Planar UVs scaled to world size so panel textures stay consistent.
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    const uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      uv[i * 2] = (pos.getX(i) + pos.getZ(i) * 0.7) * 0.35;
+      uv[i * 2 + 1] = (pos.getY(i) + pos.getZ(i) * 0.3) * 0.35;
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return g;
+  });
+}
+
+/** Cylinder aligned to Z axis (barrels, pistons). */
+export function zcyl(rt: number, rb: number, len: number, seg = 16): THREE.BufferGeometry {
+  return cachedGeo(`zcyl:${r3(rt)}:${r3(rb)}:${r3(len)}:${seg}`, () => {
+    const g = new THREE.CylinderGeometry(rt, rb, len, seg);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+}
+
+/** Cylinder aligned to X axis (joint axles). */
+export function xcyl(r: number, len: number, seg = 16): THREE.BufferGeometry {
+  return cachedGeo(`xcyl:${r3(r)}:${r3(len)}:${seg}`, () => {
+    const g = new THREE.CylinderGeometry(r, r, len, seg);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  });
+}
+
+export function ycyl(rt: number, rb: number, len: number, seg = 16): THREE.BufferGeometry {
+  return cachedGeo(`ycyl:${r3(rt)}:${r3(rb)}:${r3(len)}:${seg}`, () => new THREE.CylinderGeometry(rt, rb, len, seg));
+}
+
+export function sphere(r: number, seg = 16): THREE.BufferGeometry {
+  return cachedGeo(`sph:${r3(r)}:${seg}`, () => new THREE.SphereGeometry(r, seg, Math.max(8, seg / 2)));
+}
+
+export function torusZ(r: number, tube: number): THREE.BufferGeometry {
+  return cachedGeo(`torus:${r3(r)}:${r3(tube)}`, () => new THREE.TorusGeometry(r, tube, 8, 20));
+}
+
+export function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, cast = true): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = cast;
+  m.receiveShadow = true;
+  return m;
+}
+
+export function group(x = 0, y = 0, z = 0, name = ''): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.name = name;
+  return g;
+}
