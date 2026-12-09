@@ -85,6 +85,11 @@ export class DuelNet {
   /** Register this browser's code with the broker so a friend can call it. */
   open(name: string, loadout: () => Loadout): void {
     if (this.peer) return;
+    // claude.ai previews (and some privacy setups) remove WebRTC entirely
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.setStatus('error', 'Duels can\'t run inside the claude.ai preview, because it blocks peer-to-peer connections.');
+      return;
+    }
     this.setStatus('registering');
     // ?peerhost=host:port points at a self-hosted PeerJS broker (used for local testing)
     const override = new URLSearchParams(location.search).get('peerhost');
@@ -116,10 +121,12 @@ export class DuelNet {
       }
       if (e.type === 'peer-unavailable') this.setStatus(this.conn ? this.status : 'waiting', 'No pilot found with that code. Check it and try again.');
       else {
-        if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') { retries = 99; this.peer?.destroy(); this.peer = null; }
+        if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'browser-incompatible') { retries = 99; this.peer?.destroy(); this.peer = null; }
         this.setStatus('error', e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error'
         ? 'Could not reach the matchmaking server. Duels need the hosted version of the game (claude.ai previews block it) and an internet connection.'
-        : `Connection problem: ${e.type ?? e.message}`);
+        : e.type === 'browser-incompatible'
+          ? 'Duels can\'t run here, because this page blocks peer-to-peer connections (the claude.ai preview does).'
+          : `Connection problem: ${e.type ?? e.message}`);
       }
     });
   }

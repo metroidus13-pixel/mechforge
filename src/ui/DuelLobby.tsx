@@ -145,7 +145,7 @@ export function DuelLobby({ net, profile, onStart, onSelectDesign, onExit }: Pro
           {net.error && (
             <div className="link-error">
               {net.error}
-              {net.status === 'error' && <> Open the hosted game: <a href={HOSTED_URL} target="_blank" rel="noreferrer">{HOSTED_URL}</a></>}
+              {net.status === 'error' && <><br /><br />Play duels on the hosted version instead: <a href={HOSTED_URL} target="_blank" rel="noreferrer">{HOSTED_URL}</a> (your friend opens the same link). Your progress there is separate from this preview.</>}
             </div>
           )}
 
