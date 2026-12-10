@@ -99,7 +99,7 @@ export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update
         p.xz = mod(p.xz - focus.xz + ${(BOX / 2).toFixed(1)}, ${BOX.toFixed(1)}) - ${(BOX / 2).toFixed(1)} + focus.xz;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         float dist = -mv.z;
-        gl_PointSize = min(size * scale / dist * (0.6 + seed * 0.8), 7.0);
+        gl_PointSize = clamp(size * scale / max(dist, 0.5) * (0.6 + seed * 0.8), 0.0, 7.0);
         // fade out right in front of the lens and far away so it reads as fine dust, not snow
         vA = (0.35 + 0.65 * fract(seed * 7.0 + t * 0.1)) * smoothstep(0.0, 3.0, p.y) * (1.0 - smoothstep(22.0, 30.0, p.y))
            * smoothstep(3.0, 10.0, dist) * (1.0 - smoothstep(35.0, 45.0, dist));
@@ -121,7 +121,7 @@ export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update
       uniforms: { col: { value: new THREE.Color('#ffd9a0') } },
       vertexShader: `varying float vY; varying vec3 vN; varying vec3 vV; void main(){ vY = uv.y; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `uniform vec3 col; varying float vY; varying vec3 vN; varying vec3 vV;
-        void main(){ float rim = pow(1.0 - abs(dot(vN, vV)), 1.5); float a = vY * vY * 0.22 * (1.0 - rim * 0.7); gl_FragColor = vec4(col * a, 1.0); }`,
+        void main(){ float rim = pow(clamp(1.0 - abs(dot(vN, vV)), 0.0, 1.0), 1.5); float a = clamp(vY * vY * 0.22 * (1.0 - rim * 0.7), 0.0, 1.0); gl_FragColor = vec4(col * a, 1.0); }`,
     });
     const shaftGeo = new THREE.ConeGeometry(9, 17, 24, 1, true);
     for (const s of o.shafts) {

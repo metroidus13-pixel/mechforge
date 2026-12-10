@@ -41,6 +41,17 @@ export interface RenderOptions {
 }
 
 /** Owns the WebGL renderer, post-processing chain and resize handling. */
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 64.0), clamp(c.a, 0.0, 1.0));
+    }`,
+};
+
 export class Renderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -98,6 +109,9 @@ export class Renderer {
       this.aoPass = ao;
       this.composer.addPass(ao);
     }
+    // safety net: one bad pixel (NaN / Inf from an extreme highlight) would be smeared by bloom into
+    // black blocks across the screen, so scrub them before bloom
+    if (this.opts.bloom) this.composer.addPass(new ShaderPass(SanitizeShader));
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.86);
     this.bloomPass.enabled = this.opts.bloom;
     this.composer.addPass(this.bloomPass);

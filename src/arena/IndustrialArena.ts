@@ -273,12 +273,12 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
 
   // ── warehouses ──
   const shedMats = ['#5c6a72', '#7a6a56', '#5f6b5a'].map((c) => {
-    const m = new THREE.MeshStandardMaterial({ map: corrugatedTexture(c), roughness: 0.6, metalness: 0.5 });
+    const m = new THREE.MeshStandardMaterial({ map: corrugatedTexture(c), roughness: 0.7, metalness: 0.4 });
     (m.map as THREE.Texture).repeat.set(6, 1);
     disposables.push(m);
     return m;
   });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#3d3f40', roughness: 0.7, metalness: 0.6 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: '#3d3f40', roughness: 0.78, metalness: 0.45 });
   disposables.push(roofMat);
   const buildWarehouse = (x: number, z: number, w: number, d: number, h: number, rot: number, mi: number) => {
     addBox(x, h / 2, z, w, h, d, shedMats[mi % shedMats.length], rot);
@@ -377,7 +377,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   // ── container yards ──
   const contColors = ['#8c3b2a', '#2f5d7a', '#7a6b2f', '#3f6b45', '#6b6b6b', '#a35a1f'];
   const contMats = contColors.map((c) => {
-    const m = new THREE.MeshStandardMaterial({ map: corrugatedTexture(c), roughness: 0.55, metalness: 0.45 });
+    const m = new THREE.MeshStandardMaterial({ map: corrugatedTexture(c), roughness: 0.65, metalness: 0.35 });
     (m.map as THREE.Texture).repeat.set(3, 1);
     disposables.push(m);
     return m;
@@ -406,7 +406,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   for (const [x, z, r, s] of yard) container(x, z, r, s);
 
   // ── fuel tank farm with pipes ──
-  const tankMat = new THREE.MeshStandardMaterial({ color: '#b9b4a8', roughness: 0.45, metalness: 0.6, map: corrugatedTexture('#c8c2b4') });
+  const tankMat = new THREE.MeshStandardMaterial({ color: '#b9b4a8', roughness: 0.55, metalness: 0.45, map: corrugatedTexture('#c8c2b4') });
   (tankMat.map as THREE.Texture).repeat.set(8, 1);
   disposables.push(tankMat);
   for (const [x, z] of [[85, -95], [100, -85], [88, -75]] as const) {
@@ -569,7 +569,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     disposables.push(m);
     return m;
   });
-  const hutGlass = new THREE.MeshStandardMaterial({ color: night ? '#1b1f24' : '#2a3540', roughness: 0.1, metalness: 0.8, emissive: '#ffc982', emissiveIntensity: night ? 0.8 : 0 });
+  const hutGlass = new THREE.MeshStandardMaterial({ color: night ? '#1b1f24' : '#2a3540', roughness: 0.35, metalness: 0.5, emissive: '#ffc982', emissiveIntensity: night ? 0.8 : 0 });
   disposables.push(hutGlass);
   /** Small site building: site office, guard hut or pump house. Door faces local +z. */
   const hut = (x: number, z: number, w: number, d: number, h: number, rot: number, mi: number, concrete = false) => {

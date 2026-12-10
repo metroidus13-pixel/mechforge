@@ -23,11 +23,11 @@ export class Detailer {
   constructor(readonly group: THREE.Group, readonly night: boolean) {
     const std = (p: THREE.MeshStandardMaterialParameters) => { const m = new THREE.MeshStandardMaterial(p); this.disposables.push(m); return m; };
     this.rust = std({ color: '#6b4a34', roughness: 0.85, metalness: 0.4 });
-    this.steel = std({ color: '#7d8186', roughness: 0.45, metalness: 0.75 });
+    this.steel = std({ color: '#7d8186', roughness: 0.55, metalness: 0.6 });
     this.rail = std({ color: '#c9a227', roughness: 0.55, metalness: 0.4 });
     this.concrete = std({ color: '#7f7a71', roughness: 0.95, metalness: 0.02 });
     this.wood = std({ color: '#7a6040', roughness: 0.9 });
-    this.window = std({ color: night ? '#1a1d22' : '#2d3a46', roughness: 0.15, metalness: 0.8, emissive: '#ffc982', emissiveIntensity: night ? 0.9 : 0 });
+    this.window = std({ color: night ? '#1a1d22' : '#2d3a46', roughness: 0.35, metalness: 0.5, emissive: '#ffc982', emissiveIntensity: night ? 0.9 : 0 });
     this.lamp = std({ color: '#fff3d6', emissive: '#ffe2a8', emissiveIntensity: night ? 3 : 1.2 });
     this.barrelMats = ['#2f5d7a', '#8c3b2a', '#3f6b45', '#b08a2a'].map((c) => std({ color: c, roughness: 0.55, metalness: 0.5 }));
     const stainTex = canvasTexture(128, (g, s) => {
@@ -43,7 +43,7 @@ export class Detailer {
     });
     this.disposables.push(stainTex);
     this.stain = new THREE.MeshBasicMaterial({ map: stainTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
-    this.puddle = std({ color: night ? '#0c1016' : '#3a3c3e', roughness: 0.04, metalness: 0.9, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, alphaMap: stainTex });
+    this.puddle = std({ color: night ? '#0c1016' : '#3a3c3e', roughness: 0.3, metalness: 0.4, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, alphaMap: stainTex });
     this.disposables.push(this.stain);
   }
 
