@@ -3,7 +3,9 @@ import type { Physics } from '../physics/Physics';
 import { canvasTexture, glowMaterial, mats, softParticleTexture } from '../engine/materials';
 import type { Arena } from './IndustrialArena';
 import { skyDome } from './IndustrialArena';
-import { isUltra } from '../engine/gfxTier';
+import { isUltra, isDetailed } from '../engine/gfxTier';
+import { Detailer, groundGrime } from './props';
+import { buildAtmosphere } from './atmosphere';
 import { mergeStatic } from './merge';
 
 interface Obstacle { min: THREE.Vector2; max: THREE.Vector2 }
@@ -96,6 +98,10 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   const HALF = 135;
   const obstacles: Obstacle[] = [];
   const disposables: { dispose(): void }[] = [];
+  // High / Ultra detail uses its own random stream so the collision layout is the same on every tier
+  const D = isDetailed() ? new Detailer(group, false) : null;
+  if (D) disposables.push(D);
+  const dr = rng(99);
 
   const sunDir = new THREE.Vector3(-0.6, 0.28, 0.5).normalize();
   scene.background = new THREE.Color('#c98a5e');
@@ -123,6 +129,7 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   ground.receiveShadow = true;
   group.add(ground);
   physics.addStaticBox(new THREE.Vector3(0, -1, 0), new THREE.Vector3(700, 1, 700));
+  if (D) disposables.push(groundGrime(group, 300, '70,36,20', 0.3));
 
   const rockMat = new THREE.MeshStandardMaterial({ map: rockTexture(), roughness: 0.95, metalness: 0, flatShading: true });
   const rockDark = new THREE.MeshStandardMaterial({ color: '#6e3a24', roughness: 1, flatShading: true });
@@ -223,6 +230,19 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
     arm.rotation.z = 0.5;
     const [kx, kz] = at(9, 0);
     addBox(kx, 3, kz, 2.4, 2.2, 3, M.gunmetal, rot);
+    if (D) {
+      const B = (lx: number, y: number, lz: number, w: number, h: number, d: number, mat: THREE.Material, cast = false) => { const [px, pz] = at(lx, lz); return D.box(px, y, pz, w, h, d, mat, rot, cast); };
+      // track treads, cab glass, exhaust stacks, handrails, counterweight
+      for (const lz of [-3.2, 3.2]) for (let lx = -4.6; lx <= 4.6; lx += 0.7) B(lx, 2.45, lz, 0.3, 0.12, 1.2, M.rubber);
+      for (const lz of [-3.2, 3.2]) for (const lx of [-3.8, -1.3, 1.3, 3.8]) { const [px, pz] = at(lx, lz + Math.sign(lz) * 0.55); const w = D.cyl(px, 1.1, pz, 0.7, 0.3, M.gunmetal, 12, false); w.rotation.set(Math.PI / 2, rot, 0, 'YXZ'); }
+      B(-0.7, 6.8, 2, 0.08, 1.3, 2.0, D.window);
+      B(-2, 6.8, 3.22, 2.2, 1.3, 0.08, D.window);
+      for (const lz of [-1.5, -0.5]) { const [px, pz] = at(-2.6, lz); D.cyl(px, 6.6, pz, 0.18, 1.8, M.darkMetal, 8, false); }
+      B(-3.7, 3.6, 0, 0.6, 2.6, 5.4, M.darkMetal, true);
+      { const [a0x, a0z] = at(-3.2, -3.1), [a1x, a1z] = at(3.2, -3.1); D.railing(new THREE.Vector2(a0x, a0z), new THREE.Vector2(a1x, a1z), 5.7); }
+      { const [px, pz] = at(0, -3.25); D.ladder(px, pz, 0.3, 5.7, rot + Math.PI, false); }
+      D.wallLamp(...(() => { const [px, pz] = at(-0.7, 3.1); return [px, 7.9, pz] as const; })(), rot);
+    }
   };
   excavator(108, 40, Math.PI);
   excavator(-105, 85, 0.6);
@@ -238,7 +258,21 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
         w.position.set(x + lx * c + lz * s, 1.8, z - lx * s + lz * c);
         w.castShadow = true;
         group.add(w);
+        if (D) { const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.3, 10), D.steel); hub.rotation.copy(w.rotation); hub.position.copy(w.position); group.add(hub); }
       }
+    if (D) {
+      const c = Math.cos(rot), s = Math.sin(rot);
+      const at = (lx: number, lz: number) => [x + lx * c + lz * s, z - lx * s + lz * c] as const;
+      const B = (lx: number, y: number, lz: number, w: number, h: number, d: number, mat: THREE.Material, cast = false) => { const [px, pz] = at(lx, lz); return D.box(px, y, pz, w, h, d, mat, rot, cast); };
+      // dump-bed ribs, raised cab with glass, grille, ladder and mirrors
+      for (let lx = -4; lx <= 4; lx += 2) B(lx, 4.8, 0, 0.35, 2.1, 7.6, yellow);
+      B(-6.2, 5.4, 1.8, 2.4, 1.8, 2.6, yellow, true);
+      B(-7.42, 5.6, 1.8, 0.08, 1.0, 2.2, D.window);
+      B(-7.1, 2.2, 0, 0.12, 2.2, 5.6, M.darkMetal);
+      for (const lz of [-2.2, 2.2]) B(-7.15, 3.6, lz, 0.1, 0.4, 0.8, D.lamp);
+      { const [px, pz] = at(-6.6, -3.6); D.ladder(px, pz, 0.2, 4.4, rot - Math.PI / 2, false); }
+      B(-7.0, 6.6, 3.3, 0.1, 0.8, 0.5, M.frame);
+    }
   };
   truck(-30, 85, 0.3);
   truck(55, -95, -0.4);
@@ -247,6 +281,16 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
     const x = -110 + i * 12, z = -40 + i * 6;
     addBox(x, 4, z, 1, 8, 1, M.frame, 0, true);
     addBox(x + 5, 8.4, z + 2.5, 13, 0.8, 2.2, M.gunmetal, -0.46, false);
+    if (D) {
+      // side rails, rollers, a ribbon of ore on the belt and cross-bracing on the legs
+      const r = -0.46, c = Math.cos(r), s = Math.sin(r);
+      for (const lz of [-1.2, 1.2]) D.box(x + 5 + lz * s, 9.1, z + 2.5 + lz * c, 13, 0.5, 0.12, M.frame, r, false);
+      for (let lx = -6; lx <= 6; lx += 1.5) { const rl = D.cyl(x + 5 + lx * c, 8.0, z + 2.5 - lx * s, 0.18, 2.3, D.steel, 8, false); rl.rotation.set(Math.PI / 2, r, 0, 'YXZ'); }
+      D.box(x + 5, 8.95, z + 2.5, 12.6, 0.3, 1.5, rockDark, r, false);
+      D.rod(new THREE.Vector3(x - 0.5, 0.5, z), new THREE.Vector3(x + 0.5, 7.5, z), 0.08, M.frame, 5, false);
+      D.rod(new THREE.Vector3(x + 0.5, 0.5, z), new THREE.Vector3(x - 0.5, 7.5, z), 0.08, M.frame, 5, false);
+      D.box(x, 0.3, z, 1.8, 0.6, 1.8, D.concrete, 0, false);
+    }
   }
   // ore piles
   for (const [x, z, r] of [[-20, -95, 9], [80, 10, 7], [-85, 110, 8]] as const) {
@@ -270,6 +314,60 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
     b.userData.dynamic = true;
     group.add(b);
     beacons.push(b);
+    if (D) { D.box(x, 0.3, z, 1.4, 0.6, 1.4, D.concrete, 0, false); for (const a of [0, 2.1, 4.2]) D.rod(new THREE.Vector3(x, 10, z), new THREE.Vector3(x + Math.cos(a) * 5, 0, z + Math.sin(a) * 5), 0.03, D.steel, 4, false); }
+  }
+
+  // ── High / Ultra: scree, dry shrubs, mining camp clutter, wrecks ──
+  if (D) {
+    const clear = (x: number, z: number, m: number) => Math.hypot(x, z + 112) > 16 && Math.hypot(x, z - 106) > 14 && !obstacles.some((o) => x > o.min.x - m && x < o.max.x + m && z > o.min.y - m && z < o.max.y + m);
+    const scree = new THREE.DodecahedronGeometry(1, 0);
+    for (let i = 0; i < 220; i++) {
+      const x = (dr() - 0.5) * HALF * 1.9, z = (dr() - 0.5) * HALF * 1.9;
+      if (!clear(x, z, 0.3)) continue;
+      const sz = 0.15 + dr() * dr() * 0.9;
+      const b = new THREE.Mesh(scree.clone(), dr() < 0.5 ? rockMat : rockDark);
+      b.scale.set(sz * (0.8 + dr() * 0.6), sz * (0.5 + dr() * 0.4), sz * (0.8 + dr() * 0.6));
+      b.position.set(x, sz * 0.3, z);
+      b.rotation.set(dr() * 3, dr() * 3, dr() * 3);
+      b.castShadow = sz > 0.4; b.receiveShadow = true;
+      group.add(b);
+    }
+    scree.dispose();
+    const shrubMat = new THREE.MeshStandardMaterial({ color: '#6b6a3a', roughness: 1, flatShading: true });
+    const deadMat = new THREE.MeshStandardMaterial({ color: '#8a6a44', roughness: 1, flatShading: true });
+    disposables.push(shrubMat, deadMat);
+    for (let i = 0; i < 70; i++) {
+      const x = (dr() - 0.5) * HALF * 1.9, z = (dr() - 0.5) * HALF * 1.9;
+      if (!clear(x, z, 0.5)) continue;
+      const n = 2 + Math.floor(dr() * 3), mat = dr() < 0.6 ? shrubMat : deadMat;
+      for (let k = 0; k < n; k++) {
+        const r = 0.4 + dr() * 0.6;
+        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), mat);
+        b.scale.y = 0.6;
+        b.position.set(x + (dr() - 0.5) * 1.4, r * 0.4, z + (dr() - 0.5) * 1.4);
+        b.rotation.y = dr() * 3;
+        b.castShadow = true; b.receiveShadow = true;
+        group.add(b);
+      }
+    }
+    // camp clutter near the machinery
+    for (const [x, z] of [[100, 30], [-98, 78], [-24, 78], [48, -88], [-70, -20], [-20, -84]] as const) {
+      for (let k = 0; k < 2; k++) { const a = dr() * 6.28, d = 3 + dr() * 4; if (clear(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.8)) D.barrelCluster(x + Math.cos(a) * d, z + Math.sin(a) * d); }
+      { const a = dr() * 6.28, d = 4 + dr() * 4; if (clear(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.8)) D.palletStack(x + Math.cos(a) * d, z + Math.sin(a) * d); }
+      { const a = dr() * 6.28, d = 4 + dr() * 5; if (clear(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.5)) { for (let k = 0; k < 3; k++) D.tyre(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.3 + k * 0.6); } }
+      D.decal(x + (dr() - 0.5) * 10, z + (dr() - 0.5) * 10, 3 + dr() * 4, D.stain);
+    }
+    // burnt-out wrecks: a tipped buggy chassis and scattered plates
+    const burnt = new THREE.MeshStandardMaterial({ color: '#2a2420', roughness: 0.9, metalness: 0.3 });
+    disposables.push(burnt);
+    for (const [x, z, r] of [[25, 15, 0.6], [-40, 15, 2.1], [60, 60, -1.0], [-15, -40, 1.3]] as const) {
+      if (!clear(x, z, 1.5)) continue;
+      const hull = D.box(x, 0.9, z, 4.4, 1.4, 2.4, burnt, r, true);
+      hull.rotation.z = 0.25;
+      D.box(x + 0.4, 1.9, z, 1.8, 0.9, 2.0, burnt, r, true);
+      for (let k = 0; k < 5; k++) { const p = D.box(x + (dr() - 0.5) * 9, 0.1, z + (dr() - 0.5) * 9, 0.6 + dr() * 1.4, 0.08, 0.4 + dr(), burnt, dr() * 3, true); p.rotation.x = (dr() - 0.5) * 0.4; }
+      D.decal(x, z, 9, D.stain);
+    }
   }
 
   // ── wind-blown dust ──
@@ -289,6 +387,8 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   group.add(dust);
 
   mergeStatic(group);
+  const atmo = D ? buildAtmosphere(group, { kind: 'mesa', fogColor: '#c48d66', sunDir }) : null;
+  if (atmo) disposables.push(atmo);
 
   // ── navigation points ──
   const navPoints: THREE.Vector3[] = [];
@@ -315,6 +415,7 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
     ],
     update(dt, focus, effects) {
       t += dt;
+      atmo?.update(dt, focus);
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);
       const blink = Math.sin(t * 2.4) > 0.7;

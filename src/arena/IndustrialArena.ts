@@ -4,7 +4,9 @@ import type { Effects } from '../effects/Effects';
 import { canvasTexture, glowMaterial, mats } from '../engine/materials';
 import { mergeStatic } from './merge';
 import { worldUV } from '../mech/geometry';
-import { isUltra } from '../engine/gfxTier';
+import { isUltra, isDetailed } from '../engine/gfxTier';
+import { Detailer, groundGrime } from './props';
+import { buildAtmosphere } from './atmosphere';
 
 export interface Arena {
   group: THREE.Group;
@@ -18,6 +20,9 @@ export interface Arena {
 }
 
 interface Obstacle { min: THREE.Vector2; max: THREE.Vector2 }
+
+const DAY_FOG = '#b49b80';
+const TOWERS = [[-40, -40], [40, 40], [-40, 60], [70, -60], [-100, 0], [100, 40]] as const;
 
 /* ───────── procedural textures ───────── */
 
@@ -145,12 +150,20 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   const HALF = 125;
   const obstacles: Obstacle[] = [];
   const disposables: { dispose(): void }[] = [];
+  // High / Ultra: extra non-colliding detail props and an atmosphere layer
+  const D = isDetailed() ? new Detailer(group, night) : null;
+  if (D) disposables.push(D);
 
   const moonDir = new THREE.Vector3(-0.4, 0.55, -0.5).normalize();
   if (night) {
     scene.background = new THREE.Color('#0b1018');
     scene.fog = new THREE.Fog('#0e141c', 60, 380);
     group.add(skyDome('#04070d', '#1a2230', '#07090c', moonDir, new THREE.Color(0.55, 0.65, 0.85), 1.2));
+  } else if (D) {
+    // High / Ultra: late-afternoon sky, warm dusty horizon
+    scene.background = new THREE.Color('#b39a7e');
+    scene.fog = new THREE.Fog(DAY_FOG, 110, 540);
+    group.add(skyDome('#3d6189', '#e3b98a', '#5a4c3e', new THREE.Vector3(0.5, 0.35, -0.6).normalize(), new THREE.Color(1.0, 0.7, 0.4)));
   } else {
     scene.background = new THREE.Color('#8f8577');
     scene.fog = new THREE.Fog('#9a8f80', 120, 520);
@@ -179,6 +192,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   ground.receiveShadow = true;
   group.add(ground);
   physics.addStaticBox(new THREE.Vector3(0, -1, 0), new THREE.Vector3(700, 1, 700));
+  if (D) disposables.push(groundGrime(group, 270, night ? '6,8,10' : '28,24,19', night ? 0.5 : 0.32));
 
   // painted lane markings
   const markMat = new THREE.MeshBasicMaterial({ map: markingsTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -240,6 +254,21 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     }
     // hazard stripe along the top
     addBox(x, WH - 0.4, z, horizontal ? HALF * 2 + 8 : 4.2, 0.5, horizontal ? 4.2 : HALF * 2 + 8, M.hazard, 0, false, false);
+    if (D) {
+      // coping cap and wall-mounted pipe runs on brackets
+      D.box(x, WH + 0.15, z, horizontal ? HALF * 2 + 8 : 4.8, 0.3, horizontal ? 4.8 : HALF * 2 + 8, D.concrete, 0, false);
+      if (side === 0 || side === 3) {
+        const off = HALF - 2.1; // in front of the buttresses
+        const at = (u: number, y: number) => horizontal ? new THREE.Vector3(u, y, sign * off) : new THREE.Vector3(sign * off, y, u);
+        D.pipe(at(-HALF + 2, 8), at(HALF - 2, 8), 0.45, M.gunmetal, 5);
+        D.pipe(at(-HALF + 2, 9.3), at(HALF - 2, 9.3), 0.3, D.rust, 5);
+        for (let i = -HALF + 5; i <= HALF - 5; i += 12.5) {
+          const b0 = at(i, 8.6), b1 = horizontal ? new THREE.Vector3(i, 8.6, sign * (HALF + 0.2)) : new THREE.Vector3(sign * (HALF + 0.2), 8.6, i);
+          D.rod(b0, b1, 0.12, M.frame, 6, false);
+          D.rod(at(i, 7.4), at(i, 9.8), 0.1, M.frame, 6, false);
+        }
+      }
+    }
   }
 
   // ── warehouses ──
@@ -277,6 +306,68 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
         const lx = sx * w / 2, lz = sz * d / 2;
         addBox(x + lx * c + lz * s, h / 2, z - lx * s + lz * c, 1, h + 0.4, 1, M.frame, rot, false);
       }
+    if (D) detailWarehouse(D, x, z, w, d, h, rot, mi);
+  };
+  let bayNo = 0;
+  const detailWarehouse = (D: Detailer, x: number, z: number, w: number, d: number, h: number, rot: number, mi: number) => {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    const L = (lx: number, lz: number) => [x + lx * c + lz * s, z - lx * s + lz * c] as const;
+    const B = (lx: number, y: number, lz: number, bw: number, bh: number, bd: number, mat: THREE.Material, cast = false) => { const [px, pz] = L(lx, lz); return D.box(px, y, pz, bw, bh, bd, mat, rot, cast); };
+    // concrete plinth
+    B(0, 0.45, 0, w + 0.4, 0.9, d + 0.4, D.concrete);
+    // pilasters on all four faces (leave the big door clear)
+    for (let lx = -w / 2 + 4; lx <= w / 2 - 3.5; lx += 5) {
+      B(lx, h / 2, -(d / 2 + 0.18), 0.6, h, 0.36, M.frame);
+      if (Math.abs(lx) > w * 0.24) B(lx, h / 2, d / 2 + 0.18, 0.6, h, 0.36, M.frame);
+    }
+    for (let lz = -d / 2 + 4; lz <= d / 2 - 3.5; lz += 5)
+      for (const sx of [-1, 1]) B(sx * (w / 2 + 0.18), h / 2, lz, 0.36, h, 0.6, M.frame);
+    // high window bands on the side and back walls, with sills
+    const wy = h * 0.74;
+    for (let lz = -d / 2 + 1.8; lz <= d / 2 - 1.8; lz += 2.5)
+      for (const sx of [-1, 1]) {
+        B(sx * (w / 2 + 0.07), wy, lz, 0.12, 1.3, 2.0, D.window);
+        B(sx * (w / 2 + 0.16), wy - 0.75, lz, 0.22, 0.12, 2.2, D.steel);
+      }
+    for (let lx = -w / 2 + 1.8; lx <= w / 2 - 1.8; lx += 2.5) {
+      B(lx, wy, -(d / 2 + 0.07), 2.0, 1.3, 0.12, D.window);
+      B(lx, wy - 0.75, -(d / 2 + 0.16), 2.2, 0.12, 0.22, D.steel);
+    }
+    // gutters and downpipes
+    for (const sz of [-1, 1]) B(0, h - 0.05, sz * (d / 2 + 0.85), w + 1.4, 0.35, 0.35, M.darkMetal);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const [px, pz] = L(sx * (w / 2 + 0.55), sz * (d / 2 + 0.85)); D.cyl(px, h / 2, pz, 0.14, h, M.darkMetal, 8, false); }
+    // personnel door with awning and lamp on the side wall
+    B(w / 2 + 0.08, 1.2, d / 2 - 3, 0.15, 2.4, 1.2, M.darkMetal);
+    B(w / 2 + 0.6, 2.75, d / 2 - 3, 1.2, 0.1, 1.9, M.frame);
+    { const [px, pz] = L(w / 2 + 0.3, d / 2 - 3); D.wallLamp(px, 3.3, pz, rot + Math.PI / 2); }
+    // lamps beside the big door
+    for (const sx of [-1, 1]) { const [px, pz] = L(sx * w * 0.27, d / 2 + 0.4); D.wallLamp(px, h * 0.72, pz, rot); }
+    // roof: skylights, exhaust fans, parapet ladder on the back wall
+    for (const sz of [-1, 1]) B(0, h + 1.32, sz * d * 0.22, w * 0.62, 0.24, 1.6, D.window);
+    for (const lx of [-w * 0.36, w * 0.12]) { const [px, pz] = L(lx, d * 0.32); D.cyl(px, h + 1.65, pz, 0.8, 0.9, D.steel, 14, true); D.cyl(px, h + 2.15, pz, 0.95, 0.12, M.darkMetal, 14, false); }
+    { const [px, pz] = L(w / 2 - 2.5, -(d / 2 + 0.3)); D.ladder(px, pz, 0, h + 1.6, rot + Math.PI); }
+    // bay sign above the door
+    const no = ++bayNo;
+    const tex = canvasTexture(256, (g, sz) => {
+      g.fillStyle = ['#d8a020', '#c9c2b0', '#3f7fa0'][mi % 3];
+      g.fillRect(0, 0, sz, sz);
+      g.fillStyle = '#16181a';
+      g.fillRect(0, sz * 0.12, sz, sz * 0.76);
+      g.fillStyle = '#f0ece0';
+      // the plate is ~2.9x wider than tall: squeeze the text so it reads with normal proportions
+      g.save();
+      g.translate(sz / 2, sz / 2 + 6);
+      g.scale(0.36, 1);
+      g.font = `bold ${Math.round(sz * 0.62)}px sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(`BAY ${String(no).padStart(2, '0')}`, 0, 0, sz / 0.36 * 0.9);
+      g.restore();
+    });
+    tex.repeat.set(1, 1);
+    const signMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: night ? 0.35 : 0 });
+    disposables.push(tex, signMat);
+    const sign = B(0, h * 0.86, d / 2 + 0.12, Math.min(9, w * 0.32), Math.min(9, w * 0.32) * 0.35, 0.12, signMat);
+    sign.userData.dynamic = true; // its own material: keep it out of the merge buckets
   };
   buildWarehouse(-70, -20, 34, 22, 16, 0, 0);
   buildWarehouse(72, 10, 26, 36, 18, 0, 1);
@@ -292,7 +383,19 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     return m;
   });
   const container = (x: number, z: number, rot: number, stack: number) => {
-    for (let k = 0; k < stack; k++) addBox(x, 1.45 + k * 2.9, z, 12, 2.9, 2.9, contMats[Math.floor(Math.random() * contMats.length)], rot + (k ? (Math.random() - 0.5) * 0.06 : 0), k === 0 || true);
+    for (let k = 0; k < stack; k++) {
+      const r = rot + (k ? (Math.random() - 0.5) * 0.06 : 0), y = 1.45 + k * 2.9;
+      addBox(x, y, z, 12, 2.9, 2.9, contMats[Math.floor(Math.random() * contMats.length)], r, true);
+      if (D) {
+        const c = Math.cos(r), s = Math.sin(r);
+        const at = (lx: number, lz: number) => [x + lx * c + lz * s, z - lx * s + lz * c] as const;
+        // corner posts, top/bottom rails and locking bars on the doors
+        for (const lx of [-5.93, 5.93]) for (const lz of [-1.38, 1.38]) { const [px, pz] = at(lx, lz); D.box(px, y, pz, 0.26, 2.94, 0.26, M.darkMetal, r, false); }
+        for (const ly of [-1.38, 1.38]) for (const lz of [-1.42, 1.42]) { const [px, pz] = at(0, lz); D.box(px, y + ly, pz, 12, 0.18, 0.1, M.darkMetal, r, false); }
+        for (const lz of [-1.0, -0.35, 0.35, 1.0]) { const [px, pz] = at(6.04, lz); D.cyl(px, y, pz, 0.045, 2.6, D.steel, 6, false); }
+        { const [px, pz] = at(6.02, 0); D.box(px, y, pz, 0.04, 2.7, 0.05, M.darkMetal, r, false); }
+      }
+    }
   };
   const yard: [number, number, number, number][] = [
     [10, 30, 0, 2], [10, 34, 0, 1], [24, 30, 0, 3], [-10, -30, Math.PI / 2, 2], [-14, -30, Math.PI / 2, 1],
@@ -312,9 +415,23 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     const band = new THREE.Mesh(new THREE.CylinderGeometry(6.05, 6.05, 0.8, 24, 1, true), M.hazard);
     band.position.set(x, 3, z);
     group.add(band);
+    if (D) {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(6.2, 28, 8, 0, Math.PI * 2, 0, Math.PI / 2), D.steel);
+      dome.scale.y = 0.28;
+      dome.position.set(x, 12.8, z);
+      dome.castShadow = true; dome.receiveShadow = true;
+      group.add(dome);
+      D.cyl(x, 0.3, z, 6.8, 0.6, D.concrete, 28, false);
+      for (const y of [6, 9]) D.ring(x, y, z, 6.04, 0.09, M.frame, 40, false);
+      D.railRing(x, z, 12.8, 5.9);
+      const out = Math.atan2(x - 91, z + 85); // face away from the farm's middle
+      D.ladder(x + Math.sin(out) * 6.35, z + Math.cos(out) * 6.35, 0, 13.6, out);
+      D.cyl(x + 1.2, 13.8, z - 1, 0.35, 1.4, M.darkMetal, 10, false);
+    }
   }
   const pipeMat = M.gunmetal;
   const pipe = (a: THREE.Vector3, b: THREE.Vector3, r: number) => {
+    if (D) { D.pipe(a, b, r, pipeMat, 3.5); return; }
     const len = a.distanceTo(b);
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), pipeMat);
     m.position.copy(a).add(b).multiplyScalar(0.5);
@@ -327,6 +444,17 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   pipe(new THREE.Vector3(72, 10, -20), new THREE.Vector3(72, 10, -70), 0.8);
   pipe(new THREE.Vector3(72, 10, -70), new THREE.Vector3(85, 10, -75), 0.8);
   for (let z = -25; z >= -70; z -= 11) addBox(72, 5, z, 1, 10, 1, M.frame, 0, true);
+  if (D) {
+    D.joint(new THREE.Vector3(100, 8, -85), 0.6);
+    D.joint(new THREE.Vector3(72, 10, -70), 0.8);
+    // second, thinner line on the same supports, cross beams and valve wheels
+    D.pipe(new THREE.Vector3(73.5, 10.4, -20), new THREE.Vector3(73.5, 10.4, -70), 0.4, D.rust, 3.5);
+    for (let z = -25; z >= -70; z -= 11) D.box(72.7, 9.3, z, 3.2, 0.4, 0.6, M.frame, 0, true);
+    for (const [vx, vz] of [[85, -88], [97, -82], [72, -45]] as const) {
+      D.cyl(vx, vz === -45 ? 10.9 : 8.9, vz, 0.12, 0.9, M.darkMetal, 6, false);
+      D.ring(vx, vz === -45 ? 11.4 : 9.4, vz, 0.45, 0.06, M.hazard, 16, false);
+    }
+  }
 
   // ── smoke stacks with aircraft warning lights ──
   const stackMat = new THREE.MeshStandardMaterial({ color: '#7d756b', roughness: 0.9, metalness: 0.1 });
@@ -351,6 +479,18 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     wl.userData.dynamic = true;
     warnLights.push(wl);
     stackTops.push(new THREE.Vector3(x, h + 1, z));
+    if (D) {
+      const rAt = (y: number) => 3.8 - 1.2 * (y / h);
+      // tilted ladder hugging the tapered stack
+      for (const lx of [-0.35, 0.35]) D.rod(new THREE.Vector3(x + lx, 0, z + rAt(0) + 0.3), new THREE.Vector3(x + lx, h, z + rAt(h) + 0.3), 0.05, M.frame, 5, false);
+      for (let y = 0.5; y < h; y += 0.5) D.box(x, y, z + rAt(y) + 0.3, 0.7, 0.05, 0.05, M.frame, 0, false);
+      for (const py of [h * 0.55, h - 0.6]) {
+        const r = rAt(py) + 1.3;
+        D.cyl(x, py, z, r, 0.2, M.darkMetal, 24, true);
+        D.railRing(x, z, py + 0.1, r - 0.1);
+      }
+      D.cyl(x, h + 0.25, z, 2.75, 0.5, M.darkMetal, 20, false);
+    }
   }
 
   // ── gantry crane spanning the central yard ──
@@ -368,6 +508,22 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   cable.position.set(6, 15, 3);
   group.add(cable);
   addBox(6, 7, 3, 3, 1.2, 3, M.hazard, 0, false);
+  if (D) {
+    for (const x of [-22, 22]) {
+      for (const [y0, y1] of [[2, 12], [12, 23]]) {
+        D.rod(new THREE.Vector3(x, y0, -2), new THREE.Vector3(x, y1, 8), 0.16, craneMat, 6);
+        D.rod(new THREE.Vector3(x, y0, 8), new THREE.Vector3(x, y1, -2), 0.16, craneMat, 6);
+      }
+      D.box(x, 12, 3, 0.8, 0.8, 10, craneMat);
+      D.ladder(x + 1.1, -2, 0, 23.5, Math.PI / 2, true);
+    }
+    // operator cab with windows, rails on the girders, hook block
+    D.box(-19.5, 20.5, 8, 3, 2.6, 2.6, M.darkMetal);
+    D.box(-18, 20.8, 8, 0.1, 1.2, 2.2, D.window, 0, false);
+    for (const z of [-2, 8]) D.box(0, 25.5, z, 46, 0.2, 0.4, D.steel, 0, false);
+    for (const sx of [-1, 1]) D.box(6 + sx * 0.8, 6.0, 3, 0.4, 0.9, 0.4, M.darkMetal, 0, false);
+    D.wallLamp(0, 23.4, -2.8, 0);
+  }
 
   // ── concrete jersey barriers & bunkers (low cover) ──
   const barrierMat = new THREE.MeshStandardMaterial({ color: '#8a857c', roughness: 0.95 });
@@ -391,7 +547,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   }
 
   // ── light towers ──
-  for (const [x, z] of [[-40, -40], [40, 40], [-40, 60], [70, -60], [-100, 0], [100, 40]] as const) {
+  for (const [x, z] of TOWERS) {
     addCyl(x, 9, z, 0.35, 18, M.frame, true, 8);
     const head = new THREE.Mesh(new THREE.BoxGeometry(3, 1, 1), M.darkMetal);
     head.position.set(x, 18.2, z);
@@ -399,6 +555,13 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     const lens = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, 0.1), glowMaterial('#fff1cf', 4));
     lens.position.set(x, 18.2, z + 0.55);
     group.add(lens);
+    if (D) {
+      D.box(x, 0.4, z, 1.6, 0.8, 1.6, D.concrete, 0, false);
+      D.box(x, 17.4, z - 0.2, 3.4, 0.12, 1.6, M.frame, 0, false);
+      D.railing(new THREE.Vector2(x - 1.7, z - 1), new THREE.Vector2(x + 1.7, z - 1), 17.4);
+      D.ladder(x, z - 0.45, 0, 17.4, Math.PI, false);
+      D.box(x + 0.6, 1.6, z + 0.45, 0.6, 0.9, 0.35, M.darkMetal, 0, false);
+    }
     if (night) {
       const pl = new THREE.PointLight('#ffe6b8', 900, 70, 2);
       pl.position.set(x, 17, z + 1.5);
@@ -422,8 +585,47 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     addBox(x, s / 2, z, s, s, s, Math.random() < 0.3 ? M.hazard : crateMat, Math.random() * 3, false);
   }
 
-  // distant city blocks outside the walls (Ultra): window-grid facades, rooftop plant and beacon masts
-  if (!isUltra()) {
+  // ── ground clutter (High / Ultra): barrels, pallets, tyres, oil stains, puddles ──
+  if (D) {
+    const freeSpot = (margin: number): [number, number] | null => {
+      for (let tries = 0; tries < 20; tries++) {
+        const x = (Math.random() - 0.5) * HALF * 1.84, z = (Math.random() - 0.5) * HALF * 1.84;
+        if (Math.hypot(x, z + 105) < 18 || Math.abs(z - 100) < 14) continue;
+        if (obstacles.some((o) => x > o.min.x - margin && x < o.max.x + margin && z > o.min.y - margin && z < o.max.y + margin)) continue;
+        return [x, z];
+      }
+      return null;
+    };
+    // hug walls and buildings: try spots near obstacles first for barrels/pallets
+    const nearObstacle = (): [number, number] | null => {
+      for (let tries = 0; tries < 20; tries++) {
+        const o = obstacles[Math.floor(Math.random() * obstacles.length)];
+        const side = Math.floor(Math.random() * 4);
+        const x = side < 2 ? o.min.x + Math.random() * (o.max.x - o.min.x) : side === 2 ? o.min.x - 1.8 : o.max.x + 1.8;
+        const z = side >= 2 ? o.min.y + Math.random() * (o.max.y - o.min.y) : side === 0 ? o.min.y - 1.8 : o.max.y + 1.8;
+        if (Math.abs(x) > HALF - 3 || Math.abs(z) > HALF - 3) continue;
+        if (Math.hypot(x, z + 105) < 18 || Math.abs(z - 100) < 14) continue;
+        if (obstacles.some((q) => x > q.min.x - 0.9 && x < q.max.x + 0.9 && z > q.min.y - 0.9 && z < q.max.y + 0.9)) continue;
+        return [x, z];
+      }
+      return null;
+    };
+    for (let i = 0; i < 26; i++) { const p = nearObstacle(); if (p) D.barrelCluster(p[0], p[1]); }
+    for (let i = 0; i < 22; i++) { const p = nearObstacle(); if (p) D.palletStack(p[0], p[1]); }
+    for (let i = 0; i < 10; i++) {
+      const p = nearObstacle(); if (!p) continue;
+      const n = 1 + Math.floor(Math.random() * 4);
+      for (let k = 0; k < n; k++) D.tyre(p[0] + (Math.random() - 0.5) * 0.3, p[1] + (Math.random() - 0.5) * 0.3, 0.3 + k * 0.6);
+      if (Math.random() < 0.5) D.tyre(p[0] + 2, p[1], 0, true);
+    }
+    for (let i = 0; i < 45; i++) { const p = freeSpot(0); if (p) D.decal(p[0], p[1], 3 + Math.random() * 7, D.stain); }
+    for (let i = 0; i < (night ? 34 : 22); i++) { const p = freeSpot(1); if (p) D.decal(p[0], p[1], 2.5 + Math.random() * 6, D.puddle, 0.035); }
+    // jersey barriers get scuffs: concrete rubble chunks at their ends
+    for (const [x, z] of barriers) for (let k = 0; k < 3; k++) D.box(x + (Math.random() - 0.5) * 9, 0.18, z + (Math.random() - 0.5) * 3, 0.3 + Math.random() * 0.5, 0.3, 0.3 + Math.random() * 0.4, D.concrete, Math.random() * 3, true);
+  }
+
+  // distant city blocks outside the walls (High / Ultra): window-grid facades, rooftop plant and beacon masts
+  if (!isDetailed()) {
     const farMat = new THREE.MeshStandardMaterial({ color: '#5d5a55', roughness: 1 });
     disposables.push(farMat);
     for (let i = 0; i < 30; i++) {
@@ -479,6 +681,14 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
 
   mergeStatic(group);
 
+  const atmo = D ? buildAtmosphere(group, {
+    kind: night ? 'night' : 'day',
+    fogColor: night ? '#0e141c' : DAY_FOG,
+    sunDir: night ? moonDir : new THREE.Vector3(0.5, 0.35, -0.6).normalize(),
+    shafts: TOWERS.map(([x, z]) => ({ x, y: 17, z })),
+  }) : null;
+  if (atmo) disposables.push(atmo);
+
   let t = 0;
   let smokeT = 0;
   return {
@@ -495,6 +705,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     ],
     update(dt, focus, effects) {
       t += dt;
+      atmo?.update(dt, focus);
       // keep the shadow frustum centred on the action
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);

@@ -6,3 +6,8 @@
 let ultra = false;
 export const isUltra = (): boolean => ultra;
 export function setUltra(v: boolean): void { ultra = v; }
+
+/** High and Ultra: detailed arena props and the atmosphere layer (clouds, ground haze, drifting particles). */
+let detailed = false;
+export const isDetailed = (): boolean => detailed;
+export function setDetailed(v: boolean): void { detailed = v; }

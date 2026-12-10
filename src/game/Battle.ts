@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { setUltra } from '../engine/gfxTier';
+import { setUltra, setDetailed } from '../engine/gfxTier';
 import { Renderer } from '../engine/Renderer';
 import { Input } from '../engine/Input';
 import { audio } from '../engine/AudioEngine';
@@ -104,6 +104,7 @@ export class Battle {
     if (this.disposed) return;
     const q = this.opts.quality;
     setUltra(q === 'ultra');
+    setDetailed(q === 'high' || q === 'ultra');
     this.renderer = new Renderer(this.container, {
       bloom: this.opts.bloom && q !== 'low',
       shadows: q !== 'low',
