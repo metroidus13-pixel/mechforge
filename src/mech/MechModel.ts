@@ -563,19 +563,23 @@ export class MechModel {
       g.add(mesh(plate(W * 0.6, 0.18, D * 0.9, 0.08, 0.2), primary, 0, cy + H * 0.52, 0));
     }
 
-    // armour package (visual thickness reflects armour rating)
-    const armorStart = g.children.length;
+    // armour package (visual thickness reflects armour rating). Built in the chest plate's own frame
+    // so it lies on the (tilted) chest surface for every torso instead of floating in front of it.
+    const armorFrame = new THREE.Group();
+    armorFrame.position.copy(chest.position);
+    armorFrame.rotation.copy(chest.rotation);
+    armorFrame.userData.slot = 'armor';
+    const face = 0.19 - 0.03; // chest plate front surface, sunk slightly so plates sit on it
+    const ay = (y: number) => y - chest.position.y;
     if (armor.style === 'reactive') {
       for (let ix = -1; ix <= 1; ix++)
-        for (let iy = 0; iy < 2; iy++) g.add(mesh(rbox(W * 0.24, H * 0.2, 0.18, 0.03), primary, ix * W * 0.27, cy + 0.1 + iy * H * 0.24, D * 0.62));
+        for (let iy = 0; iy < 2; iy++) armorFrame.add(mesh(rbox(W * 0.24, H * 0.2, 0.18, 0.03), primary, ix * W * 0.27, ay(cy + 0.1 + iy * H * 0.24), face + 0.09));
     } else if (armor.style === 'composite') {
-      const layer = mesh(plate(W * 0.6, H * 0.35, 0.16, 0.1, 0.1), secondary, 0, cy + H * 0.2, D * 0.62);
-      layer.rotation.x = -0.14;
-      g.add(layer);
+      armorFrame.add(mesh(plate(W * 0.6, H * 0.35, 0.16, 0.1, 0.1), secondary, 0, ay(cy + H * 0.2), face + 0.08));
     } else if (armor.style === 'ablative') {
-      for (let i = 0; i < 4; i++) g.add(mesh(rbox(W * 0.7, 0.03, 0.04), glowMaterial('#9be7ff', 2), 0, cy - 0.1 + i * 0.22, D * 0.63, false));
+      for (let i = 0; i < 4; i++) armorFrame.add(mesh(rbox(W * 0.7, 0.03, 0.04), glowMaterial('#9be7ff', 2), 0, ay(cy - 0.1 + i * 0.22), face + 0.04, false));
     }
-    g.children.slice(armorStart).forEach((c) => (c.userData.slot = 'armor'));
+    if (armorFrame.children.length) g.add(armorFrame);
     return g;
   }
 
