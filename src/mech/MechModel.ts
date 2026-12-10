@@ -5,7 +5,7 @@ import { WEAPON_SLOTS } from './types';
 import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, mats, paintMaterial, cachedGeo } from '../engine/materials';
 import { isUltra } from '../engine/gfxTier';
-import { group, mesh, plate, rbox, sphere, torusZ, xcyl, ycyl, zcyl } from './geometry';
+import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -17,12 +17,14 @@ const LEG_DIMS = {
   heavy: { L1: 2.0, L2: 2.05, hipW: 1.7, t: 0.95, footH: 0.5 },
   stalker: { L1: 2.1, L2: 2.6, hipW: 1.2, t: 0.48, footH: 0.4 },
   pillar: { L1: 2.05, L2: 2.1, hipW: 1.55, t: 0.82, footH: 0.46 },
+  tri: { L1: 2.1, L2: 2.3, hipW: 1.4, t: 0.66, footH: 0.42 },
 } as const;
 
 const TORSO_DIMS: Record<string, { W: number; H: number; D: number }> = {
   orb: { W: 2.4, H: 1.95, D: 2.1 },
   hex: { W: 2.9, H: 2.1, D: 2.3 },
   wedge: { W: 2.6, H: 1.8, D: 2.2 },
+  prism: { W: 2.7, H: 2.0, D: 2.2 },
   standard: { W: 2.5, H: 1.9, D: 2.0 },
   light: { W: 2.05, H: 1.65, D: 1.8 },
   heavy: { W: 3.2, H: 2.3, D: 2.5 },
@@ -34,6 +36,7 @@ const ARM_DIMS: Record<string, { U: number; F: number; t: number }> = {
   light: { U: 1.25, F: 1.35, t: 0.42 },
   heavy: { U: 1.45, F: 1.75, t: 0.78 },
   tube: { U: 1.4, F: 1.55, t: 0.5 },
+  prism: { U: 1.4, F: 1.6, t: 0.6 },
 };
 
 /* ───────────────────────── hydraulic piston ───────────────────────── */
@@ -278,7 +281,7 @@ export class MechModel {
 
     /* head */
     // heavy torsos carry a raised armour collar: lift the head so it sits on top instead of inside it
-    const headLift = P.torso.style === 'heavy' ? 0.34 : P.torso.style === 'orb' ? 0.3 : P.torso.style === 'hex' ? 0.32 : P.torso.style === 'wedge' ? 0.12 : 0;
+    const headLift = P.torso.style === 'heavy' ? 0.34 : P.torso.style === 'orb' ? 0.3 : P.torso.style === 'hex' ? 0.32 : P.torso.style === 'wedge' ? 0.12 : P.torso.style === 'prism' ? 0.5 : 0;
     this.head = group(0, TD.H + 0.45 + headLift, TD.D * 0.12, 'head');
     this.torso.add(this.head);
     this.buildHead(P.head.style, primary, secondary, glow);
@@ -418,7 +421,7 @@ export class MechModel {
     const M = mats();
     const { L1, L2, t } = LD;
     const reverse = style === 'reverse' || style === 'stalker';
-    const shaped = style === 'stalker' || style === 'pillar';
+    const shaped = style === 'stalker' || style === 'pillar' || style === 'tri';
     const hip = group((side * LD.hipW) / 2 + side * 0.25, -0.1, 0, 'hip');
     hip.userData.slot = 'legs';
     this.pelvis.add(hip);
@@ -506,6 +509,14 @@ export class MechModel {
   /** Thigh for the round leg styles: 'stalker' (thin tube with spring damper) and 'pillar' (armoured column). */
   private buildShapedThigh(thigh: THREE.Group, style: string, side: 1 | -1, L1: number, t: number, primary: THREE.Material, secondary: THREE.Material, glow: THREE.Material): void {
     const M = mats();
+    if (style === 'tri') {
+      // triangular-section thigh with a forward knife-edge
+      thigh.add(mesh(triY(t * 0.5, t * 0.62, L1 * 0.9), secondary, 0, -L1 * 0.48, 0));
+      thigh.add(mesh(pyramid(t * 1.1, t * 0.45, t * 1.0), primary, 0, -L1 * 0.06, 0));
+      for (const f of [0.35, 0.68]) thigh.add(mesh(triY(t * 0.7, t * 0.7, L1 * 0.1), primary, 0, -L1 * f, 0));
+      thigh.add(mesh(rbox(0.05, L1 * 0.4, 0.05), glow, 0, -L1 * 0.5, t * 0.33, false));
+      return;
+    }
     if (style === 'stalker') {
       thigh.add(mesh(ycyl(t * 0.3, t * 0.24, L1 * 0.95, 14), secondary, 0, -L1 / 2, 0));
       for (const f of [0.18, 0.82]) thigh.add(mesh(ycyl(t * 0.4, t * 0.4, L1 * 0.1, 14), M.frame, 0, -L1 * f, 0));
@@ -537,6 +548,18 @@ export class MechModel {
   /** Knee cap and shin for the round leg styles. */
   private buildShapedShin(knee: THREE.Group, style: string, side: 1 | -1, L2: number, t: number, primary: THREE.Material, secondary: THREE.Material, glow: THREE.Material): void {
     const M = mats();
+    if (style === 'tri') {
+      // pyramid knee cap pointing forward, inverted-triangle shin flaring to a faceted ankle guard
+      const cap = mesh(pyramid(t * 0.9, t * 0.6, t * 0.9), primary, 0, 0, t * 0.3);
+      cap.rotation.x = Math.PI / 2;
+      knee.add(cap);
+      knee.add(mesh(triY(t * 0.42, t * 0.62, L2 * 0.82), secondary, 0, -L2 * 0.45, 0));
+      const greave = mesh(triPlate(t * 1.0, L2 * 0.55, 0.14), primary, 0, -L2 * 0.38, t * 0.36);
+      greave.rotation.x = -0.08;
+      knee.add(greave);
+      knee.add(mesh(triY(t * 0.6, t * 0.5, L2 * 0.12), M.frame, 0, -L2 * 0.88, 0));
+      return;
+    }
     if (style === 'stalker') {
       // reverse knee: a swept spur points backwards
       const spur = mesh(plate(t * 0.2, t * 1.4, t * 0.9, 0.04, 0.7), primary, 0, t * 0.35, t * 0.45);
@@ -583,6 +606,30 @@ export class MechModel {
       }
       const heel = mesh(plate(0.22, 0.22, 0.8, 0.06), primary, 0, y - 0.08, -0.55);
       foot.add(heel);
+    } else if (style === 'tri') {
+      // tripod: a faceted hub on three pyramid toes (two forward, one back)
+      foot.add(mesh(diamond(t * 0.9, h * 0.9, t * 0.9), secondary, 0, y + 0.05, 0.05));
+      for (const a of [-0.55, 0.55, Math.PI]) {
+        const toe = mesh(triZ(0.26, 0.05, 1.0), primary, Math.sin(a) * 0.5, y - 0.12, Math.cos(a) * 0.5 + 0.1);
+        toe.rotation.y = a;
+        foot.add(toe);
+      }
+      foot.add(mesh(ycyl(0.42, 0.5, 0.1, 3), M.rubber, 0, y - 0.3, 0.1));
+    } else if (style === 'skid') {
+      // sled: long low skid with an upturned bow and two shock struts
+      foot.add(mesh(rbox(t * 1.15, h * 0.35, 2.3, 0.06), secondary, 0, y - 0.12, 0.15));
+      const bow = mesh(plate(t * 1.1, 0.5, 0.14, 0.06, 0.2), primary, 0, y + 0.02, 1.32);
+      bow.rotation.x = -0.9;
+      foot.add(bow);
+      foot.add(mesh(plate(t * 0.9, 0.22, 1.1, 0.06, 0.1), primary, 0, y + 0.12, 0.25));
+      for (const z of [-0.45, 0.65]) foot.add(mesh(ycyl(0.06, 0.06, h * 0.7, 8), M.chrome, 0, y + 0.2, z));
+      foot.add(mesh(rbox(t * 1.2, 0.08, 2.35, 0.03), M.rubber, 0, y - 0.3, 0.15));
+    } else if (style === 'facet') {
+      // cut-gem sole: a flat diamond plate with a raised pyramid instep
+      const sole = mesh(diamond(t * 1.7, h * 0.55, 2.0), secondary, 0, y - 0.1, 0.2);
+      foot.add(sole);
+      foot.add(mesh(pyramid(t * 1.0, h * 0.7, 1.0), primary, 0, y + 0.12, 0.15));
+      foot.add(mesh(rbox(t * 1.3, 0.08, 1.5, 0.03), M.rubber, 0, y - 0.3, 0.2));
     } else if (style === 'wide') {
       foot.add(mesh(rbox(t * 1.9, h * 0.55, 2.1, 0.1), secondary, 0, y - 0.05, 0.15));
       foot.add(mesh(plate(t * 1.7, 0.3, 1.1, 0.1, 0.2), primary, 0, y + 0.22, 0.45));
@@ -605,7 +652,7 @@ export class MechModel {
     g.add(mesh(rbox(W * 0.5, 0.35, D * 0.55), M.darkMetal, 0, 0.3, 0));
     const cy = 0.5 + H / 2;
     let chest: THREE.Mesh;
-    const shaped = style === 'orb' || style === 'hex' || style === 'wedge';
+    const shaped = style === 'orb' || style === 'hex' || style === 'wedge' || style === 'prism';
     if (shaped) chest = this.buildShapedTorso(g, style, TD, cy, primary, secondary, glow, power);
     else {
       g.add(mesh(rbox(W * 0.82, H * 0.86, D * 0.82, 0.12), secondary, 0, cy, 0));
@@ -755,6 +802,27 @@ export class MechModel {
       chest.rotation.x = -0.08;
       g.add(chest);
       g.add(mesh(rbox(W * 0.5, 0.22, 0.3), M.darkMetal, 0, cy - H * 0.38, D * 0.42));
+    } else if (style === 'prism') {
+      // faceted diamond core inside an inverted pyramid shell: all flat triangular faces
+      g.add(mesh(diamond(W * 0.86, H * 1.15, D * 0.92), secondary, 0, cy - H * 0.05, 0));
+      g.add(mesh(pyramid(W * 0.98, -H * 0.62, D * 0.95), primary, 0, cy + H * 0.2, 0));
+      g.add(mesh(rbox(W * 0.98, 0.12, D * 0.95, 0.03), M.frame, 0, cy + H * 0.51, 0));
+      for (const s of [-1, 1]) {
+        // tetra fins rising from the shoulders, angled out
+        const fin = mesh(triY(0.32, 0.02, H * 0.55), primary, s * W * 0.38, cy + H * 0.7, -D * 0.22);
+        fin.rotation.z = s * -0.35;
+        g.add(fin);
+        g.add(mesh(xcyl(0.38, W * 0.16, 12), M.darkMetal, s * W * 0.46, 0.5 + H * 0.72, 0.05));
+      }
+      // triangular glow core under the chest
+      const core = mesh(triPlate(0.42, 0.36, 0.06), ventMat, 0, cy - H * 0.2, D * 0.43, false);
+      core.rotation.x = 0.5;
+      g.add(tagPower(core));
+      // inverted triangle chest plate carrying the armour
+      chest = mesh(triPlate(W * 0.62, H * 0.52, 0.34), primary, 0, cy + H * 0.12, D * 0.5 - 0.12);
+      chest.rotation.x = -0.22;
+      g.add(chest);
+      g.add(mesh(ycyl(W * 0.18, W * 0.22, 0.3, 6), M.darkMetal, 0, cy + H * 0.72, D * 0.02));
     } else {
       // wedge: arrowhead hull seen from above, extruded vertically
       const hull = new THREE.Mesh(cachedGeo('wedgeHull', () => {
@@ -970,6 +1038,23 @@ export class MechModel {
         for (const s of [-1, 1]) h.add(mesh(ycyl(0.025, 0.04, 0.6, 6), M.frame, s * 0.52, 0.5, -0.1));
         break;
       }
+      case 'facet': {
+        // cut-gem helm: a stretched diamond with a V-shaped visor and a pyramid crest
+        h.add(mesh(diamond(0.95, 0.85, 1.25), primary, 0, 0.12, 0.02));
+        h.add(mesh(pyramid(0.55, -0.32, 0.6), secondary, 0, -0.18, 0.05));
+        for (const s of [-1, 1]) {
+          const v = mesh(rbox(0.3, 0.05, 0.05), glow, s * 0.13, 0.15, 0.5, false);
+          v.rotation.z = s * 0.5;
+          h.add(v);
+          const cheek = mesh(triY(0.12, 0.02, 0.4), secondary, s * 0.42, 0.05, 0.1);
+          cheek.rotation.z = s * 0.9;
+          h.add(cheek);
+        }
+        const crest = mesh(triZ(0.14, 0.02, 0.9), secondary, 0, 0.5, -0.15);
+        crest.rotation.x = -0.25;
+        h.add(crest);
+        break;
+      }
       default: {
         // visor
         const shell = mesh(plate(0.95, 0.6, 1.0, 0.16, 0.25), primary, 0, 0.1, 0);
@@ -1038,7 +1123,7 @@ export class MechModel {
   private buildUtility(style: string, TD: { W: number; H: number; D: number }, secondary: THREE.Material, glow: THREE.Material): void {
     const M = mats();
     // rounded and hex hulls rise above the box torsos' top plate
-    const top = 0.5 + TD.H + (this.torsoStyle === 'orb' ? 0.18 : this.torsoStyle === 'hex' ? 0.22 : 0);
+    const top = 0.5 + TD.H + (this.torsoStyle === 'orb' ? 0.18 : this.torsoStyle === 'hex' ? 0.22 : this.torsoStyle === 'prism' ? 0.25 : 0);
     switch (style) {
       case 'coolant':
         for (let i = 0; i < 5; i++) this.torso.add(mesh(rbox(0.05, 0.6, 0.7), M.chrome, -TD.W * 0.2 + i * 0.12, top + 0.25, -TD.D * 0.25));
@@ -1094,7 +1179,13 @@ export class MechModel {
     upper.rotation.x = restUpper;
     joint.add(upper);
     const tube = part.style === 'tube';
-    if (tube) {
+    const prism = part.style === 'prism';
+    if (prism) {
+      // triangular-section arm with faceted collars
+      upper.add(mesh(triY(t * 0.48, t * 0.42, U * 0.95), secondary, 0, -U / 2, 0));
+      for (const f of [0.25, 0.7]) upper.add(mesh(triY(t * 0.6, t * 0.6, U * 0.14), primary, 0, -U * f, 0));
+      upper.add(mesh(pyramid(t * 0.9, t * 0.55, t * 0.9), primary, 0, t * 0.15, 0));
+    } else if (tube) {
       // segmented cylinder: core tube with armoured collars
       upper.add(mesh(ycyl(t * 0.36, t * 0.3, U, 16), secondary, 0, -U / 2, 0));
       for (let i = 0; i < 3; i++) upper.add(mesh(ycyl(t * 0.44, t * 0.44, U * 0.16, 16), i === 1 ? primary : M.frame, 0, -U * (0.22 + i * 0.26), 0));
@@ -1109,7 +1200,17 @@ export class MechModel {
     upper.add(elbow);
     elbow.add(mesh(xcyl(t * 0.4, t * 0.9), M.frame, 0, 0, 0));
     // forearm extends forward (+Z)
-    if (tube) {
+    if (prism) {
+      elbow.add(mesh(triZ(t * 0.55, t * 0.45, F), secondary, 0, 0, F / 2 - 0.1));
+      elbow.add(mesh(triZ(t * 0.66, t * 0.62, F * 0.16), primary, 0, 0, F * 0.15));
+      elbow.add(mesh(triZ(t * 0.66, t * 0.6, F * 0.16), M.frame, 0, 0, F * 0.78));
+      const blade = mesh(triY(t * 0.2, 0.02, F * 0.75), primary, 0, t * 0.38, F * 0.45);
+      blade.rotation.x = Math.PI / 2;
+      elbow.add(blade);
+      const guard = mesh(pyramid(t * 0.75, t * 0.5, t * 0.75), primary, 0, 0, -t * 0.35);
+      guard.rotation.x = -Math.PI / 2;
+      elbow.add(guard);
+    } else if (tube) {
       elbow.add(mesh(zcyl(t * 0.4, t * 0.46, F, 18), secondary, 0, 0, F / 2 - 0.1));
       for (let i = 0; i < 3; i++) elbow.add(mesh(zcyl(t * 0.52, t * 0.52, F * 0.14, 18), i === 2 ? primary : M.frame, 0, 0, F * (0.12 + i * 0.3)));
       const fin = mesh(plate(t * 0.12, t * 0.5, F * 0.7, 0.04, 0.3), primary, 0, t * 0.5, F * 0.42);
@@ -1185,7 +1286,7 @@ export class MechModel {
       for (let i = 0; i < 4; i++) g.add(mesh(sphere(0.04, 6), M.chrome, side * 0.45, -0.02, -0.45 + i * 0.3, false));
       g.add(mesh(sphere(0.055, 8), glowMaterial('#ffb340', 3), side * 0.6, -0.1, 0.7, false));
     }
-    if (this.torsoStyle === 'hex' || this.torsoStyle === 'wedge' || this.torsoStyle === 'orb') g.add(mesh(rbox(0.55, 0.32, 0.7), M.darkMetal, -side * 0.32, -0.12, 0));
+    if (this.torsoStyle === 'hex' || this.torsoStyle === 'wedge' || this.torsoStyle === 'orb' || this.torsoStyle === 'prism') g.add(mesh(rbox(0.55, 0.32, 0.7), M.darkMetal, -side * 0.32, -0.12, 0));
     const mount = group(side * 0.15, 0.55, 0.1, 'shoulderMount');
     mount.rotation.order = 'YXZ';
     g.add(mount);

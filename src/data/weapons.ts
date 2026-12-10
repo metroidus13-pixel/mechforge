@@ -11,7 +11,7 @@ export const WEAPONS: WeaponDef[] = [
   },
   {
     id: 'mg_sentry', category: 'machinegun', name: 'SMG-24 Sentry Pod', maker: 'Orrin Armaments', tier: 1, price: 2800,
-    mount: 'shoulder', size: 1, weight: 3, damage: 5, fireRate: 9, range: 110, accuracy: 0.8, projectileSpeed: 400,
+    mount: 'shoulder', size: 1, weight: 3, damage: 8, fireRate: 10, range: 160, accuracy: 0.88, projectileSpeed: 430,
     magazine: 90, reloadTime: 3.2, heat: 0.6, energy: 0, projectile: 'bullet', color: '#ffd28a',
     description: 'Shoulder-mounted suppression gun.',
   },
@@ -65,21 +65,21 @@ export const WEAPONS: WeaponDef[] = [
   },
   {
     id: 'rp_hail', category: 'rocket', name: 'RP-16 Hailstorm', maker: 'Kessler Heavy Industries', tier: 1, price: 2600,
-    mount: 'shoulder', size: 2, weight: 6, damage: 24, burst: 8, fireRate: 0.5, range: 220, accuracy: 0.8,
-    projectileSpeed: 120, splash: 3.5, magazine: 3, reloadTime: 5.0, heat: 6, energy: 0, projectile: 'rocket',
-    color: '#ffb36b', description: 'Dumb-fire rocket barrage. Saturates an area.',
+    mount: 'shoulder', size: 2, weight: 6, damage: 34, burst: 8, fireRate: 0.5, range: 240, accuracy: 0.88,
+    projectileSpeed: 170, splash: 5, magazine: 3, reloadTime: 4.2, lockAssist: 1.2, heat: 6, energy: 0, projectile: 'rocket',
+    color: '#ffb36b', description: 'Dumb-fire rocket barrage. Saturates an area. With a Tab lock it leads the target and the rockets curve slightly toward it.',
   },
   {
     id: 'ha_quake', category: 'artillery', name: 'HA-155 Quake', maker: 'Kessler Heavy Industries', tier: 2, price: 9400,
-    mount: 'shoulder', size: 3, weight: 14, damage: 170, fireRate: 0.28, range: 420, accuracy: 0.9,
-    projectileSpeed: 75, splash: 9, magazine: 3, reloadTime: 6.0, heat: 12, energy: 0, projectile: 'artillery',
-    color: '#ff8a2a', description: 'Ballistic siege shells. Huge blast, slow arc.',
+    mount: 'shoulder', size: 3, weight: 14, damage: 230, fireRate: 0.3, range: 420, accuracy: 0.9,
+    projectileSpeed: 80, splash: 12, magazine: 3, reloadTime: 5.0, lockAssist: 40, heat: 12, energy: 0, projectile: 'artillery',
+    color: '#ff8a2a', description: 'Ballistic siege shells. Huge blast. With a Tab lock it leads the target and nudges its shells toward it.',
   },
   {
     id: 'ha_colossus', category: 'artillery', name: 'CX-300 Colossus Mortar', maker: 'Red Mesa Warlord', tier: 4, price: 18000, rare: true,
     mount: 'shoulder', size: 3, weight: 13, damage: 150, fireRate: 0.5, range: 440, accuracy: 0.92,
-    projectileSpeed: 85, splash: 11, magazine: 4, reloadTime: 5.0, heat: 10, energy: 0, projectile: 'artillery',
-    color: '#ffd04a', description: 'Pried off the Colossus. Faster cycling siege mortar with a wider blast.',
+    projectileSpeed: 85, splash: 11, magazine: 4, reloadTime: 5.0, heat: 10, energy: 0, projectile: 'artillery', lockGuided: true,
+    color: '#ffd04a', description: 'Pried off the Colossus. Faster cycling siege mortar with a wider blast. With a Tab lock, its shells steer down onto the target.',
   },
   {
     id: 'ml_cleaver', category: 'melee', name: 'MB-2 Cleaver', maker: 'Kessler Heavy Industries', tier: 1, price: 2400,

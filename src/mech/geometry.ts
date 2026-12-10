@@ -111,3 +111,61 @@ export function group(x = 0, y = 0, z = 0, name = ''): THREE.Group {
   g.name = name;
   return g;
 }
+
+/** Flat-shaded copy: every face gets its own normal, for crisp faceted (geometric) parts. */
+function faceted(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = g.index ? g.toNonIndexed() : g;
+  n.computeVertexNormals();
+  return worldUV(n);
+}
+
+/** Triangular prism along Y (rBottom, rTop, height); a flat face looks forward (+Z). */
+export function triY(rb: number, rt: number, h: number): THREE.BufferGeometry {
+  return cachedGeo(`triY:${r3(rb)}:${r3(rt)}:${r3(h)}`, () => {
+    const g = new THREE.CylinderGeometry(rt, rb, h, 3);
+    g.rotateY(Math.PI);
+    return faceted(g);
+  });
+}
+
+/** Triangular prism along Z (rBack, rFront, length); a flat face looks up (+Y). */
+export function triZ(rBack: number, rFront: number, len: number): THREE.BufferGeometry {
+  return cachedGeo(`triZ:${r3(rBack)}:${r3(rFront)}:${r3(len)}`, () => {
+    const g = new THREE.CylinderGeometry(rFront, rBack, len, 3);
+    g.rotateY(Math.PI);
+    g.rotateX(Math.PI / 2);
+    return faceted(g);
+  });
+}
+
+/** Square pyramid (4-sided cone) along Y, edges aligned with X/Z; negative h points it down. */
+export function pyramid(w: number, h: number, d: number): THREE.BufferGeometry {
+  return cachedGeo(`pyr:${r3(w)}:${r3(h)}:${r3(d)}`, () => {
+    const g = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4);
+    g.rotateY(Math.PI / 4);
+    g.scale(w, Math.abs(h), d);
+    if (h < 0) g.rotateX(Math.PI);
+    return faceted(g);
+  });
+}
+
+/** Stretched octahedron (diamond). */
+export function diamond(w: number, h: number, d: number): THREE.BufferGeometry {
+  return cachedGeo(`dia:${r3(w)}:${r3(h)}:${r3(d)}`, () => {
+    const g = new THREE.OctahedronGeometry(1);
+    g.scale(w / 2, h / 2, d / 2);
+    return faceted(g);
+  });
+}
+
+/** Triangle plate facing +Z, apex down (or up), extruded by d. */
+export function triPlate(w: number, h: number, d: number, apexDown = true): THREE.BufferGeometry {
+  return cachedGeo(`triP:${r3(w)}:${r3(h)}:${r3(d)}:${apexDown}`, () => {
+    const s = new THREE.Shape();
+    const y = apexDown ? 1 : -1;
+    s.moveTo(-w / 2, (y * h) / 2); s.lineTo(w / 2, (y * h) / 2); s.lineTo(0, (-y * h) / 2); s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1 });
+    g.translate(0, 0, -d / 2);
+    return faceted(g);
+  });
+}

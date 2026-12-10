@@ -45,7 +45,13 @@ export const PARTS: PartDef[] = [
     weight: 3.0, structure: 65, energyDraw: 3, style: 'array',
     description: 'Rotary drum with four optics. Long sensor range and very fast missile lock.',
     stats: { sensorRange: 420, lockTime: 0.7, accuracy: 0.95 },
+  },  {
+    id: 'head_vertex', category: 'head', name: 'VX-Δ Vertex Eye', maker: 'Vertex Dynamics', tier: 5, price: 18500,
+    weight: 3, structure: 90, energyDraw: 3, style: 'facet',
+    description: 'Endgame cut-gem sensor helm. Long sight, very fast lock and steady aim.',
+    stats: { sensorRange: 500, lockTime: 0.6, accuracy: 0.8 },
   },
+
 
   // ───────────── TORSOS ─────────────
   {
@@ -95,7 +101,13 @@ export const PARTS: PartDef[] = [
     weight: 22, structure: 620, energyDraw: 2, style: 'hex',
     description: 'Hexagonal armoured keep. Heavy structure with better twist than the Colossus.',
     stats: { twistLimit: 1.6, cooling: 7 },
+  },  {
+    id: 'torso_apex', category: 'torso', name: 'TX-Δ Apex', maker: 'Vertex Dynamics', tier: 5, price: 26000,
+    weight: 17, structure: 640, energyDraw: 3, style: 'prism',
+    description: 'Endgame faceted core: a diamond hull inside an inverted pyramid shell. Strong, light for its armour, wide twist, best cooling.',
+    stats: { twistLimit: 2.4, cooling: 14 },
   },
+
 
   // ───────────── ARMS ─────────────
   {
@@ -121,7 +133,13 @@ export const PARTS: PartDef[] = [
     weight: 5, structure: 140, energyDraw: 1, style: 'tube',
     description: 'Segmented cylindrical arm with stabilised servos. Medium weapons, steady aim.',
     stats: { hardpoint: 2, accuracy: 0.88, meleeBonus: 1.1 },
+  },  {
+    id: 'arm_vertex', category: 'arm', name: 'AX-Δ Vertex', maker: 'Vertex Dynamics', tier: 5, price: 16000,
+    weight: 7.5, structure: 220, energyDraw: 1.5, style: 'prism',
+    description: 'Endgame triangular-section arm. Mounts heavy weapons with near-light-arm accuracy; strong in melee.',
+    stats: { hardpoint: 3, accuracy: 0.86, meleeBonus: 1.3 },
   },
+
 
   // ───────────── SHOULDERS ─────────────
   {
@@ -185,7 +203,13 @@ export const PARTS: PartDef[] = [
     weight: 14, structure: 280, energyDraw: 2, style: 'reverse',
     description: 'Advanced reverse-joint legs balancing load and agility.',
     stats: { speed: 13, capacity: 110, mobility: 'dash', jumpPower: 11, turnRate: 3.0, legStyle: 'reverse' },
+  },  {
+    id: 'legs_vertex', category: 'legs', name: 'LX-Δ Vertex', maker: 'Vertex Dynamics', tier: 5, price: 23000,
+    weight: 16, structure: 400, energyDraw: 2.5, style: 'tri',
+    description: 'Endgame faceted legs. Fast for their load, with a quick dash and good turning.',
+    stats: { speed: 14, capacity: 140, mobility: 'dash', jumpPower: 11, turnRate: 3.0, legStyle: 'tri' },
   },
+
 
   // ───────────── FEET ─────────────
   {
@@ -205,7 +229,25 @@ export const PARTS: PartDef[] = [
     weight: 5, structure: 90, energyDraw: 0, style: 'wide',
     description: 'Wide stabiliser feet. Shrug off recoil and impacts.',
     stats: { traction: 0.85, stability: 0.65 },
+  },  {
+    id: 'feet_skid', category: 'feet', name: 'FS-3 Skids', maker: 'Orrin Armaments', tier: 2, price: 3200,
+    weight: 4, structure: 70, energyDraw: 0, style: 'skid',
+    description: 'Long sled feet with shock struts. Good grip and steady footing.',
+    stats: { traction: 1.15, stability: 0.4 },
   },
+  {
+    id: 'feet_tripod', category: 'feet', name: 'FT-9 Tripods', maker: 'Seraph Systems', tier: 3, price: 4600,
+    weight: 3.5, structure: 75, energyDraw: 0, style: 'tri',
+    description: 'Three pyramid toes around a faceted hub. Grip and stability in one.',
+    stats: { traction: 1.22, stability: 0.45 },
+  },
+  {
+    id: 'feet_vertex', category: 'feet', name: 'FX-Δ Vertex Soles', maker: 'Vertex Dynamics', tier: 5, price: 9000,
+    weight: 3, structure: 85, energyDraw: 0, style: 'facet',
+    description: 'Endgame cut-gem soles. Best grip with strong stability.',
+    stats: { traction: 1.3, stability: 0.55 },
+  },
+
 
   // ───────────── ENGINES ─────────────
   {

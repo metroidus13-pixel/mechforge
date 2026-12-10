@@ -16,6 +16,10 @@ export interface ProjectileSpec {
   color: string;
   homingTarget?: Mech | null;
   homing?: number;
+  /** Lock-guided artillery: the shell corrects its fall to land on this mech. */
+  guideTarget?: Mech | null;
+  /** How hard a guided shell can correct, m/s per second. */
+  guideAccel?: number;
 }
 
 interface Projectile extends ProjectileSpec {
@@ -259,6 +263,20 @@ export class ProjectileSystem {
         p.vel.y += (Math.random() - 0.5) * 30 * dt;
       }
       const g = GRAVITY[p.kind] ?? 0;
+      // lock-guided shell: steer the horizontal velocity so the shell comes down on the target
+      const gt = p.guideTarget;
+      if (gt && gt.alive && g && p.armT > 0.4) {
+        const ty = gt.position.y + 0.5;
+        const disc = p.vel.y * p.vel.y + 2 * g * Math.max(0, p.pos.y - ty);
+        const tLeft = Math.max(0.15, (p.vel.y + Math.sqrt(disc)) / g);
+        const wantX = (gt.position.x + gt.velocity.x * tLeft - p.pos.x) / tLeft;
+        const wantZ = (gt.position.z + gt.velocity.z * tLeft - p.pos.z) / tLeft;
+        const dx = wantX - p.vel.x, dz = wantZ - p.vel.z;
+        const dv = Math.hypot(dx, dz), maxDv = (p.guideAccel ?? 55) * dt;
+        const k = dv > maxDv ? maxDv / dv : 1;
+        p.vel.x += dx * k;
+        p.vel.z += dz * k;
+      }
       if (g) p.vel.y -= g * dt;
 
       const step = p.vel.length() * dt;

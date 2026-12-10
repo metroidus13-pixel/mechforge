@@ -207,11 +207,11 @@ export function fromDuelSandbox(p: Profile, sandbox: Profile): Profile {
 
 /** Tier gating: tier 2 after one cleared operation, tier 3 after three, tier 4 after all five. */
 export function tierUnlocked(tier: number, completed: number): boolean {
-  return tier <= 1 || (tier === 2 && completed >= 1) || (tier === 3 && completed >= 3) || (tier === 4 && completed >= 5);
+  return tier <= 1 || (tier === 2 && completed >= 1) || (tier === 3 && completed >= 3) || (tier === 4 && completed >= 5) || (tier === 5 && completed >= 10);
 }
 
 export function tierRequirement(tier: number): number {
-  return tier <= 1 ? 0 : tier === 2 ? 1 : tier === 3 ? 3 : 5;
+  return tier <= 1 ? 0 : tier === 2 ? 1 : tier === 3 ? 3 : tier === 4 ? 5 : 10;
 }
 
 export function saveProfile(p: Profile): void {

@@ -84,6 +84,26 @@ export function ballisticDirection(from: THREE.Vector3, target: THREE.Vector3, v
   return out.set((dx / Math.max(1e-3, x)) * h, Math.sin(angle), (dz / Math.max(1e-3, x)) * h).normalize();
 }
 
+const _lead = new THREE.Vector3();
+
+/** High mortar lob: direction at ~60 degrees (lower if out of reach) and the launch speed that lands on target. */
+export function mortarShot(from: THREE.Vector3, target: THREE.Vector3, vMax: number, g: number, out: THREE.Vector3): number {
+  const dx = target.x - from.x, dz = target.z - from.z;
+  const x = Math.max(1, Math.hypot(dx, dz));
+  const y = target.y - from.y;
+  for (const a of [1.05, 0.9, 0.785]) {
+    const c = Math.cos(a), den = 2 * c * c * (x * Math.tan(a) - y);
+    if (den <= 0) continue;
+    const v = Math.sqrt((g * x * x) / den);
+    if (v <= vMax || a === 0.785) {
+      out.set((dx / x) * c, Math.sin(a), (dz / x) * c).normalize();
+      return Math.min(v, vMax);
+    }
+  }
+  out.set((dx / x) * 0.707, 0.707, (dz / x) * 0.707);
+  return vMax;
+}
+
 /** Fire control for all weapons on a mech: cooldowns, ammo, heat, energy and projectile creation. */
 export class WeaponSystem {
   readonly states: WeaponState[] = [];
@@ -187,7 +207,13 @@ export class WeaponSystem {
     const m = this.mech;
     const def = s.def;
     m.model.getMuzzleWorld(s.slot, _muz);
-    const aim = m.aimPoint;
+    let aim = m.aimPoint;
+    // pilot lock assist: with a full lock, rockets and unguided artillery lead the locked target
+    const lockT = m.isPlayer ? m.lockedTarget : null;
+    if (lockT && def.projectile === 'rocket') {
+      const flight = _muz.distanceTo(lockT.center) / Math.max(1, def.projectileSpeed);
+      aim = _lead.copy(lockT.center).addScaledVector(lockT.velocity, Math.min(flight, 4));
+    }
     _dir.subVectors(aim, _muz);
     const dist = _dir.length();
     _dir.normalize();
@@ -231,11 +257,41 @@ export class WeaponSystem {
       }
       case 'artillery': {
         const target = aim.clone();
-        ballisticDirection(_muz, target, def.projectileSpeed, 24, _dir);
-        applySpread(_dir, baseSpread * 0.6 + Math.min(0.03, dist * 0.00008));
+        // lock-guided mortar: with a full lock, aim where the target will be when the shell lands
+        const guide = def.lockGuided ? m.lockedTarget : null;
+        let speed = def.projectileSpeed;
+        if (guide) {
+          // mortar lob at ~60 degrees, launch speed fitted to the distance; lead the target by the flight time
+          target.copy(guide.position);
+          for (let it = 0; it < 3; it++) {
+            speed = mortarShot(_muz, target, def.projectileSpeed, 24, _dir);
+            const t = Math.hypot(target.x - _muz.x, target.z - _muz.z) / Math.max(1, speed * Math.hypot(_dir.x, _dir.z));
+            target.copy(guide.position).addScaledVector(guide.velocity, Math.min(t, 6)).setY(guide.position.y);
+          }
+          speed = mortarShot(_muz, target, def.projectileSpeed, 24, _dir);
+          applySpread(_dir, baseSpread * 0.3);
+        } else {
+          const shoot = () => {
+            ballisticDirection(_muz, target, def.projectileSpeed, 24, _dir);
+            // close targets: the flattest allowed arc would overshoot at full speed, so fire softer
+            const a = Math.asin(Math.min(1, _dir.y));
+            const x = Math.hypot(target.x - _muz.x, target.z - _muz.z), y = target.y - _muz.y;
+            const den = 2 * Math.cos(a) ** 2 * (x * Math.tan(a) - y);
+            speed = den > 0 ? Math.min(def.projectileSpeed, Math.sqrt((24 * x * x) / den)) : def.projectileSpeed;
+            return x / Math.max(1, speed * Math.cos(a));
+          };
+          let flight = shoot();
+          // with a lock, lead by the shell's real flight time
+          if (lockT) for (let it = 0; it < 3; it++) {
+            target.copy(lockT.position).addScaledVector(lockT.velocity, Math.min(flight, 5));
+            flight = shoot();
+          }
+          applySpread(_dir, baseSpread * 0.6 + Math.min(0.03, dist * 0.00008));
+        }
         ctx.projectiles.spawn({
-          kind: 'artillery', pos: _muz.clone(), vel: _dir.clone().multiplyScalar(def.projectileSpeed), owner: m,
+          kind: 'artillery', pos: _muz.clone(), vel: _dir.clone().multiplyScalar(speed), owner: m,
           damage: def.damage, splash: def.splash ?? 0, range: def.range, color: def.color,
+          guideTarget: guide ?? (def.lockAssist && lockT ? lockT : null), guideAccel: guide ? 55 : def.lockAssist,
         });
         fx.muzzleFlash(_muz, _dir, def.color, flashSize);
         fx.smoke(_muz, 2.5, 2, false, 2);
@@ -247,12 +303,12 @@ export class WeaponSystem {
       case 'rocket': {
         const d = _dir.clone();
         if (def.projectile === 'missile') d.y += 0.25; // missiles pop up before guiding in
-        applySpread(d.normalize(), baseSpread + 0.05);
-        const locked = def.projectile === 'missile' && m.lockedTarget ? m.lockedTarget : null;
+        applySpread(d.normalize(), baseSpread + (def.projectile === 'rocket' ? 0.025 : 0.05));
+        const locked = def.projectile === 'missile' && m.lockedTarget ? m.lockedTarget : def.lockAssist && lockT ? lockT : null;
         ctx.projectiles.spawn({
           kind: def.projectile, pos: _muz.clone().addScaledVector(d, 0.4), vel: d.multiplyScalar(def.projectileSpeed), owner: m,
           damage: def.damage, splash: def.splash ?? 0, range: def.range, color: def.color,
-          homingTarget: locked, homing: locked ? def.homing ?? 0 : 0,
+          homingTarget: locked, homing: locked ? def.homing ?? def.lockAssist ?? 0 : 0,
         });
         fx.muzzleFlash(_muz, _dir, '#ffd8a0', 1.0, false);
         fx.smoke(_muz, 1.2, 1.2);

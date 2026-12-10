@@ -56,7 +56,7 @@ export interface PartStats {
   mobility?: MobilityMode;
   jumpPower?: number;
   turnRate?: number; // rad/s
-  legStyle?: 'biped' | 'reverse' | 'heavy' | 'stalker' | 'pillar';
+  legStyle?: 'biped' | 'reverse' | 'heavy' | 'stalker' | 'pillar' | 'tri';
   // feet
   traction?: number; // acceleration multiplier
   stability?: number; // recoil/knockback resistance 0..1
@@ -90,7 +90,7 @@ export interface PartDef {
   category: PartCategory;
   name: string;
   maker: string;
-  tier: 1 | 2 | 3 | 4;
+  tier: 1 | 2 | 3 | 4 | 5;
   price: number;
   weight: number; // tonnes
   structure: number; // hit points contributed
@@ -123,7 +123,7 @@ export interface WeaponDef {
   category: WeaponCategory;
   name: string;
   maker: string;
-  tier: 1 | 2 | 3 | 4;
+  tier: 1 | 2 | 3 | 4 | 5;
   price: number;
   mount: WeaponMount;
   size: HardpointSize;
@@ -142,6 +142,10 @@ export interface WeaponDef {
   burst?: number; // projectiles per trigger (rocket pods, missile salvo)
   splash?: number; // splash radius
   homing?: number; // turn rate rad/s
+  /** Artillery that, with a completed lock, aims at the locked target's predicted position and steers its shells onto it. */
+  lockGuided?: boolean;
+  /** Light in-flight correction for unguided artillery and rockets when the pilot has a lock (artillery m/s², rockets rad/s). */
+  lockAssist?: number;
   description: string;
   color: string; // projectile/glow colour
   /** Boss reward: cannot be bought, only won. */
