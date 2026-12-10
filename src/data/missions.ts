@@ -32,6 +32,10 @@ export interface MissionDef {
   contract?: boolean;
   /** Boss operation: a unique giant frame with special attacks and a rare reward. */
   boss?: boolean;
+  /** At most this many enemies fight at once; the rest wait in reserve and arrive one at a time as enemies go down. */
+  maxActive?: number;
+  /** Fixed enemy weapon level (0 = Mk I) instead of the level from difficulty. */
+  enemyLevel?: number;
   /** Campaign story: chapter, the handler's transmission before deploying, and the debrief after a win. */
   chapter?: string;
   story?: string;
@@ -159,8 +163,9 @@ export const MISSIONS: MissionDef[] = [
     chapter: 'III · RED MESA',
     story: 'This is Varek\'s home ground: open sand and rock pillars as tall as towers. His garrison fields frames built at the Red Mesa: a hexagonal Rampart fortress and a Reaver with a plasma lance. Use the rock.',
     debrief: 'We\'re through the gate. Varek\'s command lance is waiting further in.',
-    briefing: 'A Rampart fortress frame and a Reaver melee hunter hold the Red Mesa quarry. Open ground, tall rock: pick your fights carefully.',
+    briefing: 'A Rampart fortress frame and a Reaver melee hunter hold the Red Mesa quarry. They come at you one at a time: the Reaver waits in reserve until the Rampart falls.',
     enemies: ['rampart', 'reaver'],
+    maxActive: 1, enemyLevel: 1,
     tips: [
       'The Reaver charges with a plasma lance and jams missiles. Sidestep its lunge and punish it with guns while it recovers.',
       'Use a mesa pillar to circle the Reaver, firing while it has to run around the rock.',
@@ -173,12 +178,13 @@ export const MISSIONS: MissionDef[] = [
     chapter: 'III · RED MESA',
     story: 'Varek\'s elite command lance: a Marshal with a deflector shield, a Lancer laser platform and a Ravager brawler. Break them and he has nothing left to hide behind but his war machine.',
     debrief: 'His lance is broken. Varek has only one thing left: COLOSSUS.',
-    briefing: 'The warlord\'s command lance: a Marshal, a Lancer and a Ravager. Break them and the quarry is yours.',
+    briefing: 'The warlord\'s command lance: a Marshal and a Lancer engage first, and the Ravager joins when one of them falls. Break them and the quarry is yours.',
     enemies: ['marshal', 'lancer', 'ravager'],
+    maxActive: 2, enemyLevel: 1,
     tips: [
       'This is the hardest fight. Bring a fully upgraded build and check your heat and energy before deploying.',
       'The Lancer burns you from across the quarry and jams missiles. Close on it first using the rock pillars as cover.',
-      'The Ravager pushes in with twin cannons and a blade, and jams missiles. Keep a pillar between you and it while you deal with the Lancer.',
+      'The Ravager waits in reserve and arrives when you down one frame. Take a breath and cool your weapons before finishing the second.',
       'The Marshal\'s shield soaks damage while it has energy. Keep firing steadily to drain it, and keep it in front of you with Tab lock.',
     ],
   },  {

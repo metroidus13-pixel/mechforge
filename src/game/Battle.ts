@@ -185,13 +185,42 @@ export class Battle {
       this.unsubNet = duel.net.onMessage((m) => this.onNet(m));
     }
 
-    // enemies
+    // enemies (missions with maxActive keep the rest in reserve until one goes down)
+    const maxActive = this.mission.maxActive ?? this.mission.enemies.length;
     this.mission.enemies.forEach((arch, i) => {
+      if (i >= maxActive) this.reserve.push(() => this.spawnEnemy(arch, i, true));
+      else this.spawnEnemy(arch, i, false);
+    });
+
+    this.buildOverlay();
+    this.phase = 'intro';
+    this.countdown = 3;
+    this.pushMessage(`Mission: ${this.mission.name}`, 'info');
+    if (duel) this.pushMessage(`Duel against ${duel.remoteName}. First frame down loses.`, 'warn');
+    else if (this.reserve.length) this.pushMessage(`${maxActive} hostile frame${maxActive > 1 ? 's' : ''} detected, ${this.reserve.length} more in reserve`, 'warn');
+    else this.pushMessage(`${this.mission.enemies.length} hostile frame${this.mission.enemies.length > 1 ? 's' : ''} detected`, 'warn');
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  /** Enemies waiting to join the fight (missions with maxActive). */
+  private reserve: Array<() => void> = [];
+  private reserveTimer = -1;
+
+  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean): void {
       const def = ARCHETYPES[arch];
-      const sp = this.arena.enemySpawns[i % this.arena.enemySpawns.length];
+      let sp = this.arena.enemySpawns[i % this.arena.enemySpawns.length];
+      if (late) {
+        // reinforcements arrive at the spawn point farthest from the player
+        let best = -1;
+        for (const s of this.arena.enemySpawns) {
+          const d = s.pos.distanceTo(this.player.position);
+          if (d > best) { best = d; sp = s; }
+        }
+      }
       const name = def.callsign[Math.floor(Math.random() * def.callsign.length)];
       // harder operations field upgraded enemy weapons
-      const lvl = Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
+      const lvl = this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
       const levels = Object.fromEntries(Object.values(def.loadout.weapons).filter((w): w is string => !!w).map((w) => [w, lvl]));
       const bossInfo = def.boss;
       const m = new Mech(i + 1, 1, { ...def.loadout, levels }, bossInfo ? def.label : `${def.label} "${name}"`, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? 1);
@@ -203,16 +232,7 @@ export class Battle {
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
       this.ais.push(new AIController(m, { ...def.ai, aimError: def.ai.aimError * DIFFICULTY.aimError, reaction: def.ai.reaction + DIFFICULTY.reactionDelay }, def.id, this.arena.navPoints, this.arena.half));
-    });
-
-    this.buildOverlay();
-    this.phase = 'intro';
-    this.countdown = 3;
-    this.pushMessage(`Mission: ${this.mission.name}`, 'info');
-    if (duel) this.pushMessage(`Duel against ${duel.remoteName}. First frame down loses.`, 'warn');
-    else this.pushMessage(`${this.mission.enemies.length} hostile frame${this.mission.enemies.length > 1 ? 's' : ''} detected`, 'warn');
-    this.last = performance.now();
-    this.raf = requestAnimationFrame(this.loop);
+      if (late) this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn');
   }
 
   private addMech(m: Mech): void {
@@ -366,7 +386,8 @@ export class Battle {
     }
     this.pushMessage(`${target.callsign} destroyed${attacker === this.player ? ' — confirmed kill' : ''}`, 'kill');
     if (this.player.lockTarget === target) this.player.lockTarget = null;
-    const left = this.mechs.filter((m) => m.team === 1 && m.alive).length;
+    const left = this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length;
+    if (this.reserve.length) this.reserveTimer = 6;
     if (left === 0) this.endBattle(true);
     else this.pushMessage(`${left} hostile${left > 1 ? 's' : ''} remaining`, 'info');
   }
@@ -522,6 +543,14 @@ export class Battle {
       }
     }
     if (this.phase === 'fighting') this.time += dt;
+    if (this.phase === 'fighting' && this.reserveTimer > 0) {
+      this.reserveTimer -= dt;
+      if (this.reserveTimer <= 0) {
+        this.reserve.shift()?.();
+        const alive = this.mechs.filter((m) => m.team === 1 && m.alive).length;
+        if (this.reserve.length && alive < (this.mission.maxActive ?? 99)) this.reserveTimer = 6;
+      }
+    }
     const combatLive = this.phase === 'fighting';
 
     // player
@@ -653,8 +682,8 @@ export class Battle {
             ai: aiOf(t)?.state ?? '',
           }
         : null,
-      enemiesLeft: this.mechs.filter((m) => m.team === 1 && m.alive).length,
-      enemiesTotal: this.mechs.filter((m) => m.team === 1).length,
+      enemiesLeft: this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length,
+      enemiesTotal: this.mechs.filter((m) => m.team === 1).length + this.reserve.length,
       missionName: this.mission.name,
       time: this.time,
       messages: this.messages.filter((m) => this.time - m.t < 6 || this.phase === 'intro'),
