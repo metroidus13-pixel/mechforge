@@ -819,17 +819,18 @@ export class MechModel {
     const params = (chest.geometry as THREE.BufferGeometry).boundingBox ?? ((chest.geometry as THREE.BufferGeometry).computeBoundingBox(), (chest.geometry as THREE.BufferGeometry).boundingBox!);
     const cw = params.max.x - params.min.x;
     const dec = loadout.decal ?? DEFAULT_DECAL;
-    if (dec.unit) {
-      const decal = new THREE.Mesh(cachedGeo('decalPlane', () => new THREE.PlaneGeometry(0.9, 0.36)), stencilMaterial(dec.unit));
-      decal.scale.setScalar(Math.min(1, (cw * 0.85) / 0.9));
-      decal.position.set(0, params.min.y * 0.55, 0.2);
-      frame.add(decal);
-    }
+    const at = new THREE.Vector3();
     if (dec.emblem !== 'none') {
       const em = new THREE.Mesh(cachedGeo('emblemPlane', () => new THREE.PlaneGeometry(0.62, 0.62)), emblemMaterial(dec.emblem, '#f1ece0'));
-      em.scale.setScalar(Math.min(0.8, (cw * 0.6) / 0.62));
-      em.position.set(0, params.max.y * 0.35, 0.2);
-      frame.add(em);
+      frame.updateMatrix();
+      at.set(0, params.max.y * 0.35, 0).applyMatrix4(frame.matrix);
+      stickDecal(g, em, at.x, at.y, new THREE.Vector3(0, 0, 1), Math.min(0.8, (cw * 0.6) / 0.62));
+    }
+    if (dec.unit) {
+      const decal = new THREE.Mesh(cachedGeo('decalPlane', () => new THREE.PlaneGeometry(0.9, 0.36)), stencilMaterial(dec.unit));
+      frame.updateMatrix();
+      at.set(0, params.min.y * 0.55, 0).applyMatrix4(frame.matrix);
+      stickDecal(g, decal, at.x, at.y, new THREE.Vector3(0, 0, 1), Math.min(1, (cw * 0.85) / 0.9), 0.5);
     }
   }
 
@@ -882,24 +883,14 @@ export class MechModel {
     const dec = loadout.decal ?? DEFAULT_DECAL;
     if (dec.unit) {
       const decal = new THREE.Mesh(cachedGeo('decalPlane', () => new THREE.PlaneGeometry(0.9, 0.36)), stencilMaterial(dec.unit));
-      decal.position.set(W * 0.2, cy - H * 0.12, D * 0.62);
-      decal.rotation.x = -0.14;
-      g.add(decal);
+      stickDecal(g, decal, W * 0.2, cy - H * 0.12, new THREE.Vector3(0, 0, 1), 1);
     }
     if (dec.emblem !== 'none') {
       // emblem on the chest (opposite the stencil) and on both torso flanks
       const em = emblemMaterial(dec.emblem, '#f1ece0');
       const plane = cachedGeo('emblemPlane', () => new THREE.PlaneGeometry(0.62, 0.62));
-      const chest = new THREE.Mesh(plane, em);
-      chest.position.set(-W * 0.22, cy - H * 0.08, D * 0.63);
-      chest.rotation.x = -0.14;
-      g.add(chest);
-      for (const s of [-1, 1]) {
-        const side = new THREE.Mesh(plane, em);
-        side.position.set(s * (W * 0.5 + 0.03), cy + H * 0.12, D * 0.12);
-        side.rotation.y = s * Math.PI / 2;
-        g.add(side);
-      }
+      stickDecal(g, new THREE.Mesh(plane, em), -W * 0.22, cy - H * 0.08, new THREE.Vector3(0, 0, 1), 1);
+      for (const s of [-1, 1]) stickDecal(g, new THREE.Mesh(plane, em), D * 0.12, cy + H * 0.12, new THREE.Vector3(s, 0, 0), 1);
     }
     void primary;
   }
@@ -1422,3 +1413,109 @@ export class MechModel {
   }
 }
 
+
+
+const _ray = new THREE.Raycaster();
+/**
+ * Lay a decal flat on the torso's real outer surface: cast a ray inward along -dir at (u, y)
+ * (u is x for front decals, z for flank decals), sit the decal just above the hit and face it along
+ * the surface normal. If its corners would hang off a curved or narrow surface, shrink it until they don't.
+ */
+function stickDecal(g: THREE.Group, decal: THREE.Mesh, u: number, y: number, dir: THREE.Vector3, scale: number, minScale = 0): number {
+  // work in the torso core's own space (it has an identity transform), not the posed mech's
+  const parent = g.parent;
+  if (parent) parent.remove(g);
+  g.updateMatrixWorld(true);
+  let k = placeDecal(g, decal, u, y, dir, scale);
+  if (k < minScale) {
+    // too curved for a flat stencil: bolt a small flat nameplate onto the surface and paint on that
+    if (decal.parent) g.remove(decal);
+    const pw = ((decal.geometry as THREE.PlaneGeometry).parameters?.width ?? 0.6) * scale + 0.1;
+    const ph = ((decal.geometry as THREE.PlaneGeometry).parameters?.height ?? 0.6) * scale + 0.08;
+    const spot = placeDecal(g, new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01)), u, y, dir, 1, true);
+    if (spot) {
+      const plateMesh = new THREE.Mesh(rbox(pw, ph, 0.12, 0.03), mats().darkMetal);
+      plateMesh.position.copy(spot.point).addScaledVector(spot.n, 0.02);
+      plateMesh.lookAt(plateMesh.position.clone().add(spot.n));
+      plateMesh.castShadow = true;
+      g.add(plateMesh);
+      g.updateMatrixWorld(true);
+      k = placeDecal(g, decal, u, y, dir, scale);
+    }
+  }
+  if (parent) parent.add(g);
+  return k;
+}
+
+function placeDecal(g: THREE.Group, decal: THREE.Mesh, u: number, y: number, dir: THREE.Vector3, scale: number): number;
+function placeDecal(g: THREE.Group, decal: THREE.Mesh, u: number, y: number, dir: THREE.Vector3, scale: number, probe: true): { point: THREE.Vector3; n: THREE.Vector3 } | null;
+function placeDecal(g: THREE.Group, decal: THREE.Mesh, u: number, y: number, dir: THREE.Vector3, scale: number, probe = false): number | { point: THREE.Vector3; n: THREE.Vector3 } | null {
+  const targets: THREE.Object3D[] = [];
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    for (let a: THREE.Object3D | null = m; a && a !== g; a = a.parent) if (!a.visible) return;
+    if (m.material && ((m.material as THREE.Material).colorWrite === false || (m.material as THREE.Material).visible === false)) return;
+    const mat = m.material as THREE.Material;
+    if (mat.transparent && mat.opacity < 0.15 && !m.userData.decal) return;
+    targets.push(m);
+  });
+  // lights and glow strips block a decal: never paint under or over them
+  const isGlow = (o: THREE.Object3D) => !!o.userData.decal || ((o as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity > 1;
+  const side = Math.abs(dir.x) > 0.5;
+  const origin = (a: number, b: number) => (side ? new THREE.Vector3(dir.x * 20, b, a) : new THREE.Vector3(a, b, dir.z * 20));
+  const back = dir.clone().negate();
+  const cast = (a: number, b: number) => {
+    _ray.set(origin(a, b), back);
+    _ray.far = 40;
+    return _ray.intersectObjects(targets, false)[0];
+  };
+  const w = ((decal.geometry as THREE.PlaneGeometry).parameters?.width ?? 0.6) / 2;
+  const h = ((decal.geometry as THREE.PlaneGeometry).parameters?.height ?? 0.6) / 2;
+  const up = new THREE.Vector3(0, 1, 0);
+  /** Largest scale (up to `scale`) at which the decal lies flat at height yy, or null if nothing is there. */
+  const fit = (yy: number) => {
+    const hit = cast(u, yy);
+    if (!hit || isGlow(hit.object)) return null;
+    const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : dir.clone();
+    if (n.dot(dir) < 0.6) return null; // a face turned away (underside, bevel): not a place for a decal
+    const right = new THREE.Vector3().crossVectors(up, n).normalize();
+    const vUp = new THREE.Vector3().crossVectors(n, right).normalize();
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, hit.point);
+    let k = scale;
+    for (let i = 0; i < 8; i++) {
+      let ok = true;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1]]) {
+        const c = hit.point.clone().addScaledVector(right, sx * w * k).addScaledVector(vUp, sy * h * k);
+        const ch = cast(side ? c.z : c.x, c.y);
+        // the surface under each corner must be close to the decal plane (no air gap, not buried)
+        if (!ch || isGlow(ch.object) || Math.abs(plane.distanceToPoint(ch.point)) > 0.05) { ok = false; break; }
+      }
+      if (ok) break;
+      k *= 0.85;
+    }
+    return { hit, n, k };
+  };
+  if (probe) {
+    const hit = cast(u, y);
+    if (!hit) return null;
+    const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : dir.clone();
+    if (n.dot(dir) < 0.2) n.copy(dir);
+    return { point: hit.point.clone(), n };
+  }
+  // try the asked height first, then nearby heights; keep the spot where the decal fits largest
+  let best = fit(y);
+  if (!best || best.k < scale * 0.7) {
+    for (const dy of [-0.15, 0.15, -0.3, 0.3, -0.45]) {
+      const f = fit(y + dy);
+      if (f && (!best || f.k > best.k + 0.05)) best = f;
+    }
+  }
+  if (!best) return 0;
+  decal.scale.setScalar(best.k);
+  decal.position.copy(best.hit.point).addScaledVector(best.n, 0.012);
+  decal.lookAt(decal.position.clone().add(best.n));
+  decal.userData.decal = true;
+  g.add(decal);
+  return best.k;
+}
