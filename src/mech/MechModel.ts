@@ -15,6 +15,8 @@ const LEG_DIMS = {
   biped: { L1: 2.1, L2: 2.2, hipW: 1.3, t: 0.62, footH: 0.42 },
   reverse: { L1: 2.0, L2: 2.5, hipW: 1.15, t: 0.5, footH: 0.4 },
   heavy: { L1: 2.0, L2: 2.05, hipW: 1.7, t: 0.95, footH: 0.5 },
+  stalker: { L1: 2.1, L2: 2.6, hipW: 1.2, t: 0.48, footH: 0.4 },
+  pillar: { L1: 2.05, L2: 2.1, hipW: 1.55, t: 0.82, footH: 0.46 },
 } as const;
 
 const TORSO_DIMS: Record<string, { W: number; H: number; D: number }> = {
@@ -415,7 +417,8 @@ export class MechModel {
   ): LegRig {
     const M = mats();
     const { L1, L2, t } = LD;
-    const reverse = style === 'reverse';
+    const reverse = style === 'reverse' || style === 'stalker';
+    const shaped = style === 'stalker' || style === 'pillar';
     const hip = group((side * LD.hipW) / 2 + side * 0.25, -0.1, 0, 'hip');
     hip.userData.slot = 'legs';
     this.pelvis.add(hip);
@@ -424,13 +427,16 @@ export class MechModel {
 
     const thigh = group(0, 0, 0, 'thigh');
     hip.add(thigh);
+    if (shaped) this.buildShapedThigh(thigh, style, side, L1, t, primary, secondary, glow);
+    else {
     // inner frame + armour shell
     thigh.add(mesh(rbox(t * 0.55, L1 * 0.9, t * 0.6), secondary, 0, -L1 / 2, 0));
     const thighPlate = mesh(plate(t * 1.05, L1 * 0.78, t * 0.5, 0.12, 0.15), primary, side * t * 0.12, -L1 * 0.45, reverse ? -t * 0.2 : t * 0.22);
     thighPlate.rotation.x = Math.PI; // wide end at hip
     thigh.add(thighPlate);
     thigh.add(mesh(plate(t * 0.3, L1 * 0.6, t * 0.9, 0.06), primary, side * t * 0.42, -L1 * 0.48, 0));
-    if (isUltra()) {
+    }
+    if (isUltra() && !shaped) {
       // outer tasset hanging from the hip and a contrasting trim strip on the thigh plate
       const tasset = mesh(plate(0.14, L1 * 0.42, t * 1.1, 0.06, 0.1), secondary, side * t * 0.62, -L1 * 0.2, 0);
       tasset.rotation.z = side * 0.08;
@@ -454,6 +460,8 @@ export class MechModel {
     thigh.add(knee);
     knee.add(mesh(xcyl(t * 0.42, t * 0.95), M.frame, 0, 0, 0));
     knee.add(mesh(xcyl(t * 0.25, t * 1.1), M.chrome, 0, 0, 0));
+    if (shaped) this.buildShapedShin(knee, style, side, L2, t, primary, secondary, glow);
+    else {
     const cap = mesh(plate(t * 0.8, t * 0.9, 0.22, 0.1, 0.2), primary, 0, 0.05, reverse ? -t * 0.5 : t * 0.5);
     if (reverse) cap.rotation.y = Math.PI;
     knee.add(cap);
@@ -475,6 +483,7 @@ export class MechModel {
     thigh.add(mesh(rbox(0.05, L1 * 0.7, 0.05), M.rubber, -side * t * 0.35, -L1 * 0.5, reverse ? t * 0.35 : -t * 0.35, false));
     knee.add(mesh(rbox(t * 0.7, 0.08, 0.08), M.hazard, 0, -L2 * 0.12, reverse ? -t * 0.45 : t * 0.45, false));
     knee.add(mesh(ycyl(t * 0.12, t * 0.12, L2 * 0.4, 8), M.chrome, side * t * 0.3, -L2 * 0.75, reverse ? t * 0.2 : -t * 0.25));
+    }
 
     const ankle = group(0, -L2, 0, 'ankle');
     knee.add(ankle);
@@ -492,6 +501,74 @@ export class MechModel {
 
     this.debrisParts.push(thigh);
     return { side, hip, thigh, knee, ankle, foot, L1, L2, reverse, offset: side === 1 ? 0 : 0.5, lastQ: 0, piston, pistonB };
+  }
+
+  /** Thigh for the round leg styles: 'stalker' (thin tube with spring damper) and 'pillar' (armoured column). */
+  private buildShapedThigh(thigh: THREE.Group, style: string, side: 1 | -1, L1: number, t: number, primary: THREE.Material, secondary: THREE.Material, glow: THREE.Material): void {
+    const M = mats();
+    if (style === 'stalker') {
+      thigh.add(mesh(ycyl(t * 0.3, t * 0.24, L1 * 0.95, 14), secondary, 0, -L1 / 2, 0));
+      for (const f of [0.18, 0.82]) thigh.add(mesh(ycyl(t * 0.4, t * 0.4, L1 * 0.1, 14), M.frame, 0, -L1 * f, 0));
+      // armoured sleeve on the front of the thigh
+      const sleeve = mesh(plate(t * 0.8, L1 * 0.55, t * 0.3, 0.1, 0.35), primary, 0, -L1 * 0.45, -t * 0.32);
+      sleeve.rotation.x = Math.PI;
+      thigh.add(sleeve);
+      // spring damper alongside: rod with coil rings
+      thigh.add(mesh(ycyl(t * 0.07, t * 0.07, L1 * 0.7, 6), M.chrome, side * t * 0.42, -L1 * 0.5, t * 0.1));
+      for (let i = 0; i < 6; i++) thigh.add(mesh(ycyl(t * 0.15, t * 0.15, 0.05, 10), M.hazard, side * t * 0.42, -L1 * (0.3 + i * 0.07), t * 0.1, false));
+      thigh.add(mesh(rbox(0.05, L1 * 0.3, 0.05), glow, -side * t * 0.3, -L1 * 0.5, 0, false));
+    } else {
+      thigh.add(mesh(ycyl(t * 0.48, t * 0.4, L1 * 0.86, 18), primary, 0, -L1 * 0.47, 0));
+      const hipCap = new THREE.Mesh(cachedGeo('pillarHip', () => new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2)), secondary);
+      hipCap.scale.set(t * 0.5, t * 0.3, t * 0.5);
+      hipCap.position.set(0, -L1 * 0.05, 0);
+      hipCap.castShadow = true;
+      thigh.add(hipCap);
+      for (const f of [0.12, 0.52]) thigh.add(mesh(ycyl(t * 0.52, t * 0.52, L1 * 0.08, 18), M.frame, 0, -L1 * f, 0));
+      // raised armour ribs around the column
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+        thigh.add(mesh(rbox(t * 0.14, L1 * 0.55, t * 0.14), secondary, Math.cos(a) * t * 0.46, -L1 * 0.5, Math.sin(a) * t * 0.46));
+      }
+      thigh.add(mesh(rbox(t * 0.5, 0.06, 0.05), glow, 0, -L1 * 0.3, t * 0.5, false));
+    }
+  }
+
+  /** Knee cap and shin for the round leg styles. */
+  private buildShapedShin(knee: THREE.Group, style: string, side: 1 | -1, L2: number, t: number, primary: THREE.Material, secondary: THREE.Material, glow: THREE.Material): void {
+    const M = mats();
+    if (style === 'stalker') {
+      // reverse knee: a swept spur points backwards
+      const spur = mesh(plate(t * 0.2, t * 1.4, t * 0.9, 0.04, 0.7), primary, 0, t * 0.35, t * 0.45);
+      spur.rotation.x = -0.6;
+      knee.add(spur);
+      knee.add(mesh(ycyl(t * 0.26, t * 0.2, L2 * 0.92, 14), secondary, 0, -L2 / 2, 0));
+      for (const f of [0.15, 0.6]) knee.add(mesh(ycyl(t * 0.34, t * 0.34, L2 * 0.07, 14), M.frame, 0, -L2 * f, 0));
+      // blade-like greave down the shin
+      const greave = mesh(plate(t * 0.6, L2 * 0.7, t * 0.22, 0.08, 0.45), primary, 0, -L2 * 0.42, -t * 0.28);
+      greave.rotation.x = Math.PI;
+      knee.add(greave);
+      knee.add(mesh(rbox(0.05, L2 * 0.4, 0.05), glow, side * t * 0.28, -L2 * 0.4, 0, false));
+    } else {
+      const cap = new THREE.Mesh(cachedGeo('pillarKnee', () => new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), primary);
+      cap.scale.set(t * 0.55, t * 0.5, t * 0.55);
+      cap.rotation.x = Math.PI / 2;
+      cap.position.set(0, 0.02, t * 0.3);
+      cap.castShadow = true;
+      knee.add(cap);
+      knee.add(mesh(ycyl(t * 0.34, t * 0.34, L2 * 0.3, 16), secondary, 0, -L2 * 0.15, 0));
+      // flared greave: wider at the ankle, like a column base
+      knee.add(mesh(ycyl(t * 0.42, t * 0.6, L2 * 0.68, 18), primary, 0, -L2 * 0.62, 0));
+      knee.add(mesh(ycyl(t * 0.63, t * 0.63, L2 * 0.06, 18), M.frame, 0, -L2 * 0.95, 0));
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        // ribs follow the flare: top leans in, bottom out, so they sit flush on the greave
+        const rib = mesh(rbox(t * 0.12, L2 * 0.56, t * 0.08), M.darkMetal, Math.cos(a) * t * 0.52, -L2 * 0.63, Math.sin(a) * t * 0.52);
+        rib.rotation.set(-Math.sin(a) * 0.1, 0, Math.cos(a) * 0.1);
+        knee.add(rib);
+      }
+      knee.add(mesh(rbox(t * 0.4, 0.06, 0.05), glow, 0, -L2 * 0.35, t * 0.36, false));
+    }
   }
 
   private buildFoot(foot: THREE.Group, style: string, h: number, t: number, primary: THREE.Material, secondary: THREE.Material): void {

@@ -151,6 +151,18 @@ export const PARTS: PartDef[] = [
 
   // ───────────── LEGS ─────────────
   {
+    id: 'legs_stalker', category: 'legs', name: 'SK-7 Stalker', maker: 'Orrin Armaments', tier: 3, price: 12600,
+    weight: 11, structure: 220, energyDraw: 2, style: 'stalker',
+    description: 'Long tube-frame reverse legs with spring dampers. The fastest legs in the shop, light load.',
+    stats: { speed: 16, capacity: 85, mobility: 'dash', jumpPower: 10, turnRate: 3.6, legStyle: 'stalker' },
+  },
+  {
+    id: 'legs_pillar', category: 'legs', name: 'PX-30 Pillar', maker: 'Kessler Heavy Industries', tier: 3, price: 12400,
+    weight: 21, structure: 440, energyDraw: 2, style: 'pillar',
+    description: 'Round armoured columns with flared greaves. Carries heavy builds and moves faster than the Bastion.',
+    stats: { speed: 9.5, capacity: 160, mobility: 'jump', jumpPower: 9, turnRate: 1.9, legStyle: 'pillar' },
+  },
+  {
     id: 'legs_strider', category: 'legs', name: 'LG-20 Strider', maker: 'Halvard Dynamics', tier: 1, price: 0,
     weight: 14, structure: 300, energyDraw: 1, style: 'biped',
     description: 'All-round bipedal legs with jump jets.',

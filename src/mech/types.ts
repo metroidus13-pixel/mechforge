@@ -56,7 +56,7 @@ export interface PartStats {
   mobility?: MobilityMode;
   jumpPower?: number;
   turnRate?: number; // rad/s
-  legStyle?: 'biped' | 'reverse' | 'heavy';
+  legStyle?: 'biped' | 'reverse' | 'heavy' | 'stalker' | 'pillar';
   // feet
   traction?: number; // acceleration multiplier
   stability?: number; // recoil/knockback resistance 0..1

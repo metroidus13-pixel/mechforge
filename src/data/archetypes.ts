@@ -180,7 +180,7 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
       name: 'Raider',
       parts: {
         head: 'head_raptor', torso: 'torso_raptor', armL: 'arm_viper', armR: 'arm_viper', shoulderL: 'sh_light', shoulderR: 'sh_light',
-        legs: 'legs_kestrel', feet: 'feet_talon', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_ablative', utility: 'util_jammer',
+        legs: 'legs_stalker', feet: 'feet_talon', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_ablative', utility: 'util_jammer',
       },
       weapons: { armL: 'ml_cleaver', armR: 'sg_thunder', shoulderL: null, shoulderR: 'mg_sentry' },
       paint: { primary: '#2c3138', secondary: '#121417', glow: '#ff3df0' },
@@ -223,7 +223,7 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
       name: 'Rampart',
       parts: {
         head: 'head_bulwark', torso: 'torso_bastille', armL: 'arm_crusher', armR: 'arm_crusher', shoulderL: 'sh_heavy', shoulderR: 'sh_halo',
-        legs: 'legs_bastion', feet: 'feet_anchor', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_repair',
+        legs: 'legs_pillar', feet: 'feet_anchor', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_repair',
       },
       weapons: { armL: 'ac_hammer', armR: 'sg_thunder', shoulderL: 'ha_quake', shoulderR: 'rp_hail' },
       paint: { primary: '#8a5a32', secondary: '#2a1d16', glow: '#ffb03a' },
