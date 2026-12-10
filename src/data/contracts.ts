@@ -22,6 +22,8 @@ function enemyPool(completed: number): ArchetypeId[] {
   if (completed >= 2) pool.push('sniper');
   if (completed >= 3) pool.push('tactical');
   if (completed >= 4) pool.push('heavy');
+  if (completed >= 7) pool.push('raider', 'spotter');
+  if (completed >= 9) pool.push('rampart', 'reaver', 'marshal', 'lancer', 'ravager');
   return pool;
 }
 
@@ -38,6 +40,13 @@ const TIP_BY_TYPE: Partial<Record<ArchetypeId, string>> = {
   sniper: 'Snipers: lethal at long range. Close in from cover to cover.',
   heavy: 'Heavies: slow to turn. Fight them up close and from the side.',
   tactical: 'Tactical frames flank. Keep your back to a wall and use Tab lock.',
+  raider: 'Raiders jam missiles. Use guns and keep them at range.',
+  spotter: 'Spotters lock fast from far away. Break line of sight and close in.',
+  rampart: 'Ramparts self-repair. Burst them down without long pauses.',
+  reaver: 'Reavers charge with a plasma lance. Sidestep the lunge, then punish.',
+  marshal: 'Marshals shield themselves. Drain them with sustained fire.',
+  ravager: 'Ravagers walk through fire. Keep cover between you and kite them.',
+  lancer: 'Lancers burn from long range and jam missiles. Approach from cover.',
 };
 
 export function generateContract(completed: number, rank: number): MissionDef {

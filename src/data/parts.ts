@@ -34,6 +34,18 @@ export const PARTS: PartDef[] = [
     description: 'Armoured command head. Slow lock, very hard to break.',
     stats: { sensorRange: 240, lockTime: 2.0, accuracy: 1.05 },
   },
+  {
+    id: 'head_raptor', category: 'head', name: 'HR-2 Raptor Eye', maker: 'Orrin Armaments', tier: 2, price: 6100,
+    weight: 2.0, structure: 55, energyDraw: 2, style: 'slit',
+    description: 'Swept hunter helm with a narrow sensor slit. Quick lock, good grouping.',
+    stats: { sensorRange: 300, lockTime: 1.1, accuracy: 0.85 },
+  },
+  {
+    id: 'head_argus', category: 'head', name: 'AG-4 Argus Array', maker: 'Seraph Systems', tier: 3, price: 10400,
+    weight: 3.0, structure: 65, energyDraw: 3, style: 'array',
+    description: 'Rotary drum with four optics. Long sensor range and very fast missile lock.',
+    stats: { sensorRange: 420, lockTime: 0.7, accuracy: 0.95 },
+  },
 
   // ───────────── TORSOS ─────────────
   {
@@ -66,6 +78,24 @@ export const PARTS: PartDef[] = [
     description: 'Faceted stealth chassis with integrated heat sinks.',
     stats: { twistLimit: 2.0, cooling: 12 },
   },
+  {
+    id: 'torso_halo', category: 'torso', name: 'OR-7 Halo', maker: 'Seraph Systems', tier: 2, price: 7800,
+    weight: 13, structure: 380, energyDraw: 2, style: 'orb',
+    description: 'Rounded pressure-hull core. Wide twist and good cooling for its weight.',
+    stats: { twistLimit: 2.4, cooling: 10 },
+  },
+  {
+    id: 'torso_raptor', category: 'torso', name: 'RW-5 Raptor', maker: 'Orrin Armaments', tier: 3, price: 11800,
+    weight: 14, structure: 430, energyDraw: 2, style: 'wedge',
+    description: 'Arrowhead hunter frame. Fast twist and a strong, sloped front.',
+    stats: { twistLimit: 2.5, cooling: 8 },
+  },
+  {
+    id: 'torso_bastille', category: 'torso', name: 'HX-12 Bastille', maker: 'Kessler Heavy Industries', tier: 3, price: 13600,
+    weight: 22, structure: 620, energyDraw: 2, style: 'hex',
+    description: 'Hexagonal armoured keep. Heavy structure with better twist than the Colossus.',
+    stats: { twistLimit: 1.6, cooling: 7 },
+  },
 
   // ───────────── ARMS ─────────────
   {
@@ -86,6 +116,12 @@ export const PARTS: PartDef[] = [
     description: 'Hydraulic heavy arm. Mounts heavy weapons, brutal in melee.',
     stats: { hardpoint: 3, accuracy: 1.12, meleeBonus: 1.4 },
   },
+  {
+    id: 'arm_viper', category: 'arm', name: 'AV-6 Viper', maker: 'Seraph Systems', tier: 3, price: 6900,
+    weight: 5, structure: 140, energyDraw: 1, style: 'tube',
+    description: 'Segmented cylindrical arm with stabilised servos. Medium weapons, steady aim.',
+    stats: { hardpoint: 2, accuracy: 0.88, meleeBonus: 1.1 },
+  },
 
   // ───────────── SHOULDERS ─────────────
   {
@@ -105,6 +141,12 @@ export const PARTS: PartDef[] = [
     weight: 6, structure: 160, energyDraw: 0.5, style: 'heavy',
     description: 'Reinforced pylon able to carry heavy artillery.',
     stats: { hardpoint: 3 },
+  },
+  {
+    id: 'sh_halo', category: 'shoulder', name: 'SD-3 Halo Dome', maker: 'Seraph Systems', tier: 2, price: 4100,
+    weight: 3.5, structure: 110, energyDraw: 0, style: 'dome',
+    description: 'Domed pauldron ring. Medium hardpoint with extra structure.',
+    stats: { hardpoint: 2 },
   },
 
   // ───────────── LEGS ─────────────
@@ -255,6 +297,12 @@ export const PARTS: PartDef[] = [
     weight: 2.5, structure: 0, energyDraw: 0, style: 'ammo',
     description: 'Reload times reduced by 35%.',
     stats: { effect: 'ammo', effectValue: 0.35 },
+  },
+  {
+    id: 'util_jammer', category: 'utility', name: 'EW-4 Missile Jammer', maker: 'Seraph Systems', tier: 2, price: 6400,
+    weight: 2, structure: 0, energyDraw: 2, style: 'jammer',
+    description: 'ECM jammer: 40% of guided missiles fired at you lose their lock and fly off.',
+    stats: { effect: 'jammer', effectValue: 0.4 },
   },
 ];
 

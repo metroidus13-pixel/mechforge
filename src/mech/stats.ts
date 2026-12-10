@@ -33,6 +33,8 @@ export interface MechStats {
   reloadMul: number;
   repairRate: number;
   shieldFactor: number;
+  /** Chance that a guided missile aimed at this frame loses its lock (ECM jammer). */
+  jammerChance: number;
   utility: UtilityEffect;
   firepower: number; // summed DPS (UI only)
   cost: number;
@@ -146,6 +148,7 @@ export function computeMechStats(l: Loadout): MechStats {
     reloadMul: utility === 'ammo' ? 1 - uv : 1,
     repairRate: utility === 'repair' ? uv : 0,
     shieldFactor: utility === 'shield' ? uv : 0,
+    jammerChance: utility === 'jammer' ? uv : 0,
     utility,
     firepower,
     cost,

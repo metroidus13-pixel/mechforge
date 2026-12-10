@@ -134,6 +134,13 @@ export class Battle {
     this.effects = new Effects(scene);
     this.effects.shakeScale = this.opts.shake ? 1 : 0;
     this.projectiles = new ProjectileSystem(scene);
+    let jamMsgT = -10;
+    this.projectiles.onJam = (target, shooter) => {
+      const now = performance.now() / 1000;
+      if (now - jamMsgT < 2.5) return;
+      if (target === this.player) { jamMsgT = now; this.pushMessage('Jammer: incoming missile lost lock', 'good'); }
+      else if (shooter === this.player) { jamMsgT = now; this.pushMessage(`${target.callsign} ECM jammed your missile`, 'warn'); }
+    };
     this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality);
     this.rig = new CameraRig(this.renderer.camera);
 

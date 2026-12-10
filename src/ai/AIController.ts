@@ -142,7 +142,7 @@ export class AIController {
       this.setState('charge');
       return;
     }
-    if (this.archetype === 'sniper') {
+    if (this.archetype === 'sniper' || this.archetype === 'spotter' || this.archetype === 'lancer') {
       const tooClose = dist < p.preferredRange[0] * 0.75;
       if (this.state !== 'reposition' && (tooClose || this.stateTime > p.repositionAfter || !this.visible)) {
         this.setState('reposition');

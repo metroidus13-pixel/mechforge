@@ -25,6 +25,8 @@ interface Projectile extends ProjectileSpec {
   mesh: THREE.Object3D;
   trailT: number;
   armT: number;
+  /** Time (armT) at which an ECM jammer breaks this missile's lock; -1 = not jammed. */
+  jamAt: number;
 }
 
 interface Beam {
@@ -51,6 +53,8 @@ export class ProjectileSystem {
   private ctx!: CombatContext;
 
   constructor(private scene: THREE.Scene) {}
+  /** Called when an ECM jammer breaks a missile's lock (for HUD messages). */
+  onJam?: (target: Mech, shooter: Mech) => void;
 
   bind(ctx: CombatContext): void {
     this.ctx = ctx;
@@ -164,7 +168,11 @@ export class ProjectileSystem {
       mesh,
       trailT: 0,
       armT: 0,
+      jamAt: -1,
     };
+    // the target's ECM jammer may break the lock a moment after launch
+    const tgt = spec.homingTarget;
+    if (tgt && spec.homing && tgt.stats.jammerChance > 0 && Math.random() < tgt.stats.jammerChance) p.jamAt = 0.15 + Math.random() * 0.35;
     this.orient(p);
     this.list.push(p);
   }
@@ -221,6 +229,18 @@ export class ProjectileSystem {
       p.life -= dt;
       p.armT += dt;
 
+      // ECM jam: lose the lock and veer off
+      if (p.jamAt >= 0 && p.armT >= p.jamAt && p.homingTarget) {
+        const jammed = p.homingTarget;
+        p.homingTarget = null;
+        p.homing = 0;
+        p.jamAt = -1;
+        const speed = p.vel.length();
+        this.tmp.set(Math.random() - 0.5, Math.random() * 0.6 - 0.1, Math.random() - 0.5).normalize().multiplyScalar(speed * 0.55);
+        p.vel.add(this.tmp).setLength(speed);
+        ctx.effects.sparks(p.pos, this.tmp.normalize(), 10, '#8fd8ff', 10);
+        this.onJam?.(jammed, p.owner);
+      }
       // guidance
       if (p.homingTarget && p.homing && p.homingTarget.alive && p.armT > 0.25) {
         this.tmp.subVectors(p.homingTarget.center, p.pos).normalize();

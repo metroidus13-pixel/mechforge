@@ -46,7 +46,7 @@ export type HardpointSize = 1 | 2 | 3; // light / medium / heavy
 
 export type MobilityMode = 'jump' | 'dash';
 
-export type UtilityEffect = 'none' | 'coolant' | 'repair' | 'shield' | 'targeting' | 'ammo';
+export type UtilityEffect = 'none' | 'coolant' | 'repair' | 'shield' | 'targeting' | 'ammo' | 'jammer';
 
 /** Flat, optional stat block. Only fields relevant to a category are set. */
 export interface PartStats {

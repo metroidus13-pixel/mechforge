@@ -20,7 +20,7 @@ export const DEFAULT_PLAYER_LOADOUT: Loadout = {
   paint: { primary: '#5d6a63', secondary: '#2a2f33', glow: '#ff8a2a' },
 };
 
-export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus';
+export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus';
 
 export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink';
 
@@ -167,6 +167,155 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
       preferredRange: [40, 90], aimError: 0.04, aimSettle: 0.6, reaction: 0.4, strafe: 0.7, strafeSwitch: 2.0,
       dodgeChance: 0.6, boostUse: 0.7, retreatHealth: 0.3, heatLimit: 78, aggression: 0.6, flanker: true,
       repositionAfter: 7, meleeHunter: false, fov: 1.3,
+    },
+  },
+  // ── Chapter II: Varek's night raiders ──
+  raider: {
+    id: 'raider',
+    label: 'Raider',
+    callsign: ['Jackal', 'Prowl', 'Shade', 'Talon'],
+    description: 'Night raider on an arrowhead Raptor frame. Dashes in with shotgun and blade, and its jammer throws off missiles.',
+    threat: 1.0,
+    loadout: {
+      name: 'Raider',
+      parts: {
+        head: 'head_raptor', torso: 'torso_raptor', armL: 'arm_viper', armR: 'arm_viper', shoulderL: 'sh_light', shoulderR: 'sh_light',
+        legs: 'legs_kestrel', feet: 'feet_talon', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_ablative', utility: 'util_jammer',
+      },
+      weapons: { armL: 'ml_cleaver', armR: 'sg_thunder', shoulderL: null, shoulderR: 'mg_sentry' },
+      paint: { primary: '#2c3138', secondary: '#121417', glow: '#ff3df0' },
+    },
+    ai: {
+      preferredRange: [6, 30], aimError: 0.065, aimSettle: 0.45, reaction: 0.35, strafe: 0.8, strafeSwitch: 1.4,
+      dodgeChance: 0.6, boostUse: 0.9, retreatHealth: 0.15, heatLimit: 85, aggression: 0.9, flanker: true,
+      repositionAfter: 0, meleeHunter: false, fov: 1.3,
+    },
+  },
+  spotter: {
+    id: 'spotter',
+    label: 'Spotter',
+    callsign: ['Lantern', 'Owl', 'Beacon', 'Gaze'],
+    description: 'Rounded Halo frame with an Argus sensor drum. Locks on fast from long range and rains missiles.',
+    threat: 1.1,
+    loadout: {
+      name: 'Spotter',
+      parts: {
+        head: 'head_argus', torso: 'torso_halo', armL: 'arm_finch', armR: 'arm_viper', shoulderL: 'sh_halo', shoulderR: 'sh_halo',
+        legs: 'legs_strider', feet: 'feet_anchor', engine: 'eng_e400', power: 'pwr_cell', armor: 'arm_composite', utility: 'util_targeting',
+      },
+      weapons: { armL: 'er_lancet', armR: 'sn_longbow', shoulderL: 'ms_hornet', shoulderR: 'ms_hornet' },
+      paint: { primary: '#3f4d5c', secondary: '#151a20', glow: '#7cf0ff' },
+    },
+    ai: {
+      preferredRange: [90, 160], aimError: 0.03, aimSettle: 0.9, reaction: 0.5, strafe: 0.3, strafeSwitch: 2.6,
+      dodgeChance: 0.4, boostUse: 0.6, retreatHealth: 0.3, heatLimit: 78, aggression: 0.15, flanker: false,
+      repositionAfter: 8, meleeHunter: false, fov: 1.1,
+    },
+  },
+  // ── Chapter III: the Red Mesa garrison ──
+  rampart: {
+    id: 'rampart',
+    label: 'Rampart',
+    callsign: ['Bulkhead', 'Keep', 'Citadel', 'Mortar'],
+    description: 'Hexagonal Bastille fortress frame. Soaks damage and shells you with artillery from behind its armour.',
+    threat: 1.4,
+    loadout: {
+      name: 'Rampart',
+      parts: {
+        head: 'head_bulwark', torso: 'torso_bastille', armL: 'arm_crusher', armR: 'arm_crusher', shoulderL: 'sh_heavy', shoulderR: 'sh_halo',
+        legs: 'legs_bastion', feet: 'feet_anchor', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_repair',
+      },
+      weapons: { armL: 'ac_hammer', armR: 'sg_thunder', shoulderL: 'ha_quake', shoulderR: 'rp_hail' },
+      paint: { primary: '#8a5a32', secondary: '#2a1d16', glow: '#ffb03a' },
+    },
+    ai: {
+      preferredRange: [35, 95], aimError: 0.06, aimSettle: 0.9, reaction: 0.7, strafe: 0.15, strafeSwitch: 4,
+      dodgeChance: 0.05, boostUse: 0.2, retreatHealth: 0, heatLimit: 86, aggression: 0.5, flanker: false,
+      repositionAfter: 0, meleeHunter: false, fov: 1.1,
+    },
+  },
+  reaver: {
+    id: 'reaver',
+    label: 'Reaver',
+    callsign: ['Butcher', 'Sickle', 'Ravage', 'Gutter'],
+    description: 'Melee hunter on a Raptor frame with a plasma lance. Charges straight at you, jammer on.',
+    threat: 1.2,
+    loadout: {
+      name: 'Reaver',
+      parts: {
+        head: 'head_raptor', torso: 'torso_raptor', armL: 'arm_crusher', armR: 'arm_viper', shoulderL: 'sh_s20', shoulderR: 'sh_s20',
+        legs: 'legs_vanguard', feet: 'feet_talon', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_composite', utility: 'util_jammer',
+      },
+      weapons: { armL: 'ml_lance', armR: 'ac_breaker', shoulderL: 'rp_hail', shoulderR: null },
+      paint: { primary: '#6e1f1a', secondary: '#1b1513', glow: '#ff6a2a' },
+    },
+    ai: {
+      preferredRange: [4, 20], aimError: 0.065, aimSettle: 0.4, reaction: 0.3, strafe: 0.4, strafeSwitch: 2,
+      dodgeChance: 0.4, boostUse: 0.95, retreatHealth: 0, heatLimit: 92, aggression: 1.0, flanker: false,
+      repositionAfter: 0, meleeHunter: true, fov: 1.3,
+    },
+  },
+  marshal: {
+    id: 'marshal',
+    label: 'Marshal',
+    callsign: ['Varek\'s Hand', 'Sabre', 'Regent', 'Lictor'],
+    description: 'Varek\'s lance commander. Halo frame with a deflector shield, ion repeater and missiles. Flanks and dodges.',
+    threat: 1.4,
+    loadout: {
+      name: 'Marshal',
+      parts: {
+        head: 'head_argus', torso: 'torso_halo', armL: 'arm_viper', armR: 'arm_viper', shoulderL: 'sh_halo', shoulderR: 'sh_halo',
+        legs: 'legs_vanguard', feet: 'feet_std', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_ablative', utility: 'util_shield',
+      },
+      weapons: { armL: 'er_ion', armR: 'ac_breaker', shoulderL: 'ms_hornet', shoulderR: 'lz_sunspear' },
+      paint: { primary: '#d7cfbf', secondary: '#3b2a22', glow: '#ff8a1a' },
+    },
+    ai: {
+      preferredRange: [40, 85], aimError: 0.04, aimSettle: 0.55, reaction: 0.35, strafe: 0.75, strafeSwitch: 1.8,
+      dodgeChance: 0.6, boostUse: 0.75, retreatHealth: 0.25, heatLimit: 80, aggression: 0.6, flanker: true,
+      repositionAfter: 7, meleeHunter: false, fov: 1.35,
+    },
+  },
+  lancer: {
+    id: 'lancer',
+    label: 'Lancer',
+    callsign: ['Spire', 'Glint', 'Farsight', 'Quill'],
+    description: 'Long-range laser platform on a Bastille frame. Burns you from across the quarry, jammer against your missiles.',
+    threat: 1.2,
+    loadout: {
+      name: 'Lancer',
+      parts: {
+        head: 'head_raptor', torso: 'torso_bastille', armL: 'arm_finch', armR: 'arm_viper', shoulderL: 'sh_light', shoulderR: 'sh_halo',
+        legs: 'legs_strider', feet: 'feet_anchor', engine: 'eng_e400', power: 'pwr_fusion', armor: 'arm_composite', utility: 'util_jammer',
+      },
+      weapons: { armL: 'mg_chatter', armR: 'sn_longbow', shoulderL: null, shoulderR: 'lz_sunspear' },
+      paint: { primary: '#a8794a', secondary: '#22201c', glow: '#ff4a4a' },
+    },
+    ai: {
+      preferredRange: [100, 180], aimError: 0.024, aimSettle: 1.0, reaction: 0.55, strafe: 0.2, strafeSwitch: 3,
+      dodgeChance: 0.3, boostUse: 0.5, retreatHealth: 0.3, heatLimit: 76, aggression: 0.1, flanker: false,
+      repositionAfter: 9, meleeHunter: false, fov: 1.0,
+    },
+  },
+  ravager: {
+    id: 'ravager',
+    label: 'Ravager',
+    callsign: ['Wrecker', 'Gnasher', 'Hammerfall', 'Crusher'],
+    description: 'Armoured Halo brawler with twin heavy cannons and heavy legs. Walks through fire to get close; jammer on.',
+    threat: 1.3,
+    loadout: {
+      name: 'Ravager',
+      parts: {
+        head: 'head_bulwark', torso: 'torso_halo', armL: 'arm_crusher', armR: 'arm_crusher', shoulderL: 'sh_halo', shoulderR: 'sh_heavy',
+        legs: 'legs_bastion', feet: 'feet_std', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_jammer',
+      },
+      weapons: { armL: 'ac_hammer', armR: 'ml_cleaver', shoulderL: null, shoulderR: 'rp_hail' },
+      paint: { primary: '#4a4f2c', secondary: '#1c1d14', glow: '#d4ff3a' },
+    },
+    ai: {
+      preferredRange: [10, 35], aimError: 0.06, aimSettle: 0.6, reaction: 0.45, strafe: 0.3, strafeSwitch: 2.6,
+      dodgeChance: 0.15, boostUse: 0.6, retreatHealth: 0, heatLimit: 90, aggression: 0.9, flanker: false,
+      repositionAfter: 0, meleeHunter: false, fov: 1.2,
     },
   },
   boss_goliath: {
