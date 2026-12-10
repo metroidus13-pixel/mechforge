@@ -546,6 +546,71 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     group.add(slit);
   }
 
+  // ── extra cover: concrete blast walls (T-walls) and small site buildings ──
+  // Same layout on every graphics tier (they collide), so duels match on all settings.
+  const tWall = (x: number, z: number, rot: number, len = 6) => {
+    addBox(x, 0.45, z, len, 0.9, 2.4, barrierMat, rot);
+    addBox(x, 3.1, z, len, 4.4, 0.7, barrierMat, rot);
+    const c = Math.cos(rot), s = Math.sin(rot);
+    // lifting loops on top and a hazard band
+    for (const lx of [-len / 4, len / 4]) addBox(x + lx * c, 5.45, z - lx * s, 0.5, 0.3, 0.12, M.darkMetal, rot, false, false);
+    if (D) {
+      D.box(x, 4.5, z, len + 0.02, 0.35, 0.72, M.hazard, rot, false);
+      for (let k = 1; k < len / 2; k++) { const lx = -len / 2 + k * 2; D.box(x + lx * c, 3.1, z - lx * s, 0.06, 4.4, 0.74, M.darkMetal, rot, false); }
+    }
+  };
+  const tRow = (x: number, z: number, rot: number, n: number) => {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    for (let i = 0; i < n; i++) { const lx = (i - (n - 1) / 2) * 6.2; tWall(x + lx * c, z - lx * s, rot); }
+  };
+  const hutMats = ['#a8a296', '#5f7a86', '#8c6a3c'].map((c) => {
+    const m = new THREE.MeshStandardMaterial({ map: corrugatedTexture(c), roughness: 0.7, metalness: 0.35 });
+    (m.map as THREE.Texture).repeat.set(3, 1);
+    disposables.push(m);
+    return m;
+  });
+  const hutGlass = new THREE.MeshStandardMaterial({ color: night ? '#1b1f24' : '#2a3540', roughness: 0.1, metalness: 0.8, emissive: '#ffc982', emissiveIntensity: night ? 0.8 : 0 });
+  disposables.push(hutGlass);
+  /** Small site building: site office, guard hut or pump house. Door faces local +z. */
+  const hut = (x: number, z: number, w: number, d: number, h: number, rot: number, mi: number, concrete = false) => {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    const L = (lx: number, lz: number) => [x + lx * c + lz * s, z - lx * s + lz * c] as const;
+    addBox(x, h / 2, z, w, h, d, concrete ? barrierMat : hutMats[mi % hutMats.length], rot);
+    addBox(x, h + 0.2, z, w + 0.8, 0.4, d + 0.8, roofMat, rot, false);
+    { const [px, pz] = L(w * 0.25, d / 2 + 0.06); addBox(px, 1.15, pz, 1.1, 2.3, 0.12, M.darkMetal, rot, false, false); }
+    for (const lx of [-w * 0.2]) { const [px, pz] = L(lx, d / 2 + 0.06); addBox(px, h * 0.6, pz, Math.min(2.4, w * 0.35), 1.1, 0.12, hutGlass, rot, false, false); }
+    for (const sx of [-1, 1]) { const [px, pz] = L(sx * (w / 2 + 0.06), 0); addBox(px, h * 0.6, pz, 0.12, 1.0, Math.min(2.2, d * 0.45), hutGlass, rot, false, false); }
+    { const [px, pz] = L(-w * 0.3, -d * 0.1); addBox(px, h + 0.9, pz, 1.6, 1.0, 1.4, M.frame, rot, false); }
+    if (D) {
+      { const [px, pz] = L(w * 0.25, d / 2 + 0.6); D.box(px, 0.15, pz, 1.8, 0.3, 1.2, D.concrete, rot, false); }
+      { const [px, pz] = L(w * 0.25, d / 2 + 0.3); D.wallLamp(px, 2.7, pz, rot); }
+      for (const sz of [-1, 1]) { const [px, pz] = L(0, sz * (d / 2 + 0.45)); D.box(px, h - 0.05, pz, w + 0.8, 0.22, 0.22, M.darkMetal, rot, false); }
+      { const [px, pz] = L(-w / 2 - 0.4, d / 2 - 0.8); D.cyl(px, 0.9, pz, 0.35, 1.8, D.steel, 10, true); }
+      { const [px, pz] = L(w * 0.1, -d * 0.2); D.cyl(px, h + 1.8, pz, 0.08, 3, D.steel, 5, false); }
+    }
+  };
+  // north yard, in front of the enemy deployment line
+  tRow(30, 70, 0, 2);
+  tRow(72, 58, 0.35, 2);
+  tRow(-8, 74, Math.PI / 2, 1);
+  hut(50, 80, 9, 5, 4.2, 0, 0);
+  hut(16, 86, 5, 4, 3.6, 0.2, 1);
+  // west flank
+  hut(-108, 22, 8, 7, 5, Math.PI / 2, 0, true);
+  tRow(-96, 38, 0.3, 2);
+  tRow(-104, -34, Math.PI / 2, 2);
+  tRow(-62, 15, Math.PI / 2, 2);
+  hut(-84, 8, 5, 4, 3.6, 0.0, 2);
+  // east flank and middle
+  tRow(97, -38, 0, 2);
+  hut(110, -26, 5, 4, 3.6, Math.PI / 2, 1);
+  tRow(42, 3, Math.PI / 2, 1);
+  tRow(-24, -36, 0.15, 1);
+  // south yard, ahead of the player's start
+  hut(-28, -82, 8, 5, 4.2, 0.1, 2);
+  tRow(12, -78, 0, 2);
+  tRow(-62, -92, 0.4, 1);
+
   // ── light towers ──
   for (const [x, z] of TOWERS) {
     addCyl(x, 9, z, 0.35, 18, M.frame, true, 8);
@@ -582,6 +647,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     const x = (Math.random() - 0.5) * HALF * 1.8, z = (Math.random() - 0.5) * HALF * 1.8;
     const s = 1.2 + Math.random() * 1.2;
     if (Math.hypot(x, z + 100) < 20 || Math.hypot(x, z - 90) < 15) continue;
+    if (obstacles.some((o) => x > o.min.x - 1.5 && x < o.max.x + 1.5 && z > o.min.y - 1.5 && z < o.max.y + 1.5)) continue;
     addBox(x, s / 2, z, s, s, s, Math.random() < 0.3 ? M.hazard : crateMat, Math.random() * 3, false);
   }
 
