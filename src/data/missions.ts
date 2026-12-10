@@ -163,9 +163,8 @@ export const MISSIONS: MissionDef[] = [
     chapter: 'III · RED MESA',
     story: 'This is Varek\'s home ground: open sand and rock pillars as tall as towers. His garrison fields frames built at the Red Mesa: a hexagonal Rampart fortress and a Reaver with a plasma lance. Use the rock.',
     debrief: 'We\'re through the gate. Varek\'s command lance is waiting further in.',
-    briefing: 'A Rampart fortress frame and a Reaver melee hunter hold the Red Mesa quarry. They come at you one at a time: the Reaver waits in reserve until the Rampart falls.',
+    briefing: 'A Rampart fortress frame and a Reaver melee hunter hold the Red Mesa quarry. Open ground, tall rock: pick your fights carefully.',
     enemies: ['rampart', 'reaver'],
-    maxActive: 1, enemyLevel: 1,
     tips: [
       'The Reaver charges with a plasma lance and jams missiles. Sidestep its lunge and punish it with guns while it recovers.',
       'Use a mesa pillar to circle the Reaver, firing while it has to run around the rock.',
