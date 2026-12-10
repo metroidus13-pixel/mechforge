@@ -33,7 +33,7 @@ export interface BattleResult {
 }
 
 export interface DuelSetup { net: DuelNet; host: boolean; remoteName: string; remoteLoadout: Loadout }
-export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high'; invertY: boolean; shake: boolean; duel?: DuelSetup }
+export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; duel?: DuelSetup }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
@@ -105,10 +105,11 @@ export class Battle {
     this.renderer = new Renderer(this.container, {
       bloom: this.opts.bloom && q !== 'low',
       shadows: q !== 'low',
-      shadowMapSize: q === 'high' ? 2048 : 1024,
-      pixelRatioCap: q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1,
-      ao: q === 'high',
-      msaa: q === 'high' ? 4 : q === 'medium' ? 2 : 0,
+      shadowMapSize: q === 'high' || q === 'ultra' ? 2048 : 1024,
+      softShadows: q === 'ultra',
+      pixelRatioCap: q === 'ultra' ? 2 : q === 'high' ? 1.5 : q === 'medium' ? 1.1 : 1,
+      ao: q === 'ultra',
+      msaa: q === 'ultra' || q === 'high' ? 4 : q === 'medium' ? 2 : 0,
     });
     const canvas = this.renderer.renderer.domElement;
     this.input = new Input(canvas);
@@ -447,6 +448,19 @@ export class Battle {
     if (this.messages.length > 6) this.messages.shift();
   }
 
+  /* ───────── automatic resolution scaling ───────── */
+
+  private lowFps = 0;
+  private highFps = 0;
+  /** Every half second: drop render resolution while the frame rate is low, raise it back when there is headroom. */
+  private autoResolution(): void {
+    if (!this.renderer || document.hidden || (this.paused && !this.opts.duel)) return;
+    const r = this.renderer;
+    if (this.fps < 50) { this.lowFps++; this.highFps = 0; } else if (this.fps >= 58) { this.highFps++; this.lowFps = 0; } else { this.lowFps = this.highFps = 0; }
+    if (this.lowFps >= 2 && r.resolutionScale > 0.5) { r.setResolutionScale(r.resolutionScale - 0.1); this.lowFps = 0; }
+    else if (this.highFps >= 8 && r.resolutionScale < 1) { r.setResolutionScale(r.resolutionScale + 0.05); this.highFps = 0; }
+  }
+
   /* ───────── main loop ───────── */
 
   private loop = (now: number) => {
@@ -457,7 +471,7 @@ export class Battle {
     this.last = now;
     this.frames++;
     this.fpsT += realDt;
-    if (this.fpsT >= 0.5) { this.fps = Math.round(this.frames / this.fpsT); this.frames = 0; this.fpsT = 0; }
+    if (this.fpsT >= 0.5) { this.fps = Math.round(this.frames / this.fpsT); this.frames = 0; this.fpsT = 0; this.autoResolution(); }
 
     if (!this.paused || (this.opts.duel && this.started)) {
       if (this.phase === 'victory' || this.phase === 'defeat') {

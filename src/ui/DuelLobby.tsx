@@ -33,6 +33,7 @@ export function DuelLobby({ net, profile, onStart, onProfile, onExit }: Props) {
   const [ready, setReady] = useState(false);
   const [remoteReady, setRemoteReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [tried, setTried] = useState('');
   // first visit: start in the duel builder so each pilot designs a duel frame before linking up
   const [building, setBuilding] = useState(() => !profile.duelLoadout);
   const mine = useMemo(() => duelLoadout(profile), [profile]);
@@ -71,6 +72,15 @@ export function DuelLobby({ net, profile, onStart, onProfile, onExit }: Props) {
       onStart(arena, net.remoteName, remote, true);
     }
   }, [ready, remoteReady, remote, arena, net, onStart]);
+
+  // auto-link: as soon as a full 6-character code is typed (and we are online), call it; a new code retries
+  useEffect(() => {
+    if (friend.length === 6 && friend !== tried && net.status === 'waiting' && !building) {
+      setTried(friend);
+      audio.resume();
+      net.connect(friend, myName, () => mine);
+    }
+  }, [friend, tried, net, net.status, building, myName, mine, version]);
 
   const connected = net.status === 'connected' && !!remote;
   const toggleReady = () => {
@@ -149,13 +159,15 @@ export function DuelLobby({ net, profile, onStart, onProfile, onExit }: Props) {
 
           {!connected && (
             <div className="join-box">
-              <span>OR ENTER YOUR FRIEND'S CODE</span>
+              <span>OR TYPE YOUR FRIEND'S CODE (links automatically)</span>
               <div className="join-row">
-                <input className="mono" value={friend} maxLength={6} placeholder="ABC123" onChange={(e) => setFriend(cleanCode(e.target.value))}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && friend.length === 6) net.connect(friend, myName, () => mine); }} />
+                <input className="mono" value={friend} maxLength={6} placeholder="ABC123" autoFocus
+                  onChange={(e) => { const c = cleanCode(e.target.value); setFriend(c); if (c.length < 6) setTried(''); }}
+                  onPaste={(e) => { e.preventDefault(); const c = cleanCode(e.clipboardData.getData('text')).slice(0, 6); setFriend(c); setTried(''); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && friend.length === 6) setTried(''); }} />
                 <button className="btn primary" disabled={friend.length !== 6 || net.status !== 'waiting'}
-                  onClick={() => { audio.resume(); audio.play('ui'); net.connect(friend, myName, () => mine); }}>
-                  LINK UP
+                  onClick={() => { audio.play('ui'); setTried(''); }}>
+                  {net.status === 'connecting' ? 'LINKING…' : 'RETRY'}
                 </button>
               </div>
             </div>

@@ -35,6 +35,7 @@ export interface RenderOptions {
   ao: boolean;
   /** Multisample anti-aliasing samples for the post-processing chain (0 = off). */
   msaa: number;
+  softShadows: boolean;
 }
 
 /** Owns the WebGL renderer, post-processing chain and resize handling. */
@@ -50,14 +51,14 @@ export class Renderer {
   private opts: RenderOptions;
 
   constructor(private container: HTMLElement, opts: Partial<RenderOptions> = {}) {
-    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, ...opts };
+    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, softShadows: false, ...opts };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.opts.pixelRatioCap));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.enabled = this.opts.shadows;
-    this.renderer.shadowMap.type = this.opts.shadowMapSize >= 2048 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = this.opts.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.domElement.className = 'game-canvas';
     container.appendChild(this.renderer.domElement);
 
@@ -75,8 +76,11 @@ export class Renderer {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     if (this.opts.ao) {
       const ao = new GTAOPass(this.scene, this.camera, 1, 1);
-      ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, scale: 1, samples: 12 });
-      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+      ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, scale: 1, samples: 8 });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
+      // AO is soft by nature: compute it at half resolution (a quarter of the pixels)
+      const setSize = ao.setSize.bind(ao);
+      ao.setSize = (w: number, h: number) => setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
       ao.blendIntensity = 0.85;
       // only solid geometry casts AO: glows, tracers, particles and the sky (no depth write) must not darken the image
       const self = ao as unknown as { _overrideVisibility(): void; _visibilityCache: THREE.Object3D[] };
@@ -99,6 +103,17 @@ export class Renderer {
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
+    this.resize();
+  }
+
+  /** Render-resolution scale (1 = full) used by automatic resolution scaling. */
+  private resScale = 1;
+  get resolutionScale(): number { return this.resScale; }
+  setResolutionScale(f: number): void {
+    this.resScale = Math.max(0.5, Math.min(1, f));
+    const pr = Math.min(window.devicePixelRatio, this.opts.pixelRatioCap) * this.resScale;
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
     this.resize();
   }
 

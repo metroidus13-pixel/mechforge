@@ -6,6 +6,7 @@ import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, mats, paintMaterial, cachedGeo } from '../engine/materials';
 import { group, mesh, plate, rbox, sphere, torusZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /* ───────────────────────── dimension tables ───────────────────────── */
 
@@ -51,6 +52,7 @@ class Piston {
     this.rod = new THREE.Mesh(unitZ(radius * 0.55), M.chrome);
     this.sleeve.castShadow = this.rod.castShadow = true;
     this.group.add(this.sleeve, this.rod);
+    this.group.userData.noMerge = true; // its meshes are scaled every frame
     this.group.position.copy(a);
   }
   /** b is in the same space as a. */
@@ -95,6 +97,7 @@ class BladeTrail {
     g.setIndex(idx);
     this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
     this.mesh.frustumCulled = false;
+    this.mesh.userData.noMerge = true;
     this.mesh.visible = false;
     this.mesh.castShadow = false;
   }
@@ -331,11 +334,60 @@ export class MechModel {
         m.receiveShadow = true;
       }
     });
+    this.mergeRigid();
     this.update(0, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 60 });
     if (scale !== 1) {
       this.root.scale.setScalar(scale);
       (this as { height: number }).height *= scale;
       (this as { radius: number }).radius *= scale;
+    }
+  }
+
+  private mergedGeos: THREE.BufferGeometry[] = [];
+
+  /**
+   * Performance: a frame is built from ~400 small meshes. Meshes that sit on the same bone, share a
+   * material and a part tag never move relative to each other, so each such set becomes one mesh.
+   * This cuts a mech's draw calls (and shadow draw calls) several times over without changing its look.
+   */
+  private mergeRigid(): void {
+    const groups: THREE.Object3D[] = [];
+    this.root.traverse((o) => { if (!(o as THREE.Mesh).isMesh && !o.userData.noMerge) groups.push(o); });
+    for (const parent of groups) {
+      const buckets = new Map<string, THREE.Mesh[]>();
+      for (const c of parent.children) {
+        const m = c as THREE.Mesh;
+        if (!m.isMesh || m.userData.noMerge || m.children.length || Array.isArray(m.material) || !m.visible) continue;
+        const key = `${(m.material as THREE.Material).uuid}|${m.castShadow ? 1 : 0}|${m.userData.slot ?? ''}`;
+        let b = buckets.get(key);
+        if (!b) buckets.set(key, (b = []));
+        b.push(m);
+      }
+      for (const list of buckets.values()) {
+        if (list.length < 2) continue;
+        const geos = list.map((m) => {
+          m.updateMatrix();
+          const src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', src.attributes.position);
+          g.setAttribute('normal', src.attributes.normal ?? (src.computeVertexNormals(), src.attributes.normal));
+          g.setAttribute('uv', src.attributes.uv ?? new THREE.BufferAttribute(new Float32Array(src.attributes.position.count * 2), 2));
+          g.applyMatrix4(m.matrix);
+          return g;
+        });
+        const merged = mergeGeometries(geos, false);
+        geos.forEach((g) => g.dispose());
+        if (!merged) continue;
+        merged.computeBoundingSphere();
+        const first = list[0];
+        const mm = new THREE.Mesh(merged, first.material);
+        mm.castShadow = first.castShadow;
+        mm.receiveShadow = true;
+        if (first.userData.slot) mm.userData.slot = first.userData.slot;
+        parent.add(mm);
+        this.mergedGeos.push(merged);
+        for (const m of list) m.removeFromParent();
+      }
     }
   }
 
@@ -679,6 +731,7 @@ export class MechModel {
       flame.position.set(x, ny - 0.2, z);
       flame.rotation.x = Math.PI; // point downward
       flame.visible = false;
+      flame.userData.noMerge = true;
       g.add(flame);
       this.flames.push(flame);
       const tp = new THREE.Object3D();
@@ -1014,6 +1067,7 @@ export class MechModel {
 
   dispose(): void {
     for (const k of ['L', 'R'] as const) this.arms[k].trail?.dispose();
+    for (const g of this.mergedGeos) g.dispose();
     this.nozzleGlow.dispose();
     for (const f of this.flames) (f.material as THREE.Material).dispose();
     this.root.removeFromParent();

@@ -106,7 +106,15 @@ export class DuelNet {
     this.peer = peer;
     peer.on('open', () => this.setStatus('waiting'));
     peer.on('connection', (c) => {
-      if (this.conn) { c.on('open', () => { c.send({ t: 'bye' }); c.close(); }); return; }
+      const busy = () => { c.on('open', () => { c.send({ t: 'bye' }); c.close(); }); };
+      if (this.conn?.open) { busy(); return; }
+      if (this.conn) {
+        // both pilots typed each other's code at once: keep exactly one of the two links (the higher code hosts)
+        if (PREFIX + this.code < c.peer) { busy(); return; }
+        const mine = this.conn;
+        this.conn = null;
+        mine.close();
+      }
       this.isHost = true;
       this.attach(c);
     });
@@ -124,7 +132,10 @@ export class DuelNet {
         this.open(name, loadout);
         return;
       }
-      if (e.type === 'peer-unavailable') this.setStatus(this.conn ? this.status : 'waiting', 'No pilot found with that code. Check it and try again.');
+      if (e.type === 'peer-unavailable') {
+        if (this.conn && !this.conn.open) { const c = this.conn; this.conn = null; c.close(); }
+        this.setStatus(this.conn ? this.status : 'waiting', 'No pilot found with that code. Check it, and make sure your friend has the 1V1 DUEL screen open on the same version (both reload the page).');
+      }
       else {
         if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'browser-incompatible') { retries = 99; this.peer?.destroy(); this.peer = null; }
         this.setStatus('error', e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error'
@@ -142,13 +153,15 @@ export class DuelNet {
     if (!this.peer || code.length !== 6) return;
     this.meName = name;
     this.meLoadout = loadout;
+    // already linking or linked (e.g. the friend's call arrived first): don't open a second link
+    if (this.conn) return;
     if (code === this.code) { this.setStatus(this.status, 'That is your own code. Enter your friend\'s code.'); return; }
     this.isHost = false;
     this.setStatus('connecting');
     const c = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
     this.attach(c);
     // the broker reports unknown codes as a peer error; also give up after a while
-    window.setTimeout(() => { if (this.status === 'connecting' && this.conn === c && !c.open) { this.conn = null; c.close(); this.setStatus('waiting', 'No answer from that code.'); } }, 12000);
+    window.setTimeout(() => { if (this.status === 'connecting' && this.conn === c && !c.open) { this.conn = null; c.close(); this.setStatus('waiting', 'No answer from that code. Your friend\'s network may block direct connections; try again, or try from another network.'); } }, 12000);
   }
 
   private attach(c: DataConnection): void {

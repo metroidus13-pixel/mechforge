@@ -167,7 +167,7 @@ export class Effects {
     this.alpha = new ParticleSystem(3000, false);
     scene.add(this.alpha.points, this.add.points);
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 3; i++) {
       const l = new THREE.PointLight('#ffaa55', 0, 30, 2);
       l.castShadow = false;
       scene.add(l);

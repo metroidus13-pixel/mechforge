@@ -217,11 +217,11 @@ export function MainMenu({ profile, onDeploy, onSettings, onReset, onGarage, onR
           </label>
           <div className="quality-row">
             <span>Graphics quality</span>
-            {(['low', 'medium', 'high'] as Quality[]).map((q) => (
+            {(['low', 'medium', 'high', 'ultra'] as Quality[]).map((q) => (
               <button key={q} className={profile.settings.quality === q ? 'on' : ''} onClick={() => onSettings({ ...profile.settings, quality: q })}>{q.toUpperCase()}</button>
             ))}
           </div>
-          <div className="quality-note">Low turns off shadows and bloom and renders at lower resolution. Use it if battles stutter.</div>
+          <div className="quality-note">Ultra adds ambient occlusion and soft shadows (needs a strong graphics card). Low turns off shadows and bloom. Resolution also drops automatically during battle if the frame rate falls.</div>
           <label className="check"><input type="checkbox" checked={profile.settings.bloom} onChange={(e) => onSettings({ ...profile.settings, bloom: e.target.checked })} /> Bloom post-processing</label>
           <label className="check"><input type="checkbox" checked={profile.settings.invertY} onChange={(e) => onSettings({ ...profile.settings, invertY: e.target.checked })} /> Invert mouse Y</label>
           <label className="check"><input type="checkbox" checked={profile.settings.shake} onChange={(e) => onSettings({ ...profile.settings, shake: e.target.checked })} /> Camera shake</label>

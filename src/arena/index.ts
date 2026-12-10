@@ -7,8 +7,8 @@ import { buildMesaArena } from './MesaArena';
 export type { Arena };
 
 /** Build the arena a mission takes place in, at the chosen graphics quality. */
-export function buildArena(id: ArenaId, scene: THREE.Scene, physics: Physics, quality: 'low' | 'medium' | 'high'): Arena {
-  const shadowMapSize = quality === 'high' ? 2048 : 1024;
+export function buildArena(id: ArenaId, scene: THREE.Scene, physics: Physics, quality: 'low' | 'medium' | 'high' | 'ultra'): Arena {
+  const shadowMapSize = quality === 'high' || quality === 'ultra' ? 2048 : 1024;
   if (id === 'mesa') return buildMesaArena(scene, physics, { shadowMapSize });
   return buildIndustrialArena(scene, physics, { night: id === 'industrial_night', shadowMapSize });
 }

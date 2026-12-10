@@ -163,16 +163,14 @@ export function panelColor(): THREE.Texture { return panelSet().color; }
 /** Normal map with raised plates, recessed seams, rivets, hatches and vents. */
 export function panelNormal(): THREE.Texture { return panelSet().normal; }
 
-const paintCache = new Map<string, THREE.MeshPhysicalMaterial>();
-export function paintMaterial(color: string, metalness = 0.55, roughness = 0.5): THREE.MeshPhysicalMaterial {
+const paintCache = new Map<string, THREE.MeshStandardMaterial>();
+export function paintMaterial(color: string, metalness = 0.55, roughness = 0.5): THREE.MeshStandardMaterial {
   const key = `${color}|${metalness}|${roughness}`;
   let m = paintCache.get(key);
   if (!m) {
-    m = markShared(new THREE.MeshPhysicalMaterial({
+    m = markShared(new THREE.MeshStandardMaterial({
       color, metalness, roughness, map: panelColor(), roughnessMap: panelRoughness(),
       normalMap: panelNormal(), normalScale: new THREE.Vector2(0.9, 0.9),
-      // thin lacquer coat over the paint: crisp highlights on top of the worn metal
-      clearcoat: 0.2, clearcoatRoughness: 0.5,
     }));
     paintCache.set(key, m);
   }

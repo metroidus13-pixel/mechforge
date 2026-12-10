@@ -42,7 +42,7 @@ export interface Profile {
   settings: Settings;
 }
 
-export type Quality = 'low' | 'medium' | 'high';
+export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface Settings {
   sensitivity: number;
@@ -67,7 +67,7 @@ function validSettings(raw: unknown): Settings {
     volume: num(s.volume, d.volume, 0, 1),
     music: num(s.music, d.music, 0, 1),
     bloom: typeof s.bloom === 'boolean' ? s.bloom : d.bloom,
-    quality: s.quality === 'low' || s.quality === 'medium' || s.quality === 'high' ? s.quality : d.quality,
+    quality: s.quality === 'low' || s.quality === 'medium' || s.quality === 'high' || s.quality === 'ultra' ? s.quality : d.quality,
     invertY: s.invertY === true,
     shake: s.shake !== false,
     tutorialSeen: s.tutorialSeen === true,
