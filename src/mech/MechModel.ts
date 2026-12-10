@@ -269,7 +269,8 @@ export class MechModel {
     this.debrisParts.push(core);
 
     /* head */
-    this.head = group(0, TD.H + 0.45, TD.D * 0.12, 'head');
+    // heavy torsos carry a raised armour collar: lift the head so it sits on top instead of inside it
+    this.head = group(0, TD.H + 0.45 + (P.torso.style === 'heavy' ? 0.34 : 0), TD.D * 0.12, 'head');
     this.torso.add(this.head);
     this.buildHead(P.head.style, primary, secondary, glow);
     this.head.userData.slot = 'head';
@@ -705,7 +706,9 @@ export class MechModel {
 
   private buildEngine(style: string, TD: { W: number; H: number; D: number }, primary: THREE.Material, secondary: THREE.Material): THREE.Group {
     const M = mats();
-    const g = group(0, 0.5 + TD.H * 0.5, -TD.D * 0.5 - 0.35, 'engine');
+    // sit flush against the torso's back plate (core box back face is at -0.41·D), not hovering behind it
+    const front = style === 'twin' ? 0.3 : style === 'reactor' ? 0.5 : 0.375;
+    const g = group(0, 0.5 + TD.H * 0.5, -TD.D * 0.41 - front + 0.06, 'engine');
     const nozzles: [number, number][] = [];
     if (style === 'twin') {
       for (const s of [-1, 1]) {
@@ -850,6 +853,8 @@ export class MechModel {
       g.add(mesh(rbox(0.9, 0.08, 0.15), M.hazard, side * 0.25, -0.05, 0.86));
     } else if (part.style === 'rail') {
       g.add(mesh(rbox(0.3, 0.5, 0.9), M.frame, 0, 0.1, 0));
+      // bracket bolting the rail to the torso's shoulder line
+      g.add(mesh(rbox(0.5, 0.3, 0.7), M.darkMetal, -side * 0.3, -0.15, 0));
       g.add(mesh(plate(0.8, 0.35, 1.1, 0.08), primary, side * 0.25, -0.2, 0));
     } else {
       const pad = mesh(plate(1.1, 0.6, 1.4, 0.18, 0.15), primary, side * 0.3, -0.2, 0);

@@ -191,11 +191,39 @@ function addModVisuals(w: WeaponDef, g: THREE.Group, barrel: THREE.Group, muzzle
   } else if (t.barrel === 'b_rapid') {
     for (let i = 0; i < 3; i++) barrel.add(mesh(torusZ(r * 1.5, 0.04), M.chrome, mz.x, mz.y, mz.z - 0.3 - i * 0.22));
   }
-  if (t.core === 'c_ap' || t.core === 'c_extmag') g.add(mesh(rbox(0.32, t.core === 'c_extmag' ? 0.9 : 0.45, 0.5), M.hazard, 0, -0.62, 0.1));
-  else if (t.core === 'c_he') g.add(mesh(rbox(0.6, 0.12, 0.7), M.hazard, 0, 0.42, -0.1));
-  else if (t.core === 'c_overcharge') g.add(mesh(torusZ(0.34, 0.05), glowMaterial('#ffffff', 3), 0, 0, 0.15));
-  else if (t.core === 'c_seeker') g.add(mesh(sphere(0.18, 10), glowMaterial('#ff4030', 2), 0, 0.55, 0.3));
-  if (t.cooling === 'h_sink') for (let i = 0; i < 4; i++) for (const s of [-1, 1]) g.add(mesh(rbox(0.04, 0.4, 0.3), M.chrome, s * 0.42, 0, -0.2 + i * 0.22));
-  else if (t.cooling === 'h_cap') g.add(mesh(rbox(0.16, 0.3, 0.6), glowMaterial('#66e0ff', 3), 0.38, 0, 0.1));
-  else if (t.cooling === 'h_loader') g.add(mesh(xcyl(0.24, 0.3), M.darkMetal, 0.45, -0.1, -0.1));
+  // Fit the hardware to this weapon's body (the section around the mount) instead of fixed offsets,
+  // so it neither floats beside a slim gun nor disappears inside a bulky one.
+  const B = bodyExtents(g);
+  const cy = (B.minY + B.maxY) / 2;
+  if (t.core === 'c_ap' || t.core === 'c_extmag') {
+    const h = t.core === 'c_extmag' ? 0.9 : 0.45;
+    g.add(mesh(rbox(0.32, h, 0.5), M.hazard, 0, B.minY - h / 2 + 0.06, 0.1));
+  } else if (t.core === 'c_he') g.add(mesh(rbox(Math.max(0.4, B.maxX - B.minX), 0.12, 0.7), M.hazard, (B.minX + B.maxX) / 2, B.maxY + 0.04, -0.1));
+  else if (t.core === 'c_overcharge') g.add(mesh(torusZ(Math.max(B.maxX - B.minX, B.maxY - B.minY) / 2 + 0.03, 0.05), glowMaterial('#ffffff', 3), (B.minX + B.maxX) / 2, cy, 0.15));
+  else if (t.core === 'c_seeker') g.add(mesh(sphere(0.18, 10), glowMaterial('#ff4030', 2), 0, B.maxY + 0.12, 0.3));
+  if (t.cooling === 'h_sink') for (let i = 0; i < 4; i++) for (const s of [-1, 1]) g.add(mesh(rbox(0.06, Math.min(0.4, (B.maxY - B.minY) * 0.9), 0.3), M.chrome, s > 0 ? B.maxX + 0.02 : B.minX - 0.02, cy, -0.2 + i * 0.22));
+  else if (t.cooling === 'h_cap') g.add(mesh(rbox(0.16, 0.3, 0.6), glowMaterial('#66e0ff', 3), B.maxX + 0.06, cy, 0.1));
+  else if (t.cooling === 'h_loader') g.add(mesh(xcyl(0.24, 0.3), M.darkMetal, B.maxX + 0.13, cy - 0.05, -0.1));
+}
+
+/** Width/height of the weapon body in the slab around the mount point (z between -0.5 and 0.7). */
+function bodyExtents(g: THREE.Group): { minX: number; maxX: number; minY: number; maxY: number } {
+  g.updateMatrixWorld(true);
+  const inv = g.matrixWorld.clone().invert();
+  const v = new THREE.Vector3();
+  const B = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const pos = m.geometry.attributes.position;
+    const mat = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+      if (v.z < -0.5 || v.z > 0.7) continue;
+      if (v.x < B.minX) B.minX = v.x; if (v.x > B.maxX) B.maxX = v.x;
+      if (v.y < B.minY) B.minY = v.y; if (v.y > B.maxY) B.maxY = v.y;
+    }
+  });
+  if (!isFinite(B.minX)) return { minX: -0.2, maxX: 0.2, minY: -0.2, maxY: 0.2 };
+  return B;
 }
