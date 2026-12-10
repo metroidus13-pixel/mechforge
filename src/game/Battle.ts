@@ -107,6 +107,8 @@ export class Battle {
       shadows: q !== 'low',
       shadowMapSize: q === 'high' ? 2048 : 1024,
       pixelRatioCap: q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1,
+      ao: q === 'high',
+      msaa: q === 'high' ? 4 : q === 'medium' ? 2 : 0,
     });
     const canvas = this.renderer.renderer.domElement;
     this.input = new Input(canvas);

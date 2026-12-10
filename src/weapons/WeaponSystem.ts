@@ -5,6 +5,7 @@ import type { Mech } from '../game/Mech';
 import { audio, type SfxKind } from '../engine/AudioEngine';
 import { getPart } from '../data/parts';
 import { fireGroup } from '../mech/stats';
+import { SWING_HIT, SWING_TIME } from '../mech/MechModel';
 
 /** Runtime state of one mounted weapon. */
 export class WeaponState {
@@ -166,7 +167,8 @@ export class WeaponSystem {
 
     if (s.def.projectile === 'melee') {
       m.model.triggerSwing(s.slot);
-      s.meleeTimer = 0.22;
+      s.meleeTimer = SWING_TIME * SWING_HIT;
+      m.push(m.torsoForward(new THREE.Vector3()), 3); // step into the swing
       return true;
     }
     if (s.def.burst && s.def.burst > 1) {
@@ -306,8 +308,11 @@ export class WeaponSystem {
       best.applyDamage(dmg, m, p, ctx);
       best.push(_tmp.subVectors(best.position, m.position).setY(0).normalize(), 9 * (1 - best.stats.stability));
       m.push(fwd, 6); // lunge
-      ctx.effects.sparks(p, _tmp.subVectors(m.center, best.center).normalize(), 30, s.def.color, 18);
-      ctx.effects.impact(p, _tmp, 'energy', 2, s.def.color);
+      const back = _tmp.subVectors(m.center, best.center).normalize().clone();
+      ctx.effects.sparks(p, back, 45, s.def.color, 22);
+      ctx.effects.sparks(p, back, 20, '#ffffff', 14);
+      ctx.effects.impact(p, back, 'energy', 2.6, s.def.color);
+      ctx.effects.muzzleFlash(p, back.clone().negate(), s.def.color, 3.2);
       ctx.effects.addShake(m.isPlayer || best.isPlayer ? 0.5 : 0.1, p);
       audio.play('impactMetal', p, 1.2);
       audio.play('explosionSmall', p, 0.5);

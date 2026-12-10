@@ -3,7 +3,7 @@ import type { ProjectileKind } from '../mech/types';
 import type { CombatContext } from '../game/CombatContext';
 import type { Mech } from '../game/Mech';
 import { audio } from '../engine/AudioEngine';
-import { cachedGeo, mats } from '../engine/materials';
+import { cachedGeo, crossedStreakGeo, mats, softParticleTexture, streakTexture } from '../engine/materials';
 
 export interface ProjectileSpec {
   kind: ProjectileKind;
@@ -58,29 +58,49 @@ export class ProjectileSystem {
 
   private makeMesh(kind: ProjectileKind, color: string): THREE.Object3D {
     const add = (c: string, opacity = 1) =>
-      new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
+      new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    // glowing streak and a soft halo at the head: reads as a hot tracer from any angle
+    const streak = (len: number, w: number, c: string, intensity = 1) => {
+      const m = new THREE.Mesh(crossedStreakGeo(len, w), new THREE.MeshBasicMaterial({
+        color: new THREE.Color(c).multiplyScalar(intensity), map: streakTexture(), transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      }));
+      m.frustumCulled = false;
+      return m;
+    };
+    const halo = (size: number, c: string, opacity = 0.9) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: softParticleTexture(), color: c, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      sp.scale.setScalar(size);
+      return sp;
+    };
     const g = new THREE.Group();
     switch (kind) {
       case 'bullet':
       case 'pellet':
       case 'shell': {
-        const len = kind === 'shell' ? 3.2 : kind === 'bullet' ? 4 : 2.2;
-        const w = kind === 'shell' ? 0.16 : 0.07;
-        const geo = cachedGeo(`tracer:${len}:${w}`, () => new THREE.BoxGeometry(w, w, len).translate(0, 0, -len / 2));
-        g.add(new THREE.Mesh(geo, add(color)));
-        const core = cachedGeo(`tracerCore:${len}:${w}`, () => new THREE.BoxGeometry(w * 0.45, w * 0.45, len * 0.8).translate(0, 0, -len * 0.4));
-        g.add(new THREE.Mesh(core, add('#ffffff')));
+        const len = kind === 'shell' ? 5 : kind === 'bullet' ? 6 : 3;
+        const w = kind === 'shell' ? 0.55 : kind === 'bullet' ? 0.32 : 0.26;
+        g.add(streak(len, w, color, 1.6));
+        g.add(streak(len * 0.7, w * 0.35, '#ffffff', 1.2));
+        g.add(halo(w * (kind === 'shell' ? 4 : 3), color, 0.8));
+        if (kind === 'shell') {
+          // the round itself, visible up close
+          g.add(new THREE.Mesh(cachedGeo('shellBody', () => new THREE.CylinderGeometry(0.09, 0.09, 0.5, 8).rotateX(Math.PI / 2)), mats().chrome));
+        }
         break;
       }
       case 'slug': {
-        const geo = cachedGeo('slug', () => new THREE.BoxGeometry(0.12, 0.12, 14).translate(0, 0, -7));
-        g.add(new THREE.Mesh(geo, add(color)));
+        g.add(streak(18, 0.5, color, 1.8));
+        g.add(streak(16, 0.16, '#ffffff', 1.5));
+        g.add(halo(2.2, color, 1));
         break;
       }
       case 'bolt': {
-        const geo = cachedGeo('bolt', () => new THREE.SphereGeometry(0.32, 10, 8).scale(1, 1, 3.2));
-        g.add(new THREE.Mesh(geo, add(color)));
-        g.add(new THREE.Mesh(cachedGeo('boltCore', () => new THREE.SphereGeometry(0.16, 8, 6).scale(1, 1, 2.5)), add('#ffffff')));
+        const geo = cachedGeo('bolt', () => new THREE.SphereGeometry(0.28, 10, 8).scale(1, 1, 2.6));
+        g.add(new THREE.Mesh(geo, add(color, 0.9)));
+        g.add(new THREE.Mesh(cachedGeo('boltCore', () => new THREE.SphereGeometry(0.15, 8, 6).scale(1, 1, 2.2)), add('#ffffff')));
+        g.add(streak(5, 0.8, color, 1.3));
+        g.add(halo(2.6, color, 0.85));
         break;
       }
       case 'missile':
@@ -88,12 +108,26 @@ export class ProjectileSystem {
       case 'artillery': {
         const r = kind === 'artillery' ? 0.22 : kind === 'missile' ? 0.11 : 0.1;
         const L = kind === 'artillery' ? 1.1 : 0.9;
-        const body = new THREE.Mesh(cachedGeo(`msl:${r}:${L}`, () => new THREE.CylinderGeometry(r, r, L, 8).rotateX(Math.PI / 2)), mats().gunmetal);
+        const body = new THREE.Mesh(cachedGeo(`msl:${r}:${L}`, () => new THREE.CylinderGeometry(r, r, L, 10).rotateX(Math.PI / 2)), mats().gunmetal);
         g.add(body);
-        const nose = new THREE.Mesh(cachedGeo(`mslnose:${r}`, () => new THREE.ConeGeometry(r, r * 3, 8).rotateX(Math.PI / 2).translate(0, 0, L / 2 + r * 1.5)), mats().darkMetal);
+        const nose = new THREE.Mesh(cachedGeo(`mslnose:${r}`, () => new THREE.ConeGeometry(r, r * 3, 10).rotateX(Math.PI / 2).translate(0, 0, L / 2 + r * 1.5)), mats().darkMetal);
         g.add(nose);
-        const flame = new THREE.Mesh(cachedGeo(`mslflame:${r}`, () => new THREE.SphereGeometry(r * 2.2, 8, 6).scale(1, 1, 2.5).translate(0, 0, -L / 2 - r * 3)), add(color));
-        g.add(flame);
+        // tail fins
+        for (let k = 0; k < 4; k++) {
+          const fin = new THREE.Mesh(cachedGeo(`mslfin:${r}`, () => new THREE.BoxGeometry(r * 0.25, r * 2.6, r * 2.2).translate(0, r * 1.3, -L / 2 + r * 1.1)), mats().darkMetal);
+          fin.rotation.z = (k * Math.PI) / 2;
+          g.add(fin);
+        }
+        const tail = new THREE.Group();
+        tail.position.z = -L / 2;
+        tail.name = 'exhaust';
+        tail.add(new THREE.Mesh(cachedGeo(`mslflame:${r}`, () => new THREE.SphereGeometry(r * 1.8, 8, 6).scale(1, 1, 2.8).translate(0, 0, -r * 3)), add(color)));
+        tail.add(new THREE.Mesh(cachedGeo(`mslcore:${r}`, () => new THREE.SphereGeometry(r * 0.9, 8, 6).scale(1, 1, 2.4).translate(0, 0, -r * 2)), add('#ffffff')));
+        const plume = streak(r * 40, r * 9, color, 1.1);
+        plume.position.z = -r * 1.5;
+        tail.add(plume);
+        tail.add(halo(r * (kind === 'artillery' ? 22 : 18), color, 0.9));
+        g.add(tail);
         break;
       }
       default:
@@ -139,6 +173,8 @@ export class ProjectileSystem {
     this.dir.copy(p.vel).normalize();
     p.mesh.quaternion.setFromUnitVectors(this._Z, this.dir);
     p.mesh.position.copy(p.pos);
+    const ex = p.mesh.getObjectByName('exhaust');
+    if (ex) { const f = 0.8 + Math.random() * 0.45; ex.scale.set(f, f, 0.85 + Math.random() * 0.4); }
   }
 
   /** Instant beam visual between two points. */

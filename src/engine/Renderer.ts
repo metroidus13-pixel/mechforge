@@ -4,12 +4,37 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+
+/** Final colour grade in display space: gentle contrast S-curve, saturation, warm/cool split and vignette. */
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, contrast: { value: 1.08 }, saturation: { value: 1.1 }, vignette: { value: 0.32 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float contrast; uniform float saturation; uniform float vignette; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec3 col = c.rgb;
+      col = (col - 0.5) * contrast + 0.5;
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, saturation);
+      // cool shadows, warm highlights
+      col += mix(vec3(-0.012, 0.0, 0.018), vec3(0.018, 0.008, -0.012), smoothstep(0.2, 0.8, l));
+      vec2 d = vUv - 0.5;
+      col *= 1.0 - vignette * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+    }`,
+};
 
 export interface RenderOptions {
   bloom: boolean;
   shadows: boolean;
   pixelRatioCap: number;
   shadowMapSize: number;
+  /** Ground-truth ambient occlusion (contact shadows in creases). */
+  ao: boolean;
+  /** Multisample anti-aliasing samples for the post-processing chain (0 = off). */
+  msaa: number;
 }
 
 /** Owns the WebGL renderer, post-processing chain and resize handling. */
@@ -19,19 +44,20 @@ export class Renderer {
   readonly camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
+  private aoPass: GTAOPass | null = null;
   private envRT: THREE.WebGLRenderTarget;
   private resizeObserver: ResizeObserver;
   private opts: RenderOptions;
 
   constructor(private container: HTMLElement, opts: Partial<RenderOptions> = {}) {
-    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ...opts };
+    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, ...opts };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.opts.pixelRatioCap));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.enabled = this.opts.shadows;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = this.opts.shadowMapSize >= 2048 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.domElement.className = 'game-canvas';
     container.appendChild(this.renderer.domElement);
 
@@ -43,12 +69,33 @@ export class Renderer {
     this.scene.environmentIntensity = 0.55;
     pmrem.dispose();
 
-    this.composer = new EffectComposer(this.renderer);
+    // the composer renders off-screen, which loses the canvas's built-in anti-aliasing: use a multisampled target
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.opts.msaa });
+    this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    if (this.opts.ao) {
+      const ao = new GTAOPass(this.scene, this.camera, 1, 1);
+      ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, scale: 1, samples: 12 });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+      ao.blendIntensity = 0.85;
+      // only solid geometry casts AO: glows, tracers, particles and the sky (no depth write) must not darken the image
+      const self = ao as unknown as { _overrideVisibility(): void; _visibilityCache: THREE.Object3D[] };
+      const base = self._overrideVisibility.bind(ao);
+      self._overrideVisibility = () => {
+        base();
+        this.scene.traverse((o) => {
+          const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+          if (o.visible && ((o as THREE.Sprite).isSprite || (mat && !Array.isArray(mat) && !mat.depthWrite))) { o.visible = false; self._visibilityCache.push(o); }
+        });
+      };
+      this.aoPass = ao;
+      this.composer.addPass(ao);
+    }
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.86);
     this.bloomPass.enabled = this.opts.bloom;
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
+    this.composer.addPass(new ShaderPass(GradeShader));
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -86,6 +133,7 @@ export class Renderer {
       else if (mat && !mat.userData.shared) mat.dispose();
     });
     this.envRT.dispose();
+    this.aoPass?.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

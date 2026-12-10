@@ -64,6 +64,72 @@ class Piston {
   }
 }
 
+/* ───────────────────────── melee blade trail ───────────────────────── */
+
+/** Seconds per melee swing, and the swing progress at which the hit lands (WeaponSystem resolves it then). */
+export const SWING_TIME = 0.55;
+export const SWING_HIT = 0.4;
+
+/** Additive ribbon swept by a blade between its base and tip, fading out over a few frames. */
+class BladeTrail {
+  static readonly N = 18;
+  readonly mesh: THREE.Mesh;
+  private pos: Float32Array;
+  private col: Float32Array;
+  private base: THREE.Vector3[] = [];
+  private tip: THREE.Vector3[] = [];
+  private age: number[] = [];
+  private color: THREE.Color;
+  private tmpA = new THREE.Vector3();
+  private tmpB = new THREE.Vector3();
+  constructor(color: string) {
+    const N = BladeTrail.N;
+    this.color = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.25);
+    this.pos = new Float32Array(N * 2 * 3);
+    this.col = new Float32Array(N * 2 * 3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    const idx: number[] = [];
+    for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    g.setIndex(idx);
+    this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.mesh.castShadow = false;
+  }
+  update(dt: number, active: boolean, blade: THREE.Object3D, tip: THREE.Object3D, space: THREE.Object3D): void {
+    for (let i = 0; i < this.age.length; i++) this.age[i] += dt;
+    while (this.age.length && this.age[this.age.length - 1] > 0.16) { this.age.pop(); this.base.pop(); this.tip.pop(); }
+    if (active) {
+      space.updateMatrixWorld(true);
+      const b = space.worldToLocal(blade.getWorldPosition(this.tmpA).clone());
+      const t = space.worldToLocal(tip.getWorldPosition(this.tmpB).clone());
+      b.lerp(t, 0.3); // the trail starts partway up the blade
+      this.base.unshift(b); this.tip.unshift(t); this.age.unshift(0);
+      if (this.age.length > BladeTrail.N) { this.age.pop(); this.base.pop(); this.tip.pop(); }
+    }
+    const n = this.age.length;
+    this.mesh.visible = n >= 2;
+    if (n < 2) return;
+    for (let i = 0; i < BladeTrail.N; i++) {
+      const k = Math.min(i, n - 1);
+      const f = Math.max(0, 1 - this.age[k] / 0.16) * (1 - k / BladeTrail.N);
+      const a = this.base[k], t = this.tip[k];
+      this.pos.set([a.x, a.y, a.z, t.x, t.y, t.z], i * 6);
+      const c = this.color;
+      this.col.set([c.r * f * 0.25, c.g * f * 0.25, c.b * f * 0.25, c.r * f * 1.6, c.g * f * 1.6, c.b * f * 1.6], i * 6);
+    }
+    const g = this.mesh.geometry;
+    g.attributes.position.needsUpdate = true;
+    g.attributes.color.needsUpdate = true;
+  }
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+  }
+}
+
 /* ───────────────────────── rig types ───────────────────────── */
 
 interface LegRig {
@@ -89,6 +155,8 @@ interface ArmRig {
   elbow: THREE.Group;
   mount: THREE.Group;
   swing: number; // melee swing progress (0 = idle)
+  swingDir: 1 | -1; // alternates forehand / backhand slashes
+  trail: BladeTrail | null;
   restUpper: number;
   piston: Piston;
   pistonB: THREE.Vector3;
@@ -155,6 +223,7 @@ export class MechModel {
     const primary = paintMaterial(loadout.paint.primary, 0.55, 0.48);
     const secondary = paintMaterial(loadout.paint.secondary, 0.75, 0.45);
     const glow = glowMaterial(loadout.paint.glow, 3.5);
+    this.root.userData.secondary = secondary;
     this.nozzleGlow = new THREE.MeshStandardMaterial({ color: '#111', emissive: loadout.paint.glow, emissiveIntensity: 0.6 });
 
     /* legs */
@@ -171,6 +240,15 @@ export class MechModel {
     this.pelvis.add(mesh(rbox(LD.hipW * 1.1, 0.7, 1.2, 0.12), secondary, 0, 0, 0));
     this.pelvis.add(mesh(plate(LD.hipW * 0.8, 0.5, 0.25, 0.1), primary, 0, -0.05, 0.62));
     this.pelvis.add(mesh(xcyl(0.32, LD.hipW * 1.25), M.frame, 0, -0.05, 0));
+    // hip armour: front codpiece, rear skirt and side tassets
+    const skirtF = mesh(plate(LD.hipW * 0.9, 0.55, 0.16, 0.12, -0.25), primary, 0, -0.38, 0.66);
+    skirtF.rotation.x = 0.18;
+    this.pelvis.add(skirtF);
+    const skirtB = mesh(plate(LD.hipW * 1.0, 0.5, 0.14, 0.1, -0.2), secondary, 0, -0.3, -0.64);
+    skirtB.rotation.x = -0.2;
+    this.pelvis.add(skirtB);
+    this.pelvis.add(mesh(rbox(LD.hipW * 0.5, 0.08, 0.06), glow, 0, -0.18, 0.75, false));
+    for (const s of [-1, 1]) this.pelvis.add(mesh(sphere(0.05, 6), M.chrome, s * LD.hipW * 0.32, -0.15, 0.74, false));
     this.pelvis.userData.slot = 'legs';
     for (const side of [1, -1] as const) this.legs.push(this.buildLeg(side, LD, legStyle, P.feet, primary, secondary, glow));
 
@@ -223,6 +301,16 @@ export class MechModel {
       } else {
         const mount = this.shoulderMounts[slot === 'shoulderL' ? 'L' : 'R'];
         mount?.add(wm.group);
+      }
+    }
+
+    for (const key of ['L', 'R'] as const) {
+      const wm = this.weapons[key === 'L' ? 'armL' : 'armR'];
+      const wd = W[key === 'L' ? 'armL' : 'armR'];
+      if (wm?.blade && wd) {
+        const trail = new BladeTrail(wd.color);
+        this.root.add(trail.mesh);
+        this.arms[key].trail = trail;
       }
     }
 
@@ -279,6 +367,19 @@ export class MechModel {
     thighPlate.rotation.x = Math.PI; // wide end at hip
     thigh.add(thighPlate);
     thigh.add(mesh(plate(t * 0.3, L1 * 0.6, t * 0.9, 0.06), primary, side * t * 0.42, -L1 * 0.48, 0));
+    // outer tasset hanging from the hip and a contrasting trim strip on the thigh plate
+    const tasset = mesh(plate(0.14, L1 * 0.42, t * 1.1, 0.06, 0.1), secondary, side * t * 0.62, -L1 * 0.2, 0);
+    tasset.rotation.z = side * 0.08;
+    thigh.add(tasset);
+    thigh.add(mesh(rbox(t * 0.85, 0.07, 0.05), secondary, side * t * 0.12, -L1 * 0.12, reverse ? -t * 0.47 : t * 0.47, false));
+    // hydraulic hoses running down the back of the thigh into the knee
+    const hoseZ = reverse ? t * 0.42 : -t * 0.42;
+    const hose = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * t * 0.22, -L1 * 0.1, hoseZ * 0.7),
+      new THREE.Vector3(side * t * 0.3, -L1 * 0.55, hoseZ * 1.15),
+      new THREE.Vector3(side * t * 0.2, -L1 * 0.95, hoseZ * 0.9),
+    ]);
+    thigh.add(new THREE.Mesh(cachedGeo(`hose:${t}:${L1}:${side}:${reverse}`, () => new THREE.TubeGeometry(hose, 10, t * 0.06, 6)), M.rubber));
     if (style === 'heavy') {
       thigh.add(mesh(rbox(t * 1.2, 0.35, t * 1.1, 0.08), M.darkMetal, 0, -L1 * 0.15, 0));
     }
@@ -294,6 +395,8 @@ export class MechModel {
     knee.add(mesh(rbox(t * 0.5, L2 * 0.9, t * 0.55), secondary, 0, -L2 / 2, 0));
     const shinPlate = mesh(plate(t * 0.95, L2 * 0.8, t * 0.45, 0.12, 0.2), primary, 0, -L2 * 0.45, reverse ? -t * 0.25 : t * 0.25);
     knee.add(shinPlate);
+    for (let i = 0; i < 3; i++) knee.add(mesh(rbox(t * 0.5, 0.05, 0.06), M.darkMetal, 0, -L2 * (0.55 + i * 0.07), reverse ? t * 0.36 : -t * 0.36, false));
+    knee.add(mesh(rbox(0.06, L2 * 0.62, t * 0.5), secondary, -side * t * 0.36, -L2 * 0.5, 0));
     knee.add(mesh(rbox(0.06, L2 * 0.35, 0.06), glow, side * t * 0.5, -L2 * 0.35, reverse ? -t * 0.1 : t * 0.1, false));
     if (style === 'heavy') knee.add(mesh(rbox(t * 1.15, L2 * 0.25, t * 1.05, 0.08), primary, 0, -L2 * 0.78, 0));
     // detail: bolt rows, hydraulic feed line, ankle actuator
@@ -437,6 +540,20 @@ export class MechModel {
       // hatch handles
       g.add(mesh(rbox(0.05, 0.05, 0.25), M.chrome, s * W * 0.12, cy + H * 0.33, D * 0.5, false).rotateX(Math.PI / 2));
     }
+    // contrasting trim framing the chest plate
+    const sec = (this.root.userData.secondary as THREE.Material | undefined) ?? M.frame;
+    for (const s of [-1, 1]) {
+      const trim = mesh(rbox(0.08, H * 0.62, 0.06), sec, s * W * 0.44, cy + 0.08, D * 0.56, false);
+      trim.rotation.x = -0.14;
+      g.add(trim);
+      // chest intakes with a glow deep inside
+      g.add(mesh(rbox(W * 0.16, H * 0.18, 0.12, 0.03), M.darkMetal, s * W * 0.3, cy + H * 0.12, D * 0.55, false));
+      for (let i = 0; i < 3; i++) g.add(mesh(rbox(W * 0.14, 0.025, 0.04), M.frame, s * W * 0.3, cy + H * 0.06 + i * H * 0.055, D * 0.615, false));
+      g.add(mesh(rbox(W * 0.12, H * 0.12, 0.02), glow, s * W * 0.3, cy + H * 0.12, D * 0.6, false));
+      // rear exhaust stacks
+      g.add(mesh(ycyl(0.11, 0.13, H * 0.5, 10), M.gunmetal, s * W * 0.32, cy + H * 0.5, -D * 0.38));
+      g.add(mesh(ycyl(0.08, 0.08, 0.03, 10), M.rubber, s * W * 0.32, cy + H * 0.76, -D * 0.38, false));
+    }
     // bolt row along the chest top edge
     for (let i = 0; i < 7; i++) g.add(mesh(sphere(0.045, 6), M.chrome, -W * 0.36 + (i * W * 0.72) / 6, cy + H * 0.36, D * 0.47, false));
     // whip antenna
@@ -472,6 +589,12 @@ export class MechModel {
     const M = mats();
     const h = this.head;
     h.add(mesh(ycyl(0.22, 0.28, 0.45, 10), M.frame, 0, -0.25, 0));
+    // neck cables and cheek sensor pods common to every head
+    for (const s of [-1, 1]) {
+      h.add(mesh(ycyl(0.04, 0.04, 0.5, 6), M.rubber, s * 0.18, -0.3, -0.12));
+      h.add(mesh(zcyl(0.06, 0.07, 0.14, 10), M.gunmetal, s * 0.36, -0.08, 0.42));
+      h.add(mesh(zcyl(0.04, 0.04, 0.02, 10), glow, s * 0.36, -0.08, 0.5, false));
+    }
     switch (style) {
       case 'mono': {
         h.add(mesh(rbox(0.85, 0.72, 0.9, 0.28), primary, 0, 0.1, 0));
@@ -627,6 +750,12 @@ export class MechModel {
     sidePlate.rotation.y = Math.PI / 2;
     elbow.add(sidePlate);
     if (part.style === 'heavy') elbow.add(mesh(rbox(t * 1.15, t * 1.0, F * 0.35, 0.06), M.darkMetal, 0, -0.05, F * 0.2));
+    // forearm cooling slits, wrist collar and an elbow guard
+    for (let i = 0; i < 4; i++) elbow.add(mesh(rbox(t * 0.06, t * 0.4, 0.05), M.darkMetal, -side * (t * 0.42), 0, F * (0.25 + i * 0.09), false));
+    elbow.add(mesh(rbox(t * 0.95, t * 0.9, 0.14, 0.04), M.frame, 0, -0.02, F * 0.82));
+    const guard = mesh(plate(t * 0.8, t * 0.6, 0.14, 0.1, 0.2), primary, 0, 0.05, -t * 0.42);
+    guard.rotation.x = Math.PI * 0.55;
+    elbow.add(guard);
     const mount = group(0, -t * 0.2, F * 0.75, 'mount');
     elbow.add(mount);
 
@@ -636,7 +765,7 @@ export class MechModel {
     const pistonB = new THREE.Vector3(-side * t * 0.1, -t * 0.35, F * 0.25);
 
     this.debrisParts.push(joint);
-    return { side, joint, upper, elbow, mount, swing: 0, restUpper, piston, pistonB };
+    return { side, joint, upper, elbow, mount, swing: 0, swingDir: 1, trail: null, restUpper, piston, pistonB };
   }
 
   private buildShoulder(side: 1 | -1, part: PartDef, TD: { W: number; H: number; D: number }, primary: THREE.Material, secondary: THREE.Material): void {
@@ -661,6 +790,10 @@ export class MechModel {
       g.add(pad);
       g.add(mesh(rbox(0.45, 0.35, 0.7), secondary, 0, 0.25, 0));
     }
+    // edge trim, bolt row and a marker light on every pauldron
+    g.add(mesh(rbox(0.07, 0.07, 1.25), secondary, side * 0.72, -0.32, 0, false));
+    for (let i = 0; i < 4; i++) g.add(mesh(sphere(0.04, 6), M.chrome, side * 0.45, -0.02, -0.45 + i * 0.3, false));
+    g.add(mesh(sphere(0.055, 8), glowMaterial('#ffb340', 3), side * 0.6, -0.1, 0.7, false));
     const mount = group(side * 0.15, 0.55, 0.1, 'shoulderMount');
     mount.rotation.order = 'YXZ';
     g.add(mount);
@@ -682,8 +815,41 @@ export class MechModel {
   }
 
   triggerSwing(slot: WeaponSlot): void {
-    if (slot === 'armL') this.arms.L.swing = 0.0001;
-    if (slot === 'armR') this.arms.R.swing = 0.0001;
+    const arm = slot === 'armL' ? this.arms.L : slot === 'armR' ? this.arms.R : null;
+    if (!arm) return;
+    // a swing started during the follow-through chains into the opposite-direction slash
+    arm.swingDir = arm.swing > 0.5 || arm.swing === 0 ? (arm.swingDir === 1 ? -1 : 1) : arm.swingDir;
+    arm.swing = 0.0001;
+  }
+
+  /**
+   * Melee pose offsets at swing progress t (0..1, hit lands at SWING_HIT).
+   * Slash: wind up high and wide, whip across the body, follow through. Thrust: pull back, then lunge-stab.
+   */
+  private swingPose(arm: ArmRig, t: number, thrust: boolean): { px: number; py: number; elbow: number; twist: number; lean: number; reach: number } {
+    const ease = (x: number) => x * x * (3 - 2 * x);
+    const s = arm.side, d = arm.swingDir;
+    // key poses: [windup, strike end]
+    let wind, hit;
+    if (thrust) {
+      wind = { px: 0.35, py: s * 0.25, elbow: -0.9, twist: s * 0.35, lean: -0.05, reach: -0.25 };
+      hit = { px: -0.25, py: -s * 0.12, elbow: 0.32, twist: -s * 0.3, lean: 0.14, reach: 0.55 };
+    } else if (d === 1) {
+      wind = { px: -1.55, py: s * 0.95, elbow: -0.55, twist: s * 0.42, lean: -0.06, reach: 0 };
+      hit = { px: 0.15, py: -s * 0.75, elbow: 0.15, twist: -s * 0.38, lean: 0.12, reach: 0.25 };
+    } else {
+      wind = { px: -0.55, py: -s * 0.7, elbow: -0.75, twist: -s * 0.35, lean: 0.02, reach: 0 };
+      hit = { px: -1.1, py: s * 0.85, elbow: 0.1, twist: s * 0.4, lean: 0.1, reach: 0.2 };
+    }
+    const lerp = (a: typeof wind, b: typeof wind, k: number) => ({
+      px: a.px + (b.px - a.px) * k, py: a.py + (b.py - a.py) * k, elbow: a.elbow + (b.elbow - a.elbow) * k,
+      twist: a.twist + (b.twist - a.twist) * k, lean: a.lean + (b.lean - a.lean) * k, reach: a.reach + (b.reach - a.reach) * k,
+    });
+    const zero = { px: 0, py: 0, elbow: 0, twist: 0, lean: 0, reach: 0 };
+    const W1 = 0.3, H1 = SWING_HIT + 0.08;
+    if (t < W1) return lerp(zero, wind, 1 - (1 - t / W1) ** 2); // fast anticipation, settles at the top
+    if (t < H1) { const k = (t - W1) / (H1 - W1); return lerp(wind, hit, k * k * (3 - 2 * k) * 0.3 + k * k * 0.7); } // whip
+    return lerp(hit, zero, ease((t - H1) / (1 - H1))); // follow-through and recover
   }
 
   /** Advance procedural animation: gait IK, torso twist, aiming, recoil and thrusters. */
@@ -740,9 +906,24 @@ export class MechModel {
       this.solveLeg(leg, fx * 0.5, fy, fz, lift);
     }
 
+    // melee body motion: the whole frame turns and leans into the swing
+    let swingTwist = 0, swingLean = 0;
+    const poses: Partial<Record<'L' | 'R', ReturnType<MechModel['swingPose']>>> = {};
+    for (const key of ['L', 'R'] as const) {
+      const arm = this.arms[key];
+      if (arm.swing <= 0) continue;
+      arm.swing += dt / SWING_TIME;
+      if (arm.swing >= 1) { arm.swing = 0; continue; }
+      const pose = this.swingPose(arm, arm.swing, this.weaponDefs[key === 'L' ? 'armL' : 'armR']?.id === 'ml_lance');
+      poses[key] = pose;
+      swingTwist += pose.twist;
+      swingLean += pose.lean;
+    }
+
     // torso twist with slight lag/sway
-    this.torso.rotation.y = a.twist;
+    this.torso.rotation.y = a.twist + swingTwist;
     this.torso.rotation.z = -this.pelvis.rotation.z * 0.6;
+    this.torso.rotation.x = swingLean;
 
     // aiming
     const pitch = THREE.MathUtils.clamp(a.aimPitch, -0.6, 0.75);
@@ -753,17 +934,18 @@ export class MechModel {
       const slot: WeaponSlot = key === 'L' ? 'armL' : 'armR';
       const conv = Math.atan2(-arm.joint.position.x, Math.max(12, a.aimDistance));
       let px = -pitch, py = conv;
-      if (arm.swing > 0) {
-        arm.swing += dt / 0.55;
-        const t = arm.swing;
-        if (t < 0.35) { px += -1.3 * (t / 0.35); py += arm.side * -0.4 * (t / 0.35); }
-        else if (t < 0.6) { const k = (t - 0.35) / 0.25; px += -1.3 + 2.0 * k; py += arm.side * (-0.4 + 0.9 * k); }
-        else if (t < 1) { const k = (t - 0.6) / 0.4; px += 0.7 * (1 - k); py += arm.side * 0.5 * (1 - k); }
-        else arm.swing = 0;
-      }
+      const pose = poses[key];
+      if (pose) { px += pose.px; py += pose.py; }
       const r = this.recoil[slot];
       arm.joint.rotation.x = px - r * 0.12;
       arm.joint.rotation.y = py;
+      arm.elbow.rotation.x = -arm.restUpper + (pose ? pose.elbow : 0);
+      arm.joint.position.z = 0.05 + (pose ? pose.reach : 0);
+      if (arm.trail) {
+        const wm = this.weapons[slot];
+        const active = !!pose && arm.swing > 0.22 && arm.swing < SWING_HIT + 0.22;
+        if (wm?.blade) arm.trail.update(dt, active, wm.blade, wm.muzzle, this.root);
+      }
       const wm = this.weapons[slot];
       if (wm) wm.barrel.position.z = -r * 0.35;
       // elbow piston
@@ -831,6 +1013,7 @@ export class MechModel {
   }
 
   dispose(): void {
+    for (const k of ['L', 'R'] as const) this.arms[k].trail?.dispose();
     this.nozzleGlow.dispose();
     for (const f of this.flames) (f.material as THREE.Material).dispose();
     this.root.removeFromParent();

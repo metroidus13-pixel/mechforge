@@ -8,7 +8,26 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
   const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
-  return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => new RoundedBoxGeometry(w, h, d, 2, rr));
+  return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => worldUV(new RoundedBoxGeometry(w, h, d, 3, rr)));
+}
+
+/**
+ * Box-projected UVs at world scale (same density as plate()), so armour panel textures keep
+ * the same size on every part instead of stretching one tile over each face.
+ */
+export function worldUV(g: THREE.BufferGeometry, k = 0.35): THREE.BufferGeometry {
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const nor = g.attributes.normal as THREE.BufferAttribute;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const ax = Math.abs(nor.getX(i)), ay = Math.abs(nor.getY(i)), az = Math.abs(nor.getZ(i));
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const [u, v] = ax >= ay && ax >= az ? [z, y] : ay >= az ? [x, z] : [x, y];
+    uv[i * 2] = u * k + 0.5;
+    uv[i * 2 + 1] = v * k + 0.5;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
 }
 
 /**

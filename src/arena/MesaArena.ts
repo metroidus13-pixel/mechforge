@@ -101,7 +101,7 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   scene.fog = new THREE.Fog('#c48d66', 90, 460);
   group.add(skyDome('#6b7f9a', '#e0a77a', '#7a4a30', sunDir, new THREE.Color(1.0, 0.62, 0.35)));
 
-  const hemi = new THREE.HemisphereLight('#f2cfa8', '#6a3a22', 1.0);
+  const hemi = new THREE.HemisphereLight('#f2cfa8', '#5a3020', 0.7);
   group.add(hemi);
   const sun = new THREE.DirectionalLight('#ffc890', 2.9);
   sun.castShadow = true;
@@ -110,7 +110,7 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   const sc = sun.shadow.camera;
   sc.left = -75; sc.right = 75; sc.top = 75; sc.bottom = -75; sc.near = 1; sc.far = 420;
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.6;
+  sun.shadow.normalBias = 0.25;
   group.add(sun, sun.target);
   const sunOffset = sunDir.clone().multiplyScalar(190);
 

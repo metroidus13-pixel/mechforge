@@ -3,6 +3,7 @@ import type { Physics } from '../physics/Physics';
 import type { Effects } from '../effects/Effects';
 import { canvasTexture, glowMaterial, mats } from '../engine/materials';
 import { mergeStatic } from './merge';
+import { worldUV } from '../mech/geometry';
 
 export interface Arena {
   group: THREE.Group;
@@ -82,6 +83,28 @@ function markingsTexture(): THREE.Texture {
   });
 }
 
+/** Office/plant facade: concrete bands with window rows; some windows lit (emissive map). */
+function facadeTextures(night: boolean): { color: THREE.Texture; lit: THREE.Texture } {
+  const color = canvasTexture(256, (g, s) => {
+    g.fillStyle = '#9a958c'; g.fillRect(0, 0, s, s);
+    for (let f = 0; f < 4; f++) {
+      g.fillStyle = 'rgba(40,40,40,0.15)'; g.fillRect(0, f * 64 + 58, s, 6);
+      for (let w = 0; w < 4; w++) {
+        g.fillStyle = night ? '#141820' : `rgb(${50 + Math.random() * 30},${60 + Math.random() * 30},${70 + Math.random() * 30})`;
+        g.fillRect(w * 64 + 8, f * 64 + 16, 48, 30);
+        g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(w * 64 + 8, f * 64 + 16, 48, 4);
+      }
+    }
+  });
+  const lit = canvasTexture(256, (g, s) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, s, s);
+    for (let f = 0; f < 4; f++) for (let w = 0; w < 4; w++) {
+      if (Math.random() < (night ? 0.4 : 0)) { const v = 150 + Math.random() * 105; g.fillStyle = `rgb(${v},${v * 0.85},${v * 0.6})`; g.fillRect(w * 64 + 8, f * 64 + 16, 48, 30); }
+    }
+  });
+  return { color, lit };
+}
+
 export function skyDome(top = '#3f5468', midC = '#b9a690', bottomC = '#4a443d', sunDir = new THREE.Vector3(0.5, 0.35, -0.6).normalize(), sunColor = new THREE.Color(1.0, 0.75, 0.45), stars = 0): THREE.Mesh {
   const geo = new THREE.SphereGeometry(900, 32, 16);
   const mat = new THREE.ShaderMaterial({
@@ -134,16 +157,16 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   }
 
   // lighting
-  const hemi = night ? new THREE.HemisphereLight('#4a5a78', '#1a1612', 0.55) : new THREE.HemisphereLight('#c7d3df', '#5a4c3c', 0.9);
+  const hemi = night ? new THREE.HemisphereLight('#4a5a78', '#1a1612', 0.55) : new THREE.HemisphereLight('#c2cedb', '#4a3e32', 0.6);
   group.add(hemi);
-  const sun = night ? new THREE.DirectionalLight('#9fb4dd', 0.9) : new THREE.DirectionalLight('#ffe2bd', 2.6);
+  const sun = night ? new THREE.DirectionalLight('#9fb4dd', 0.9) : new THREE.DirectionalLight('#ffdcb0', 3.2);
   sun.castShadow = true;
   const sm = opts.shadowMapSize ?? 2048;
   sun.shadow.mapSize.set(sm, sm);
   const sc = sun.shadow.camera;
   sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 1; sc.far = 400;
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.6;
+  sun.shadow.normalBias = 0.25;
   group.add(sun, sun.target);
   const sunOffset = (night ? moonDir.clone() : new THREE.Vector3(0.5, 0.35, -0.6).normalize()).multiplyScalar(180);
 
@@ -398,16 +421,37 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     addBox(x, s / 2, z, s, s, s, Math.random() < 0.3 ? M.hazard : crateMat, Math.random() * 3, false);
   }
 
-  // distant silhouettes outside the walls
-  const farMat = new THREE.MeshStandardMaterial({ color: '#5d5a55', roughness: 1 });
-  disposables.push(farMat);
-  for (let i = 0; i < 30; i++) {
-    const a = (i / 30) * Math.PI * 2 + Math.random() * 0.1;
+  // distant city blocks outside the walls: window-grid facades, rooftop plant and beacon masts
+  const facade = facadeTextures(night);
+  const farMat = new THREE.MeshStandardMaterial({ color: night ? '#3a3d44' : '#77736c', roughness: 0.9, metalness: 0.1, map: facade.color, emissive: '#ffcf8a', emissiveMap: facade.lit, emissiveIntensity: night ? 1.6 : 0.0 });
+  const cityRoof = new THREE.MeshStandardMaterial({ color: night ? '#26282c' : '#4e4b46', roughness: 0.95 });
+  const beacon = new THREE.MeshBasicMaterial({ color: '#ff3a2a' });
+  disposables.push(farMat, cityRoof, beacon, facade.color, facade.lit);
+  for (let i = 0; i < 34; i++) {
+    const a = (i / 34) * Math.PI * 2 + Math.random() * 0.1;
     const r = 220 + Math.random() * 120;
-    const h = 20 + Math.random() * 60;
-    const b = new THREE.Mesh(new THREE.BoxGeometry(20 + Math.random() * 30, h, 20 + Math.random() * 30), farMat);
-    b.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r);
+    const h = 24 + Math.round(Math.random() * 5) * 12;
+    const w = 18 + Math.random() * 30, d = 18 + Math.random() * 30;
+    const bx = Math.cos(a) * r, bz = Math.sin(a) * r;
+    const b = new THREE.Mesh(worldUV(new THREE.BoxGeometry(w, h, d), 1 / 12), farMat);
+    b.position.set(bx, h / 2, bz);
+    b.rotation.y = -a;
     group.add(b);
+    // rooftop plant
+    const n = 1 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < n; k++) {
+      const pw = 3 + Math.random() * 6, ph = 2 + Math.random() * 4;
+      const p = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pw), cityRoof);
+      p.position.set(bx + (Math.random() - 0.5) * w * 0.5, h + ph / 2, bz + (Math.random() - 0.5) * d * 0.5);
+      group.add(p);
+    }
+    if (h > 50) {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 14, 6), cityRoof);
+      mast.position.set(bx, h + 7, bz);
+      const top = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 6), beacon);
+      top.position.set(bx, h + 14.5, bz);
+      group.add(mast, top);
+    }
   }
 
   // ── navigation points: free cells on a grid ──
