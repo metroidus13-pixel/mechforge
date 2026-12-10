@@ -10,6 +10,9 @@ import { MechPreview } from './MechPreview';
 import { SELL_RATIO } from '../data/progression';
 import { DEFAULT_DECAL, EMBLEMS, cleanUnit, drawEmblem, type EmblemId } from '../mech/decals';
 import { itemPrice } from '../game/economy';
+import { isTouchDevice } from '../engine/Input';
+
+const TOUCH = isTouchDevice();
 import { audio } from '../engine/AudioEngine';
 
 type Sel = { kind: 'part'; slot: SlotId } | { kind: 'weapon'; slot: WeaponSlot } | { kind: 'paint' } | { kind: 'designs' };
@@ -231,11 +234,11 @@ function GarageInner({ profile, onChange, onExit, sandbox }: Props) {
 
         {/* preview + telemetry */}
         <section className="panel garage-center">
-          <div className="panel-head"><span>FRAME PREVIEW</span><span className="dim">drag to rotate · scroll to zoom</span></div>
+          <div className="panel-head"><span>FRAME PREVIEW</span><span className="dim">{TOUCH ? 'drag to rotate · pinch to zoom' : 'drag to rotate · scroll to zoom'}</span></div>
           <MechPreview loadout={hoverFull ?? full} autoRotate={false} onPick={pickTag} onHoverSlot={setHoverSlot} selected={selTag} />
           {hover && <div className="preview-tag">PREVIEWING CHANGE</div>}
           <div className={`pick-hint ${hoverSlot ? 'on' : ''}`}>
-            {hoverSlot ? <>Click to edit <b>{tagLabel(hoverSlot)}</b></> : <>Tip: click any part of the mech to edit it · hover an item to preview it before buying</>}
+            {hoverSlot ? <>Click to edit <b>{tagLabel(hoverSlot)}</b></> : <>{TOUCH ? 'Tip: tap any part of the mech to edit it' : 'Tip: click any part of the mech to edit it · hover an item to preview it before buying'}</>}
           </div>
           <Telemetry stats={stats} cmp={cmp} />
         </section>

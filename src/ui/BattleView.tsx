@@ -4,6 +4,10 @@ import type { Settings } from '../save/storage';
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { HUD } from './HUD';
+import { TouchControls } from './TouchControls';
+import { isTouchDevice } from '../engine/Input';
+
+const TOUCH = isTouchDevice();
 import { initialHud, Store, type HudState } from '../game/hudStore';
 
 const emptyStore = new Store<HudState>(initialHud());
@@ -45,8 +49,9 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
 
   const showStart = battle && !s.started;
   return (
-    <div className="battle-root" ref={ref}>
+    <div className={`battle-root ${TOUCH ? 'touch' : ''}`} ref={ref}>
       {battle && <HUD s={s} />}
+      {battle && TOUCH && s.started && !s.paused && (s.phase === 'intro' || s.phase === 'fighting') && <TouchControls battle={battle} s={s} />}
       {!battle && !error && (
         <div className="overlay-center loading">
           <div className="spinner" />
@@ -62,7 +67,21 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
           <div className={`cs-box ${!settings.tutorialSeen ? 'wide' : ''}`}>
             <h2>{mission.name}</h2>
             <p>{mission.briefing}</p>
-            {!settings.tutorialSeen && (
+            {!settings.tutorialSeen && TOUCH && (
+              <div className="tutorial">
+                <div className="tut-title">FIRST DEPLOYMENT · TOUCH CONTROLS</div>
+                <div className="tut-grid">
+                  <div><b>LEFT THUMB</b><span>Touch anywhere on the left half and drag to walk.</span></div>
+                  <div><b>RIGHT THUMB</b><span>Drag on the right half to aim. Dragging from FIRE aims while shooting.</span></div>
+                  <div><b>FIRE / ALT</b><span>Primary / secondary weapon groups (set per weapon in the garage).</span></div>
+                  <div><b>BOOST · JUMP</b><span>Boost uses energy. Jump jets or a dash, depending on your legs.</span></div>
+                  <div><b>LOCK ON</b><span>Keeps your aim on the target. TARGET switches enemies.</span></div>
+                  <div><b>❚❚</b><span>Pause, restart or abandon the mission.</span></div>
+                </div>
+                <div className="tut-foot">Destroy every hostile frame to win. Damage you take costs credits to repair afterwards.</div>
+              </div>
+            )}
+            {!settings.tutorialSeen && !TOUCH && (
               <div className="tutorial">
                 <div className="tut-title">FIRST DEPLOYMENT · PILOT BRIEFING</div>
                 <div className="tut-grid">
@@ -78,8 +97,8 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
                 <div className="tut-foot">Destroy every hostile frame to win. Damage you take costs credits to repair afterwards. Each mission has a <b>?</b> hint button on the main menu.</div>
               </div>
             )}
-            <button className="btn primary">CLICK TO ENGAGE</button>
-            <div className="cs-hint">Mouse is captured for aiming (if your browser blocks that, the cursor aims and screen edges turn). Press ESC to pause.</div>
+            <button className="btn primary">{TOUCH ? 'TAP TO ENGAGE' : 'CLICK TO ENGAGE'}</button>
+            <div className="cs-hint">{TOUCH ? 'Left thumb moves, right thumb aims. Tap ❚❚ to pause.' : 'Mouse is captured for aiming (if your browser blocks that, the cursor aims and screen edges turn). Press ESC to pause.'}</div>
           </div>
         </div>
       )}

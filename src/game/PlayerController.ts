@@ -48,6 +48,8 @@ export class PlayerController {
     if (inp.isDown('KeyS')) f -= 1;
     if (inp.isDown('KeyD')) r += 1;
     if (inp.isDown('KeyA')) r -= 1;
+    f += inp.moveAxis.y;
+    r += inp.moveAxis.x;
     const yaw = this.rig.yaw;
     this.rig.getRight(this.right);
     c.move.set(Math.sin(yaw) * f + this.right.x * r, Math.cos(yaw) * f + this.right.z * r);

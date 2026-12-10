@@ -46,7 +46,7 @@ interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
 export class Battle {
   readonly hud = new Store<HudState>(initialHud());
   private renderer!: Renderer;
-  private input!: Input;
+  input!: Input;
   private physics!: Physics;
   private effects!: Effects;
   private projectiles!: ProjectileSystem;
@@ -154,7 +154,8 @@ export class Battle {
     this.player = new Mech(0, 0, this.loadout, this.loadout.name || 'Player', true, this.physics, ps.pos, ps.heading);
     this.addMech(this.player);
     this.playerCtl = new PlayerController(this.input, this.rig);
-    this.playerCtl.babyMode = !!this.opts.babyMode;
+    // touch screens always get the lock-on button (aiming by finger is hard)
+    this.playerCtl.babyMode = !!this.opts.babyMode || this.input.touch;
     this.playerCtl.keyFire = !!this.opts.keyFire;
     this.player.model.onFootstep = () => {
       const heavy = this.player.stats.totalWeight > 75;
@@ -218,7 +219,7 @@ export class Battle {
 
   setPaused(p: boolean): void {
     this.paused = p;
-    if (p) this.input.exitLock();
+    if (p) { this.input.releaseVirtual(); this.input.exitLock(); }
     this.publishHud(true);
   }
 

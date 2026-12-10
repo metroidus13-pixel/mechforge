@@ -1,5 +1,19 @@
+/** Touch-first device (iPad, tablets). `?touch=1` / `?touch=0` in the URL forces it on or off. */
+export function isTouchDevice(): boolean {
+  const q = new URLSearchParams(location.search).get('touch');
+  if (q === '1') return true;
+  if (q === '0') return false;
+  return navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches;
+}
+
 /** Keyboard + mouse input with pointer lock. Polled once per frame by controllers. */
 export class Input {
+  /** On-screen touch controls are in use: no pointer lock, input comes from the virtual sticks and buttons. */
+  readonly touch = isTouchDevice();
+  private virtualKeys = new Set<string>();
+  private virtualButtons = new Set<number>();
+  /** Virtual joystick: x = strafe right, y = forward, each -1..1. */
+  readonly moveAxis = { x: 0, y: 0 };
   private keys = new Set<string>();
   private pressed = new Set<string>();
   private mouseButtons = new Set<number>();
@@ -29,7 +43,7 @@ export class Input {
   }
 
   requestLock(): void {
-    if (this.freeAim) {
+    if (this.freeAim || this.touch) {
       this.locked = true;
       this.onLockChange?.(true);
       return;
@@ -50,7 +64,7 @@ export class Input {
   }
 
   exitLock(): void {
-    if (this.freeAim) {
+    if (this.freeAim || this.touch) {
       if (this.locked) {
         this.locked = false;
         this.onLockChange?.(false);
@@ -69,7 +83,27 @@ export class Input {
   };
 
   isDown(code: string): boolean {
-    return this.keys.has(code);
+    return this.keys.has(code) || this.virtualKeys.has(code);
+  }
+
+  /* ── virtual (touch) input ── */
+  /** Hold or release a virtual key (also counts as a press on the frame it goes down). */
+  holdKey(code: string, down: boolean): void {
+    if (down) { if (!this.virtualKeys.has(code)) this.pressed.add(code); this.virtualKeys.add(code); } else this.virtualKeys.delete(code);
+  }
+  holdButton(button: number, down: boolean): void {
+    if (down) this.virtualButtons.add(button); else this.virtualButtons.delete(button);
+  }
+  /** Camera look from a touch drag, in screen pixels. */
+  addLook(dx: number, dy: number): void {
+    if (!this.locked) return;
+    this.mouseDX += dx;
+    this.mouseDY += dy;
+  }
+  releaseVirtual(): void {
+    this.virtualKeys.clear();
+    this.virtualButtons.clear();
+    this.moveAxis.x = this.moveAxis.y = 0;
   }
 
   /** True only on the frame the key went down. */
@@ -78,7 +112,7 @@ export class Input {
   }
 
   mouseDown(button: number): boolean {
-    return this.mouseButtons.has(button);
+    return this.mouseButtons.has(button) || this.virtualButtons.has(button);
   }
 
   consumeMouse(): { dx: number; dy: number; wheel: number } {
@@ -115,6 +149,7 @@ export class Input {
   };
   private onMouseDown = (e: MouseEvent) => {
     e.preventDefault();
+    if (this.touch) return; // taps on the canvas are look drags, not shots
     this.mouseButtons.add(e.button);
   };
   private onMouseUp = (e: MouseEvent) => {
@@ -122,7 +157,7 @@ export class Input {
   };
   private onMouseMove = (e: MouseEvent) => {
     this.cursorX = e.clientX / Math.max(1, window.innerWidth);
-    if (!this.locked) return;
+    if (!this.locked || this.touch) return;
     this.mouseDX += e.movementX;
     this.mouseDY += e.movementY;
   };
