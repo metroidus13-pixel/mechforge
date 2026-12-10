@@ -36,6 +36,8 @@ export interface RenderOptions {
   /** Multisample anti-aliasing samples for the post-processing chain (0 = off). */
   msaa: number;
   softShadows: boolean;
+  /** Ultra colour grade pass (contrast, saturation, vignette). */
+  grade: boolean;
 }
 
 /** Owns the WebGL renderer, post-processing chain and resize handling. */
@@ -51,12 +53,12 @@ export class Renderer {
   private opts: RenderOptions;
 
   constructor(private container: HTMLElement, opts: Partial<RenderOptions> = {}) {
-    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, softShadows: false, ...opts };
+    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, softShadows: false, grade: false, ...opts };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.opts.pixelRatioCap));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = this.opts.grade ? 0.92 : 1.0;
     this.renderer.shadowMap.enabled = this.opts.shadows;
     this.renderer.shadowMap.type = this.opts.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.domElement.className = 'game-canvas';
@@ -71,8 +73,9 @@ export class Renderer {
     pmrem.dispose();
 
     // the composer renders off-screen, which loses the canvas's built-in anti-aliasing: use a multisampled target
-    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.opts.msaa });
-    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer = this.opts.msaa > 0
+      ? new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.opts.msaa }))
+      : new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     if (this.opts.ao) {
       const ao = new GTAOPass(this.scene, this.camera, 1, 1);
@@ -99,7 +102,7 @@ export class Renderer {
     this.bloomPass.enabled = this.opts.bloom;
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
-    this.composer.addPass(new ShaderPass(GradeShader));
+    if (this.opts.grade) this.composer.addPass(new ShaderPass(GradeShader));
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);

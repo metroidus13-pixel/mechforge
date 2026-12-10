@@ -8,6 +8,7 @@ import type { MissionDef } from './data/missions';
 import type { BattleResult } from './game/Battle';
 import { audio } from './engine/AudioEngine';
 import { DuelNet } from './net/DuelNet';
+import { setUltra } from './engine/gfxTier';
 import { DuelLobby } from './ui/DuelLobby';
 import { DuelResult } from './ui/DuelResult';
 import type { DuelSetup } from './game/Battle';
@@ -22,6 +23,8 @@ type Screen = { id: 'menu' } | { id: 'garage' } | { id: 'duel' } | { id: 'duelRe
 export default function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
   const [screen, setScreen] = useState<Screen>({ id: 'menu' });
+  // garage and menu previews follow the chosen graphics tier too
+  setUltra(profile.settings.quality === 'ultra');
   const profileRef = useRef(profile);
   const netRef = useRef<DuelNet | null>(null);
   const duelNet = () => (netRef.current ??= new DuelNet());

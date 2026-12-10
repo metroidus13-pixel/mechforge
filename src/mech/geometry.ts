@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { cachedGeo } from '../engine/materials';
+import { isUltra } from '../engine/gfxTier';
 
 // Procedural geometry primitives used to build mechanical forms.
 
@@ -8,7 +9,9 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
   const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
-  return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => worldUV(new RoundedBoxGeometry(w, h, d, 3, rr)));
+  // Ultra: smoother bevels and world-scaled panel UVs; otherwise the original lighter box
+  if (isUltra()) return cachedGeo(`rboxU:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => worldUV(new RoundedBoxGeometry(w, h, d, 3, rr)));
+  return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => new RoundedBoxGeometry(w, h, d, 2, rr));
 }
 
 /**

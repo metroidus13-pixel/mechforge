@@ -4,6 +4,7 @@ import type { Loadout, PartDef, WeaponDef, WeaponSlot } from './types';
 import { WEAPON_SLOTS } from './types';
 import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, mats, paintMaterial, cachedGeo } from '../engine/materials';
+import { isUltra } from '../engine/gfxTier';
 import { group, mesh, plate, rbox, sphere, torusZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -243,15 +244,17 @@ export class MechModel {
     this.pelvis.add(mesh(rbox(LD.hipW * 1.1, 0.7, 1.2, 0.12), secondary, 0, 0, 0));
     this.pelvis.add(mesh(plate(LD.hipW * 0.8, 0.5, 0.25, 0.1), primary, 0, -0.05, 0.62));
     this.pelvis.add(mesh(xcyl(0.32, LD.hipW * 1.25), M.frame, 0, -0.05, 0));
-    // hip armour: front codpiece, rear skirt and side tassets
-    const skirtF = mesh(plate(LD.hipW * 0.9, 0.55, 0.16, 0.12, -0.25), primary, 0, -0.38, 0.66);
-    skirtF.rotation.x = 0.18;
-    this.pelvis.add(skirtF);
-    const skirtB = mesh(plate(LD.hipW * 1.0, 0.5, 0.14, 0.1, -0.2), secondary, 0, -0.3, -0.64);
-    skirtB.rotation.x = -0.2;
-    this.pelvis.add(skirtB);
-    this.pelvis.add(mesh(rbox(LD.hipW * 0.5, 0.08, 0.06), glow, 0, -0.18, 0.75, false));
-    for (const s of [-1, 1]) this.pelvis.add(mesh(sphere(0.05, 6), M.chrome, s * LD.hipW * 0.32, -0.15, 0.74, false));
+    if (isUltra()) {
+      // hip armour: front codpiece, rear skirt and side tassets
+      const skirtF = mesh(plate(LD.hipW * 0.9, 0.55, 0.16, 0.12, -0.25), primary, 0, -0.38, 0.66);
+      skirtF.rotation.x = 0.18;
+      this.pelvis.add(skirtF);
+      const skirtB = mesh(plate(LD.hipW * 1.0, 0.5, 0.14, 0.1, -0.2), secondary, 0, -0.3, -0.64);
+      skirtB.rotation.x = -0.2;
+      this.pelvis.add(skirtB);
+      this.pelvis.add(mesh(rbox(LD.hipW * 0.5, 0.08, 0.06), glow, 0, -0.18, 0.75, false));
+      for (const s of [-1, 1]) this.pelvis.add(mesh(sphere(0.05, 6), M.chrome, s * LD.hipW * 0.32, -0.15, 0.74, false));
+    }
     this.pelvis.userData.slot = 'legs';
     for (const side of [1, -1] as const) this.legs.push(this.buildLeg(side, LD, legStyle, P.feet, primary, secondary, glow));
 
@@ -419,19 +422,22 @@ export class MechModel {
     thighPlate.rotation.x = Math.PI; // wide end at hip
     thigh.add(thighPlate);
     thigh.add(mesh(plate(t * 0.3, L1 * 0.6, t * 0.9, 0.06), primary, side * t * 0.42, -L1 * 0.48, 0));
-    // outer tasset hanging from the hip and a contrasting trim strip on the thigh plate
-    const tasset = mesh(plate(0.14, L1 * 0.42, t * 1.1, 0.06, 0.1), secondary, side * t * 0.62, -L1 * 0.2, 0);
-    tasset.rotation.z = side * 0.08;
-    thigh.add(tasset);
-    thigh.add(mesh(rbox(t * 0.85, 0.07, 0.05), secondary, side * t * 0.12, -L1 * 0.12, reverse ? -t * 0.47 : t * 0.47, false));
-    // hydraulic hoses running down the back of the thigh into the knee
-    const hoseZ = reverse ? t * 0.42 : -t * 0.42;
-    const hose = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * t * 0.22, -L1 * 0.1, hoseZ * 0.7),
-      new THREE.Vector3(side * t * 0.3, -L1 * 0.55, hoseZ * 1.15),
-      new THREE.Vector3(side * t * 0.2, -L1 * 0.95, hoseZ * 0.9),
-    ]);
-    thigh.add(new THREE.Mesh(cachedGeo(`hose:${t}:${L1}:${side}:${reverse}`, () => new THREE.TubeGeometry(hose, 10, t * 0.06, 6)), M.rubber));
+    if (isUltra()) {
+      // outer tasset hanging from the hip and a contrasting trim strip on the thigh plate
+      const tasset = mesh(plate(0.14, L1 * 0.42, t * 1.1, 0.06, 0.1), secondary, side * t * 0.62, -L1 * 0.2, 0);
+      tasset.rotation.z = side * 0.08;
+      thigh.add(tasset);
+      thigh.add(mesh(rbox(t * 0.85, 0.07, 0.05), secondary, side * t * 0.12, -L1 * 0.12, reverse ? -t * 0.47 : t * 0.47, false));
+      // hydraulic hoses running down the back of the thigh into the knee
+      const hoseZ = reverse ? t * 0.42 : -t * 0.42;
+      const hose = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * t * 0.22, -L1 * 0.1, hoseZ * 0.7),
+        new THREE.Vector3(side * t * 0.3, -L1 * 0.55, hoseZ * 1.15),
+        new THREE.Vector3(side * t * 0.2, -L1 * 0.95, hoseZ * 0.9),
+      ]);
+      thigh.add(new THREE.Mesh(cachedGeo(`hose:${t}:${L1}:${side}:${reverse}`, () => new THREE.TubeGeometry(hose, 10, t * 0.06, 6)), M.rubber));
+    }
+
     if (style === 'heavy') {
       thigh.add(mesh(rbox(t * 1.2, 0.35, t * 1.1, 0.08), M.darkMetal, 0, -L1 * 0.15, 0));
     }
@@ -447,8 +453,10 @@ export class MechModel {
     knee.add(mesh(rbox(t * 0.5, L2 * 0.9, t * 0.55), secondary, 0, -L2 / 2, 0));
     const shinPlate = mesh(plate(t * 0.95, L2 * 0.8, t * 0.45, 0.12, 0.2), primary, 0, -L2 * 0.45, reverse ? -t * 0.25 : t * 0.25);
     knee.add(shinPlate);
-    for (let i = 0; i < 3; i++) knee.add(mesh(rbox(t * 0.5, 0.05, 0.06), M.darkMetal, 0, -L2 * (0.55 + i * 0.07), reverse ? t * 0.36 : -t * 0.36, false));
-    knee.add(mesh(rbox(0.06, L2 * 0.62, t * 0.5), secondary, -side * t * 0.36, -L2 * 0.5, 0));
+    if (isUltra()) {
+      for (let i = 0; i < 3; i++) knee.add(mesh(rbox(t * 0.5, 0.05, 0.06), M.darkMetal, 0, -L2 * (0.55 + i * 0.07), reverse ? t * 0.36 : -t * 0.36, false));
+      knee.add(mesh(rbox(0.06, L2 * 0.62, t * 0.5), secondary, -side * t * 0.36, -L2 * 0.5, 0));
+    }
     knee.add(mesh(rbox(0.06, L2 * 0.35, 0.06), glow, side * t * 0.5, -L2 * 0.35, reverse ? -t * 0.1 : t * 0.1, false));
     if (style === 'heavy') knee.add(mesh(rbox(t * 1.15, L2 * 0.25, t * 1.05, 0.08), primary, 0, -L2 * 0.78, 0));
     // detail: bolt rows, hydraulic feed line, ankle actuator
@@ -592,19 +600,21 @@ export class MechModel {
       // hatch handles
       g.add(mesh(rbox(0.05, 0.05, 0.25), M.chrome, s * W * 0.12, cy + H * 0.33, D * 0.5, false).rotateX(Math.PI / 2));
     }
-    // contrasting trim framing the chest plate
-    const sec = (this.root.userData.secondary as THREE.Material | undefined) ?? M.frame;
-    for (const s of [-1, 1]) {
-      const trim = mesh(rbox(0.08, H * 0.62, 0.06), sec, s * W * 0.44, cy + 0.08, D * 0.56, false);
-      trim.rotation.x = -0.14;
-      g.add(trim);
-      // chest intakes with a glow deep inside
-      g.add(mesh(rbox(W * 0.16, H * 0.18, 0.12, 0.03), M.darkMetal, s * W * 0.3, cy + H * 0.12, D * 0.55, false));
-      for (let i = 0; i < 3; i++) g.add(mesh(rbox(W * 0.14, 0.025, 0.04), M.frame, s * W * 0.3, cy + H * 0.06 + i * H * 0.055, D * 0.615, false));
-      g.add(mesh(rbox(W * 0.12, H * 0.12, 0.02), glow, s * W * 0.3, cy + H * 0.12, D * 0.6, false));
-      // rear exhaust stacks
-      g.add(mesh(ycyl(0.11, 0.13, H * 0.5, 10), M.gunmetal, s * W * 0.32, cy + H * 0.5, -D * 0.38));
-      g.add(mesh(ycyl(0.08, 0.08, 0.03, 10), M.rubber, s * W * 0.32, cy + H * 0.76, -D * 0.38, false));
+    if (isUltra()) {
+      // contrasting trim framing the chest plate
+      const sec = (this.root.userData.secondary as THREE.Material | undefined) ?? M.frame;
+      for (const s of [-1, 1]) {
+        const trim = mesh(rbox(0.08, H * 0.62, 0.06), sec, s * W * 0.44, cy + 0.08, D * 0.56, false);
+        trim.rotation.x = -0.14;
+        g.add(trim);
+        // chest intakes with a glow deep inside
+        g.add(mesh(rbox(W * 0.16, H * 0.18, 0.12, 0.03), M.darkMetal, s * W * 0.3, cy + H * 0.12, D * 0.55, false));
+        for (let i = 0; i < 3; i++) g.add(mesh(rbox(W * 0.14, 0.025, 0.04), M.frame, s * W * 0.3, cy + H * 0.06 + i * H * 0.055, D * 0.615, false));
+        g.add(mesh(rbox(W * 0.12, H * 0.12, 0.02), glow, s * W * 0.3, cy + H * 0.12, D * 0.6, false));
+        // rear exhaust stacks
+        g.add(mesh(ycyl(0.11, 0.13, H * 0.5, 10), M.gunmetal, s * W * 0.32, cy + H * 0.5, -D * 0.38));
+        g.add(mesh(ycyl(0.08, 0.08, 0.03, 10), M.rubber, s * W * 0.32, cy + H * 0.76, -D * 0.38, false));
+      }
     }
     // bolt row along the chest top edge
     for (let i = 0; i < 7; i++) g.add(mesh(sphere(0.045, 6), M.chrome, -W * 0.36 + (i * W * 0.72) / 6, cy + H * 0.36, D * 0.47, false));
@@ -641,11 +651,13 @@ export class MechModel {
     const M = mats();
     const h = this.head;
     h.add(mesh(ycyl(0.22, 0.28, 0.45, 10), M.frame, 0, -0.25, 0));
-    // neck cables and cheek sensor pods common to every head
-    for (const s of [-1, 1]) {
-      h.add(mesh(ycyl(0.04, 0.04, 0.5, 6), M.rubber, s * 0.18, -0.3, -0.12));
-      h.add(mesh(zcyl(0.06, 0.07, 0.14, 10), M.gunmetal, s * 0.36, -0.08, 0.42));
-      h.add(mesh(zcyl(0.04, 0.04, 0.02, 10), glow, s * 0.36, -0.08, 0.5, false));
+    if (isUltra()) {
+      // neck cables and cheek sensor pods common to every head
+      for (const s of [-1, 1]) {
+        h.add(mesh(ycyl(0.04, 0.04, 0.5, 6), M.rubber, s * 0.18, -0.3, -0.12));
+        h.add(mesh(zcyl(0.06, 0.07, 0.14, 10), M.gunmetal, s * 0.36, -0.08, 0.42));
+        h.add(mesh(zcyl(0.04, 0.04, 0.02, 10), glow, s * 0.36, -0.08, 0.5, false));
+      }
     }
     switch (style) {
       case 'mono': {
@@ -803,12 +815,14 @@ export class MechModel {
     sidePlate.rotation.y = Math.PI / 2;
     elbow.add(sidePlate);
     if (part.style === 'heavy') elbow.add(mesh(rbox(t * 1.15, t * 1.0, F * 0.35, 0.06), M.darkMetal, 0, -0.05, F * 0.2));
-    // forearm cooling slits, wrist collar and an elbow guard
-    for (let i = 0; i < 4; i++) elbow.add(mesh(rbox(t * 0.06, t * 0.4, 0.05), M.darkMetal, -side * (t * 0.42), 0, F * (0.25 + i * 0.09), false));
-    elbow.add(mesh(rbox(t * 0.95, t * 0.9, 0.14, 0.04), M.frame, 0, -0.02, F * 0.82));
-    const guard = mesh(plate(t * 0.8, t * 0.6, 0.14, 0.1, 0.2), primary, 0, 0.05, -t * 0.42);
-    guard.rotation.x = Math.PI * 0.55;
-    elbow.add(guard);
+    if (isUltra()) {
+      // forearm cooling slits, wrist collar and an elbow guard
+      for (let i = 0; i < 4; i++) elbow.add(mesh(rbox(t * 0.06, t * 0.4, 0.05), M.darkMetal, -side * (t * 0.42), 0, F * (0.25 + i * 0.09), false));
+      elbow.add(mesh(rbox(t * 0.95, t * 0.9, 0.14, 0.04), M.frame, 0, -0.02, F * 0.82));
+      const guard = mesh(plate(t * 0.8, t * 0.6, 0.14, 0.1, 0.2), primary, 0, 0.05, -t * 0.42);
+      guard.rotation.x = Math.PI * 0.55;
+      elbow.add(guard);
+    }
     const mount = group(0, -t * 0.2, F * 0.75, 'mount');
     elbow.add(mount);
 
@@ -843,10 +857,12 @@ export class MechModel {
       g.add(pad);
       g.add(mesh(rbox(0.45, 0.35, 0.7), secondary, 0, 0.25, 0));
     }
-    // edge trim, bolt row and a marker light on every pauldron
-    g.add(mesh(rbox(0.07, 0.07, 1.25), secondary, side * 0.72, -0.32, 0, false));
-    for (let i = 0; i < 4; i++) g.add(mesh(sphere(0.04, 6), M.chrome, side * 0.45, -0.02, -0.45 + i * 0.3, false));
-    g.add(mesh(sphere(0.055, 8), glowMaterial('#ffb340', 3), side * 0.6, -0.1, 0.7, false));
+    if (isUltra()) {
+      // edge trim, bolt row and a marker light on every pauldron
+      g.add(mesh(rbox(0.07, 0.07, 1.25), secondary, side * 0.72, -0.32, 0, false));
+      for (let i = 0; i < 4; i++) g.add(mesh(sphere(0.04, 6), M.chrome, side * 0.45, -0.02, -0.45 + i * 0.3, false));
+      g.add(mesh(sphere(0.055, 8), glowMaterial('#ffb340', 3), side * 0.6, -0.1, 0.7, false));
+    }
     const mount = group(side * 0.15, 0.55, 0.1, 'shoulderMount');
     mount.rotation.order = 'YXZ';
     g.add(mount);

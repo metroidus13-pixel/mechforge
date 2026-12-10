@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MechModel } from '../mech/MechModel';
+import { isUltra } from '../engine/gfxTier';
 import type { Loadout } from '../mech/types';
 import { initPhysics } from '../physics/Physics';
 
@@ -38,8 +39,8 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMappingExposure = 0.95;
+    renderer.shadowMap.type = isUltra() ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (isUltra()) renderer.toneMappingExposure = 0.95;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -195,9 +196,11 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // rebuild when the loadout or the graphics tier (Ultra detail) changes
+  const ultra = isUltra();
   useEffect(() => {
     api.current?.setLoadout(loadout);
-  }, [loadout]);
+  }, [loadout, ultra]);
 
   return <div className="mech-preview" ref={ref} />;
 }

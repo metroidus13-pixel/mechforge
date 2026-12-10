@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setUltra } from '../engine/gfxTier';
 import { Renderer } from '../engine/Renderer';
 import { Input } from '../engine/Input';
 import { audio } from '../engine/AudioEngine';
@@ -102,14 +103,17 @@ export class Battle {
     await initPhysics();
     if (this.disposed) return;
     const q = this.opts.quality;
+    setUltra(q === 'ultra');
     this.renderer = new Renderer(this.container, {
       bloom: this.opts.bloom && q !== 'low',
       shadows: q !== 'low',
       shadowMapSize: q === 'high' || q === 'ultra' ? 2048 : 1024,
+      // Low/Medium/High: the original look and settings. Ultra: AO, MSAA, soft shadows, colour grade.
       softShadows: q === 'ultra',
-      pixelRatioCap: q === 'ultra' ? 2 : q === 'high' ? 1.5 : q === 'medium' ? 1.1 : 1,
+      pixelRatioCap: q === 'ultra' ? 2 : q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1,
       ao: q === 'ultra',
-      msaa: q === 'ultra' || q === 'high' ? 4 : q === 'medium' ? 2 : 0,
+      msaa: q === 'ultra' ? 4 : 0,
+      grade: q === 'ultra',
     });
     const canvas = this.renderer.renderer.domElement;
     this.input = new Input(canvas);
