@@ -55,6 +55,16 @@ export class PlayerController {
     c.move.set(Math.sin(yaw) * f + this.right.x * r, Math.cos(yaw) * f + this.right.z * r);
     if (c.move.lengthSq() > 1) c.move.normalize();
 
+    // touch aim assist: while firing, gently pull the aim onto a target that is already near the crosshair
+    if (inp.touch && !this.lockOn && mech.alive && (inp.mouseDown(0) || inp.mouseDown(2))) {
+      const t = mech.lockTarget && mech.lockTarget.alive ? mech.lockTarget : null;
+      if (t) {
+        const cam = this.rig.cameraPosition;
+        const to = this.right.subVectors(t.center, cam).normalize();
+        const fwd = this.rig.forward;
+        if (to.dot(fwd) > Math.cos(0.18)) this.rig.trackTarget(t.center, dt, 2.5);
+      }
+    }
     c.aimPoint.copy(this.rig.aimPoint);
     c.firePrimary = inp.locked && (inp.mouseDown(0) || (this.keyFire && inp.isDown('KeyF')));
     c.fireSecondary = inp.locked && (inp.mouseDown(2) || (this.keyFire && inp.isDown('KeyG')));

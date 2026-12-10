@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Battle } from '../game/Battle';
 import type { HudState } from '../game/hudStore';
 
@@ -59,21 +59,11 @@ export function TouchControls({ battle, s }: { battle: Battle; s: HudState }) {
     if (look.current?.id === e.pointerId) look.current = null;
   };
 
-  /** A held button; `aim` buttons also steer the camera while the finger drags (fire-and-aim with one thumb). */
-  const hold = (label: string, on: (down: boolean) => void, cls = '', aim = false) => {
-    const last = { x: 0, y: 0 };
-    return (
-      <button
-        className={`tc-btn ${cls}`}
-        onPointerDown={(e) => { e.stopPropagation(); (e.target as Element).setPointerCapture(e.pointerId); last.x = e.clientX; last.y = e.clientY; on(true); }}
-        onPointerMove={(e) => { if (!aim || !e.buttons) return; input.addLook((e.clientX - last.x) * LOOK_GAIN, (e.clientY - last.y) * LOOK_GAIN); last.x = e.clientX; last.y = e.clientY; }}
-        onPointerUp={() => on(false)}
-        onPointerCancel={() => on(false)}
-        onContextMenu={(e) => e.preventDefault()}
-      >{label}</button>
-    );
-  };
-  const tap = (label: string, code: string, cls = '') => hold(label, (d) => input.holdKey(code, d), cls);
+  const btn = (label: string, on: (down: boolean) => void, cls = '', aim = false) => (
+    <HoldButton label={label} on={on} cls={cls} aim={aim ? (dx, dy) => input.addLook(dx * LOOK_GAIN, dy * LOOK_GAIN) : undefined} />
+  );
+  const hold = btn;
+  const tap = (label: string, code: string, cls = '') => btn(label, (d) => input.holdKey(code, d), cls);
 
   return (
     <div className="touch-controls">
@@ -98,5 +88,59 @@ export function TouchControls({ battle, s }: { battle: Battle; s: HudState }) {
       </div>
       <button className="tc-pause" onPointerDown={(e) => { e.stopPropagation(); battle.setPaused(true); }}>❚❚</button>
     </div>
+  );
+}
+
+/** Finger travel before a press on an aim-capable button starts steering the camera. */
+const AIM_DEADZONE = 10;
+
+/**
+ * A press-and-hold thumb button. Its state lives in refs, so the HUD re-rendering 15 times a second
+ * never resets it mid-press (that reset made the fire button spin the camera). With `aim`, dragging
+ * the finger off its start point also steers the camera, after a small deadzone.
+ */
+function HoldButton({ label, on, cls, aim }: { label: string; on: (down: boolean) => void; cls: string; aim?: (dx: number, dy: number) => void }) {
+  const st = useRef<{ id: number; x: number; y: number; aiming: boolean } | null>(null);
+  const onRef = useRef(on);
+  onRef.current = on;
+  const [held, setHeld] = useState(false);
+  const release = (e: React.PointerEvent) => {
+    if (st.current?.id !== e.pointerId) return;
+    st.current = null;
+    setHeld(false);
+    onRef.current(false);
+  };
+  // never leave a weapon firing if the control unmounts mid-press (pause, victory)
+  useEffect(() => () => { if (st.current) onRef.current(false); }, []);
+  return (
+    <button
+      className={`tc-btn ${cls} ${held ? 'held' : ''}`}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (st.current) return;
+        try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* capture is optional */ }
+        st.current = { id: e.pointerId, x: e.clientX, y: e.clientY, aiming: false };
+        setHeld(true);
+        onRef.current(true);
+      }}
+      onPointerMove={(e) => {
+        const s = st.current;
+        if (!aim || !s || s.id !== e.pointerId) return;
+        const dx = e.clientX - s.x, dy = e.clientY - s.y;
+        if (!s.aiming) {
+          if (Math.hypot(dx, dy) < AIM_DEADZONE) return; // thumb jitter while holding: no camera movement
+          s.aiming = true;
+          s.x = e.clientX; s.y = e.clientY;
+          return;
+        }
+        aim(dx, dy);
+        s.x = e.clientX; s.y = e.clientY;
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onContextMenu={(e) => e.preventDefault()}
+    >{label}</button>
   );
 }

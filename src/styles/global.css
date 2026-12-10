@@ -548,3 +548,5 @@ input { -webkit-user-select: text; user-select: text; }
 .tc-btn.lock { right: 110px; bottom: 204px; }
 .tc-btn.lock.on { border-color: #7dffb0; color: #7dffb0; background: rgba(125, 255, 176, 0.18); }
 .tc-pause { position: absolute; top: 14px; left: 50%; margin-left: 236px; width: 48px; height: 40px; pointer-events: auto; border: 1px solid var(--line); background: rgba(12, 16, 20, 0.7); color: #f1ece0; font-size: 16px; border-radius: 4px; }
+.tc-btn.held { background: rgba(255, 138, 42, 0.5); border-color: var(--accent); transform: scale(0.95); }
+.tc-btn { -webkit-user-select: none; user-select: none; }

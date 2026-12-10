@@ -34,13 +34,20 @@ export class CameraRig {
   }
 
   /** Lock-on aim assist: turn the view smoothly so the crosshair sits on `point`. */
-  trackTarget(point: THREE.Vector3, dt: number): void {
+  trackTarget(point: THREE.Vector3, dt: number, rate = 9): void {
     const d = this.tmp.subVectors(point, this.camera.position);
     const yaw = Math.atan2(d.x, d.z);
     const pitch = THREE.MathUtils.clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -0.55, 0.85);
-    const k = 1 - Math.exp(-dt * 9);
+    const k = 1 - Math.exp(-dt * rate);
     this.yaw += Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)) * k;
     this.pitch += (pitch - this.pitch) * k;
+  }
+
+  get cameraPosition(): THREE.Vector3 { return this.camera.position; }
+  /** Current view direction (unit vector). */
+  get forward(): THREE.Vector3 {
+    const cp = Math.cos(this.pitch);
+    return this.fwd.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
   }
 
   getRight(out: THREE.Vector3): THREE.Vector3 {
