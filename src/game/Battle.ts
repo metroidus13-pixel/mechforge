@@ -232,7 +232,7 @@ export class Battle {
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
       this.ais.push(new AIController(m, { ...def.ai, aimError: def.ai.aimError * DIFFICULTY.aimError, reaction: def.ai.reaction + DIFFICULTY.reactionDelay }, def.id, this.arena.navPoints, this.arena.half));
-      if (late) this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn');
+      if (late) { this.addMarker(m); this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn'); }
   }
 
   private addMech(m: Mech): void {
@@ -267,14 +267,17 @@ export class Battle {
     this.hitmarker = document.createElement('div');
     this.hitmarker.className = 'hitmarker';
     o.appendChild(this.hitmarker);
-    for (const m of this.mechs) {
-      if (m.team === 0) continue;
-      const el = document.createElement('div');
-      el.className = 'enemy-marker';
-      el.innerHTML = '<div class="em-diamond"></div><div class="em-bar"><div class="em-armor"></div><div class="em-struct"></div></div>';
-      o.appendChild(el);
-      this.markers.set(m.id, el);
-    }
+    for (const m of this.mechs) if (m.team !== 0) this.addMarker(m);
+  }
+
+  /** Health bar and marker over an enemy. Also used for reinforcements that arrive mid-battle. */
+  private addMarker(m: Mech): void {
+    if (!this.overlay || this.markers.has(m.id)) return;
+    const el = document.createElement('div');
+    el.className = 'enemy-marker';
+    el.innerHTML = '<div class="em-diamond"></div><div class="em-bar"><div class="em-armor"></div><div class="em-struct"></div></div>';
+    this.overlay.appendChild(el);
+    this.markers.set(m.id, el);
   }
 
   private project(p: THREE.Vector3, out: { x: number; y: number; behind: boolean }) {
