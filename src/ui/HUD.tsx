@@ -135,7 +135,7 @@ export function HUD({ s }: { s: HudState }) {
       <div className="hud-controls">
         <span><b>WASD</b> move</span><span><b>MOUSE</b> aim</span><span><b>LMB</b> primary</span><span><b>RMB</b> secondary</span>
         <span><b>SHIFT</b> boost</span><span><b>SPACE</b> {s.mobility === 'jump' ? 'jump' : 'evade'}</span><span><b>R</b> reload</span>
-        <span><b>TAB</b> target</span>{s.babyMode && <><span><b>Q</b> lock-on</span><span><b>F</b>/<b>G</b> fire</span></>}<span><b>WHEEL</b> zoom</span><span><b>ESC</b> pause</span>
+        <span><b>TAB</b> target</span>{s.babyMode && <span><b>Q</b> lock-on</span>}{s.keyFire && <span><b>F</b>/<b>G</b> fire</span>}<span><b>WHEEL</b> zoom</span><span><b>ESC</b> pause</span>
         <span className="dim">{s.fps} fps</span>
       </div>
     </div>

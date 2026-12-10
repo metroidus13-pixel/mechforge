@@ -56,9 +56,11 @@ export interface Settings {
   tutorialSeen: boolean;
   /** "Baby mode": Q toggles a lock-on that keeps the aim on the selected target (for trackpad / no-mouse play). */
   babyMode: boolean;
+  /** Optional: F fires primary weapons, G fires secondary (off by default). */
+  keyFire: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, volume: 0.7, music: 0.5, bloom: true, quality: 'high', invertY: false, shake: true, tutorialSeen: false, babyMode: false };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, volume: 0.7, music: 0.5, bloom: true, quality: 'high', invertY: false, shake: true, tutorialSeen: false, babyMode: false, keyFire: false };
 
 function validSettings(raw: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -74,6 +76,7 @@ function validSettings(raw: unknown): Settings {
     shake: s.shake !== false,
     tutorialSeen: s.tutorialSeen === true,
     babyMode: s.babyMode === true,
+    keyFire: s.keyFire === true,
   };
 }
 

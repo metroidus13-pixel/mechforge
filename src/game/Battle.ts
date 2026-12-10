@@ -34,7 +34,7 @@ export interface BattleResult {
 }
 
 export interface DuelSetup { net: DuelNet; host: boolean; remoteName: string; remoteLoadout: Loadout }
-export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; duel?: DuelSetup }
+export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; duel?: DuelSetup }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
@@ -155,6 +155,7 @@ export class Battle {
     this.addMech(this.player);
     this.playerCtl = new PlayerController(this.input, this.rig);
     this.playerCtl.babyMode = !!this.opts.babyMode;
+    this.playerCtl.keyFire = !!this.opts.keyFire;
     this.player.model.onFootstep = () => {
       const heavy = this.player.stats.totalWeight > 75;
       audio.play(heavy ? 'heavyStep' : 'step', this.player.position, 0.7);
@@ -622,6 +623,7 @@ export class Battle {
         inRange: this.rig.aimDistance <= w.def.range,
       })),
       babyMode: this.playerCtl.babyMode,
+      keyFire: this.playerCtl.keyFire,
       lockOn: this.playerCtl.lockOn && !!t,
       boss: (() => {
         const b = this.bosses.find((x) => x.mech.alive);

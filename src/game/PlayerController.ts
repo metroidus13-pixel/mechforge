@@ -10,8 +10,10 @@ export class PlayerController {
   readonly cmd: MechCommand = emptyCommand();
   private right = new THREE.Vector3();
   private lastT = performance.now();
-  /** Baby mode setting: enables the Q lock-on and F / G keyboard fire. */
+  /** Baby mode setting: enables the Q lock-on. */
   babyMode = false;
+  /** Keyboard fire setting: F fires primary, G fires secondary. */
+  keyFire = false;
   /** Lock-on currently engaged (Q). */
   lockOn = false;
 
@@ -52,8 +54,8 @@ export class PlayerController {
     if (c.move.lengthSq() > 1) c.move.normalize();
 
     c.aimPoint.copy(this.rig.aimPoint);
-    c.firePrimary = inp.locked && (inp.mouseDown(0) || (this.babyMode && inp.isDown('KeyF')));
-    c.fireSecondary = inp.locked && (inp.mouseDown(2) || (this.babyMode && inp.isDown('KeyG')));
+    c.firePrimary = inp.locked && (inp.mouseDown(0) || (this.keyFire && inp.isDown('KeyF')));
+    c.fireSecondary = inp.locked && (inp.mouseDown(2) || (this.keyFire && inp.isDown('KeyG')));
     c.boost = inp.isDown('ShiftLeft') || inp.isDown('ShiftRight');
     c.jump = inp.wasPressed('Space');
     c.jumpHeld = inp.isDown('Space');
