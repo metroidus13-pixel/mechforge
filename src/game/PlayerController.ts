@@ -9,6 +9,11 @@ import { audio } from '../engine/AudioEngine';
 export class PlayerController {
   readonly cmd: MechCommand = emptyCommand();
   private right = new THREE.Vector3();
+  private lastT = performance.now();
+  /** Baby mode setting: enables the Q lock-on and F / G keyboard fire. */
+  babyMode = false;
+  /** Lock-on currently engaged (Q). */
+  lockOn = false;
 
   constructor(private input: Input, private rig: CameraRig) {}
 
@@ -16,7 +21,24 @@ export class PlayerController {
     const inp = this.input;
     const c = this.cmd;
     const m = inp.consumeMouse();
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - this.lastT) / 1000);
+    this.lastT = now;
     if (inp.locked) this.rig.rotate(m.dx, m.dy, inp.sensitivity);
+    if (this.babyMode) {
+      if (inp.wasPressed('KeyQ')) {
+        this.lockOn = !this.lockOn;
+        if (this.lockOn && !(mech.lockTarget && mech.lockTarget.alive)) this.cycleTarget(mech, enemies);
+        if (this.lockOn && !mech.lockTarget) this.lockOn = false; // nothing to lock onto
+        audio.play('ui');
+      }
+      if (this.lockOn) {
+        // the locked target died: move on to the next one, or release when none are left
+        if (!mech.lockTarget || !mech.lockTarget.alive) { mech.lockTarget = null; this.cycleTarget(mech, enemies); }
+        if (mech.lockTarget && mech.alive) this.rig.trackTarget(mech.lockTarget.center, dt);
+        else this.lockOn = false;
+      }
+    } else this.lockOn = false;
     if (m.wheel) this.rig.zoom(m.wheel);
 
     let f = 0, r = 0;
@@ -30,8 +52,8 @@ export class PlayerController {
     if (c.move.lengthSq() > 1) c.move.normalize();
 
     c.aimPoint.copy(this.rig.aimPoint);
-    c.firePrimary = inp.locked && inp.mouseDown(0);
-    c.fireSecondary = inp.locked && inp.mouseDown(2);
+    c.firePrimary = inp.locked && (inp.mouseDown(0) || (this.babyMode && inp.isDown('KeyF')));
+    c.fireSecondary = inp.locked && (inp.mouseDown(2) || (this.babyMode && inp.isDown('KeyG')));
     c.boost = inp.isDown('ShiftLeft') || inp.isDown('ShiftRight');
     c.jump = inp.wasPressed('Space');
     c.jumpHeld = inp.isDown('Space');

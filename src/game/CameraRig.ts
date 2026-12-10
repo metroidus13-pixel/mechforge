@@ -33,6 +33,16 @@ export class CameraRig {
     this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + steps * 0.12, 0.6, 1.8);
   }
 
+  /** Lock-on aim assist: turn the view smoothly so the crosshair sits on `point`. */
+  trackTarget(point: THREE.Vector3, dt: number): void {
+    const d = this.tmp.subVectors(point, this.camera.position);
+    const yaw = Math.atan2(d.x, d.z);
+    const pitch = THREE.MathUtils.clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -0.55, 0.85);
+    const k = 1 - Math.exp(-dt * 9);
+    this.yaw += Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)) * k;
+    this.pitch += (pitch - this.pitch) * k;
+  }
+
   getRight(out: THREE.Vector3): THREE.Vector3 {
     return out.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
   }

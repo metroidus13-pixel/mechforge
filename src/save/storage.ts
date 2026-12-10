@@ -54,9 +54,11 @@ export interface Settings {
   shake: boolean;
   /** Set once the first-deploy controls briefing has been dismissed. */
   tutorialSeen: boolean;
+  /** "Baby mode": Q toggles a lock-on that keeps the aim on the selected target (for trackpad / no-mouse play). */
+  babyMode: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, volume: 0.7, music: 0.5, bloom: true, quality: 'high', invertY: false, shake: true, tutorialSeen: false };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, volume: 0.7, music: 0.5, bloom: true, quality: 'high', invertY: false, shake: true, tutorialSeen: false, babyMode: false };
 
 function validSettings(raw: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -71,6 +73,7 @@ function validSettings(raw: unknown): Settings {
     invertY: s.invertY === true,
     shake: s.shake !== false,
     tutorialSeen: s.tutorialSeen === true,
+    babyMode: s.babyMode === true,
   };
 }
 

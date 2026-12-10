@@ -225,6 +225,7 @@ export function MainMenu({ profile, onDeploy, onSettings, onReset, onGarage, onR
           <label className="check"><input type="checkbox" checked={profile.settings.bloom} onChange={(e) => onSettings({ ...profile.settings, bloom: e.target.checked })} /> Bloom post-processing</label>
           <label className="check"><input type="checkbox" checked={profile.settings.invertY} onChange={(e) => onSettings({ ...profile.settings, invertY: e.target.checked })} /> Invert mouse Y</label>
           <label className="check"><input type="checkbox" checked={profile.settings.shake} onChange={(e) => onSettings({ ...profile.settings, shake: e.target.checked })} /> Camera shake</label>
+          <label className="check"><input type="checkbox" checked={profile.settings.babyMode} onChange={(e) => onSettings({ ...profile.settings, babyMode: e.target.checked })} /> Baby mode: press Q in battle to lock your aim onto the target (F / G also fire)</label>
           <label className="check"><input type="checkbox" checked={!profile.settings.tutorialSeen} onChange={(e) => onSettings({ ...profile.settings, tutorialSeen: !e.target.checked })} /> Show controls briefing before next battle</label>
           <button className="btn danger small" onClick={() => { if (window.confirm('Erase all progress, credits and designs?')) onReset(); }}>RESET PROGRESS</button>
         </div>
