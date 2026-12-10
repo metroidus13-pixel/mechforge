@@ -3,7 +3,7 @@ export const DIFFICULTY = {
   /** Damage enemy AI frames deal to the player. */
   enemyDamage: 0.8,
   /** Multiplier on AI aim error (higher = misses more). */
-  aimError: 1.3,
+  aimError: 1.6,
   /** Extra seconds before an AI reacts to spotting you. */
   reactionDelay: 0.15,
   /** Boss structure multiplier on top of each boss's own value. */
