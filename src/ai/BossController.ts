@@ -85,6 +85,14 @@ export class BossController {
   /** Seconds until an ability can be used again (manual control). */
   cooldown(a: BossAbility): number { return Math.max(0, this.cd[a]); }
 
+  /** Co-op host: told about every ability the boss AI uses, so the guest's game can replay it. */
+  onAiCast: ((a: BossAbility, at: THREE.Vector3) => void) | null = null;
+
+  /** Co-op guest: a boss the host runs can use every ability it might unlock. */
+  grantAll(): void {
+    for (const a of ['barrage', 'stomp', 'shield', 'blink', 'lance', 'lightning', 'vortex'] as BossAbility[]) this.abilities.add(a);
+  }
+
   /** Lightning in manual mode tracks whoever was nearest when it was called. */
   private boltTarget: Mech | null = null;
 
@@ -208,6 +216,7 @@ export class BossController {
       this.vortexRing.rotation.x = -Math.PI / 2;
       this.scene.add(this.vortexRing);
       this.announce('Vortex! Boost away from the centre before it bursts!');
+      this.onAiCast?.('vortex', m.position);
       audio.play('lock', m.center, 1.3);
     }
 
@@ -219,6 +228,7 @@ export class BossController {
         this.shieldT = 6;
         m.damageMult = 0.25;
         this.announce(`${m.callsign.toUpperCase()} raises an energy shield. Damage reduced, wait it out!`);
+        this.onAiCast?.('shield', m.position);
         audio.play('reloadDone', m.center, 1.4);
       }
     }
@@ -232,6 +242,7 @@ export class BossController {
       this.stompRing.position.copy(m.position).setY(0.1);
       this.scene.add(this.stompRing);
       this.announce('Seismic stomp incoming: get clear!');
+      this.onAiCast?.('stomp', m.position);
       audio.play('overheat', m.center, 1.2);
     }
 
@@ -247,6 +258,7 @@ export class BossController {
         this.addStrike(p, 7, 150, BARRAGE_TELEGRAPH + i * 0.12);
       }
       this.announce('Artillery barrage marked: move out of the red circles!');
+      this.onAiCast?.('barrage', target.position.clone().add(lead));
       audio.play('lock', target.center, 1.2);
     }
 
@@ -264,6 +276,7 @@ export class BossController {
         }
       }
       this.announce('Ice lances racing across the floor: step out of the line!');
+      this.onAiCast?.('lance', target.position);
       audio.play('lock', m.center, 1.2);
     }
 
@@ -273,6 +286,7 @@ export class BossController {
       this.boltsLeft = hf < 0.5 ? 6 : 4;
       this.boltT = 0;
       this.announce('Lightning is tracking you: keep moving!');
+      this.onAiCast?.('lightning', target.position);
     }
     if (this.boltsLeft > 0) {
       this.boltT -= dt;

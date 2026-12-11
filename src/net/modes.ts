@@ -32,7 +32,7 @@ export const MODES: Record<ModeId, ModeDef> = {
 
 export const MODE_ORDER: ModeId[] = ['duel', 'ffa', 'team', 'bossvs', 'coop_swarm', 'coop_exp'];
 /** Modes that are built and playable (the rest show as coming soon). */
-export const MODE_READY: Record<ModeId, boolean> = { duel: true, ffa: true, team: true, bossvs: true, coop_swarm: true, coop_exp: false };
+export const MODE_READY: Record<ModeId, boolean> = { duel: true, ffa: true, team: true, bossvs: true, coop_swarm: true, coop_exp: true };
 
 /** The frame a pilot fights in for this mode. */
 export function onlineFrame(mode: ModeId, p: { duel: Loadout; main: Loadout; boss: string }): Loadout {

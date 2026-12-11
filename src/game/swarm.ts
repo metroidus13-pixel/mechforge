@@ -12,6 +12,8 @@ export interface SwarmHooks {
   materials: MaterialId[];
   /** Bank materials into the expedition inventory as soon as they drop. */
   loot: (mats: Partial<Record<MaterialId, number>>) => void;
+  /** Co-op expedition guest: credits for salvage. */
+  bank?: (credits: number) => void;
   best: number;
 }
 

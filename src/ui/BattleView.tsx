@@ -156,7 +156,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
               {swarm && <button className="btn danger" onClick={() => battle.endSwarm()}>END RUN (KEEP REWARDS)</button>}
               {swarm && <div className="dim small-note">Materials are already banked. Ending now pays out kills and cleared waves.</div>}
               {duel && <div className="dim small-note">The match keeps running while this menu is open.</div>}
-              {!swarm && <button className="btn danger" onClick={onQuit}>{duel ? 'FORFEIT MATCH' : 'ABANDON (NO REWARD)'}</button>}
+              {!swarm && <button className="btn danger" onClick={onQuit}>{duel ? (duel.mode.startsWith('coop') ? 'LEAVE SESSION' : 'FORFEIT MATCH') : 'ABANDON (NO REWARD)'}</button>}
             </div>
           </div>
         </div>

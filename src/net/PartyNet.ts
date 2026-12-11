@@ -64,7 +64,7 @@ export interface NetState {
 }
 
 /** Co-op: the host's snapshot of every enemy (id, arch, pos, heading, aim, fire, hp, armour). */
-export interface NetEnemy { i: number; k: string; p: [number, number, number]; h: number; a: [number, number, number]; f1: boolean; f2: boolean; hp: number; hm: number; ar: number; am: number; tg: number; c?: string; s?: number; pa?: { primary: string; secondary: string; glow: string }; om?: number; lv?: number }
+export interface NetEnemy { i: number; k: string; p: [number, number, number]; h: number; a: [number, number, number]; f1: boolean; f2: boolean; hp: number; hm: number; ar: number; am: number; tg: number; c?: string; s?: number; pa?: { primary: string; secondary: string; glow: string }; om?: number; lv?: number; b?: number }
 
 export type StartInfo = { mode: ModeId; arena: ArenaId; players: RosterEntry[]; seed: number };
 
@@ -78,7 +78,7 @@ export type NetMsg =
   | { t: 'engaged' }
   | NetState
   | { t: 'dead'; by: number }
-  | { t: 'ability'; id: string; x: number; y: number; z: number }
+  | { t: 'ability'; id: string; x: number; y: number; z: number; i?: number }
   // co-op
   | { t: 'en'; list: NetEnemy[]; left?: number }
   | { t: 'hit'; i: number; amt: number }

@@ -72,7 +72,7 @@ export default function App() {
   const startOnline = useCallback((info: StartInfo) => {
     const net = duelNet();
     const others = info.players.filter((p) => p.slot !== net.mySlot).map((p) => p.name);
-    const mission: MissionDef = info.mode === 'coop_swarm'
+    const mission: MissionDef = info.mode === 'coop_exp' ? { ...EXPEDITION, name: 'Co-op Expedition' } : info.mode === 'coop_swarm'
       ? { ...swarmMission(info.arena), id: 'online', name: 'Co-op Swarm Rush' }
       : { id: 'online', name: MODES[info.mode].name, arena: info.arena, difficulty: 1, reward: 0, enemies: [], tips: [], briefing: MODES[info.mode].text };
     void others;
@@ -102,7 +102,7 @@ export default function App() {
       <BattleView
         key={screen.run}
         duel={duel}
-        expedition={mission.expedition ? {
+        expedition={mission.expedition && !(duel && duel.slot !== 0) ? {
           state: profile.expedition ?? EMPTY_EXPEDITION,
           save: (st) => setProfile((p) => ({ ...p, expedition: st })),
           bank: (c) => setProfile((p) => ({ ...p, credits: p.credits + c })),
@@ -132,7 +132,8 @@ export default function App() {
             return hasPart(id) ? getPart(id).name : getWeapon(id).name;
           },
         } : undefined}
-        swarm={mission.swarm ? {
+        swarm={mission.swarm || (duel && duel.mode === 'coop_exp' && duel.slot !== 0) ? {
+          bank: (c: number) => setProfile((p) => { const n = { ...p, credits: p.credits + c }; profileRef.current = n; return n; }),
           materials: swarmMaterials(profile.regionsCleared),
           best: profile.swarmBest,
           loot: (mats) => setProfile((p) => {
@@ -143,13 +144,14 @@ export default function App() {
             return next;
           }),
         } : undefined}
-        onMenu={() => setScreen({ id: 'menu' })}
-        onGarage={() => setScreen({ id: 'garage', back: 'expedition' })}
+        onMenu={() => setScreen({ id: duel ? 'duel' : 'menu' })}
+        onGarage={() => setScreen(duel ? { id: 'duel' } : { id: 'garage', back: 'expedition' })}
         mission={mission}
         loadout={duel ? onlineFrame(duel.mode, { duel: duelLoadout(profile), main: battleLoadout(profile), boss: duel.players.find((p) => p.slot === duel.slot)?.boss ?? '' }) : battleLoadout(profile)}
         settings={profile.settings}
-        onFinish={(r) => (duel && !MODES[duel.mode].pvp ? finish(mission, r) : duel ? finishDuel(r, 'vs ' + duel.players.filter((p) => p.slot !== duel.slot).map((p) => p.name).join(', '), MODES[duel.mode].name) : finish(mission, r))}
+        onFinish={(r) => (duel && duel.mode === 'coop_exp' ? setScreen({ id: 'duel' }) : duel && !MODES[duel.mode].pvp ? finish(mission, r) : duel ? finishDuel(r, 'vs ' + duel.players.filter((p) => p.slot !== duel.slot).map((p) => p.name).join(', '), MODES[duel.mode].name) : finish(mission, r))}
         onQuit={() => {
+          if (duel && !MODES[duel.mode].pvp) { duel.net.send({ t: 'ev', e: 'quit', d: {} }); setScreen({ id: 'duel' }); return; }
           if (duel) { duel.net.send({ t: 'dead', by: -1 }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [], online: { victory: false, place: duel.players.length, winners: [] } }, mission.name, MODES[duel.mode].name); return; }
           setScreen({ id: mission.contract ? 'bounties' : mission.swarm ? 'swarm' : 'menu' });
         }}

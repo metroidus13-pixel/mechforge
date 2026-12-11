@@ -19,7 +19,7 @@ import { MODES, onlineFrame, type ModeId } from '../net/modes';
 import { CameraRig } from './CameraRig';
 import { PlayerController } from './PlayerController';
 import { PROVOKE_TIME, AIController } from '../ai/AIController';
-import { worldWalkable } from '../expedition/world';
+import { worldWalkable, regionAt } from '../expedition/world';
 import { ScenePlayer, type SceneDef } from './Scene';
 import { BossController, PVP_MANUAL, PVP_CD } from '../ai/BossController';
 import { pvpInfo, pvpScale, tunePvpBoss, ABILITY_NAMES } from '../net/bossvs';
@@ -60,6 +60,8 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 export function onlineSpawn(arena: Arena, mode: ModeId, players: RosterEntry[], slot: number): { pos: THREE.Vector3; heading: number } {
   const face = (pos: THREE.Vector3) => ({ pos, heading: Math.atan2(-pos.x, -pos.z) });
   const P = arena.playerSpawn.pos, E = arena.enemySpawns;
+  // co-op expedition: everyone starts where the host is (the guest is pulled to the host once it streams)
+  if (mode === 'coop_exp' || E.length < 4) return { pos: P.clone().add(new THREE.Vector3(slot * 6, 0, 0)), heading: arena.playerSpawn.heading };
   const me = players.find((p) => p.slot === slot);
   if (MODES[mode].teams && me) {
     const mates = players.filter((p) => p.team === me.team);
@@ -238,13 +240,13 @@ export class Battle {
 
     // enemies (missions with maxActive keep the rest in reserve until one goes down)
     const maxActive = this.mission.maxActive ?? this.mission.enemies.length;
+    this.coop = online && !MODES[online.mode].pvp ? { host: online.slot === 0, sendT: 0, seen: new Map() } : null;
     if (this.mission.expedition && this.opts.expedition) {
       this.exp = new ExpeditionDirector(this.expeditionHost(), this.arena as ExpeditionArena, this.opts.expedition);
       const sp = this.exp.init();
       this.respawnPlayer(sp.pos, sp.heading);
     }
     if (this.mission.swarm && this.opts.swarm) {
-      this.coop = online && !MODES[online.mode].pvp ? { host: online.slot === 0, sendT: 0, seen: new Map() } : null;
       this.swarm = { hooks: this.opts.swarm, wave: 0, state: 'break', breakT: 4, kits: SWARM_KITS, credits: 0, kills: 0, waveBonus: 0, killCredits: 0, regenT: 0, mats: {}, spec: waveSpec(1), total: 0, healCd: 0 };
     }
     if (!this.exp && !this.swarm) this.mission.enemies.forEach((arch, i) => {
@@ -293,7 +295,9 @@ export class Battle {
       if (cfg?.power) m.reinforce(cfg.power);
       if (bossInfo) {
         m.reinforce(bossInfo.structureMult * DIFFICULTY.bossStructure);
-        this.bosses.push(new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn')));
+        const bc = new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn'));
+        if (this.coopHost) bc.onAiCast = (a, at) => this.opts.online!.net.send({ t: 'ability', id: a, x: at.x, y: at.y, z: at.z, i: m.id });
+        this.bosses.push(bc);
       }
       if (this.mission.modifier === 'armoured') m.reinforce(1.25);
       const star = this.mission.stars ? STAR_ENEMY[this.mission.stars] : undefined;
@@ -321,6 +325,8 @@ export class Battle {
         const sc = enemyScale(frameRating(this.player.stats), !!bossInfo);
         if (sc.hp > 1.001) { m.reinforce(sc.hp); m.armor *= sc.hp; (m.stats as { armor: number }).armor = m.armor; }
         m.outMult *= sc.dmg;
+        // co-op expedition: two pilots, so every enemy carries 75% more structure and armour
+        if (this.opts.expedition && this.coop) { m.reinforce(1.75); m.armor *= 1.75; (m.stats as { armor: number }).armor = m.armor; }
       }
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
@@ -395,7 +401,7 @@ export class Battle {
 
   private addMech(m: Mech): void {
     // expedition: invisible walls keep every frame inside the world, even over the cliffs with jump jets
-    if (this.opts.expedition) m.confine = (x, z) => worldWalkable(x, z, 0);
+    if (this.mission.expedition) m.confine = (x, z) => worldWalkable(x, z, 0);
     this.mechs.push(m);
     this.renderer.scene.add(m.model.root);
   }
@@ -570,6 +576,7 @@ export class Battle {
   }
 
   private onDestroyed(target: Mech, attacker: Mech | null): void {
+    if (this.coop && this.mission.expedition) { if (this.coopExpDestroyed(target, attacker)) return; }
     if (this.exp) {
       if (target === this.player) { this.pushMessage('FRAME LOST', 'warn'); this.exp.onPlayerDeath(); return; }
       this.pushMessage(`${target.callsign} destroyed`, 'kill');
@@ -703,6 +710,12 @@ export class Battle {
         break;
       }
       case 'ability': {
+        if (typeof m.i === 'number') {
+          const npc = this.npcs.get(m.i);
+          const bc = npc && this.bosses.find((b) => b.mech === npc);
+          if (bc && npc.alive) bc.cast(m.id as BossAbility, new THREE.Vector3(m.x, m.y, m.z), this.ctx, true);
+          break;
+        }
         const c = r && this.pvpBoss.get(r.mech);
         if (c && r.mech.alive) {
           c.cast(m.id as BossAbility, new THREE.Vector3(m.x, m.y, m.z), this.ctx, true);
@@ -910,9 +923,10 @@ export class Battle {
     if (this.pvpBoss.size) this.pvpBossStep(dt, combatLive);
     if (this.coopHost) this.coopHostTick(dt);
     if (this.coopGuest) this.coopGuestStep(dt, combatLive);
+    if (this.coop && this.mission.expedition) this.coopExpStep(dt, combatLive);
     if (this.opts.online) {
       for (const r of this.remotes.values()) {
-        if (!r.mech.alive) continue;
+        if (!r.mech.alive || r.gone) continue;
         if (!combatLive) { r.cmd.firePrimary = r.cmd.fireSecondary = false; }
         r.mech.update(dt, r.cmd, ctx);
         r.cmd.reload = false;
@@ -929,6 +943,9 @@ export class Battle {
     if (this.exp) {
       audio.musicTrack(this.exp.musicTrack());
       audio.musicCombat(this.exp.musicCombat());
+    } else if (this.coopGuest && this.mission.expedition) {
+      audio.musicTrack(regionAt(this.player.position.x, this.player.position.z).region.id);
+      audio.musicCombat([...this.npcs.values()].some((m) => m.alive && m.position.distanceTo(this.player.position) < 90));
     } else if (this.swarm) {
       audio.musicTrack(this.swarm.spec.elite && this.swarm.state === 'fight' ? 'boss:swarm' : 'swarm');
       audio.musicCombat(this.swarm.state === 'fight');
@@ -949,7 +966,8 @@ export class Battle {
       if (!ai.mech.alive) continue;
       if (this.exp) {
         // a frame you shot never sleeps, however far away it is
-        const sleep = this.exp.dormant(ai.mech) && (this.exp.isBoss(ai.mech) || this.ctx.time - ai.mech.lastDamageTime > PROVOKE_TIME);
+        const nearGuest = !!this.coop && !this.exp.isBoss(ai.mech) && [...this.remotes.values()].some((r) => r.mech.alive && r.mech.position.distanceTo(ai.mech.position) < 150);
+        const sleep = this.exp.dormant(ai.mech) && !nearGuest && (this.exp.isBoss(ai.mech) || this.ctx.time - ai.mech.lastDamageTime > PROVOKE_TIME);
         ai.mech.model.root.visible = !sleep || ai.mech.position.distanceTo(this.player.position) < 280;
         if (sleep) continue;
       }
@@ -1254,8 +1272,11 @@ export class Battle {
     if (c.sendT > 0) return;
     c.sendT = 0.1;
     const list: NetEnemy[] = [];
+    const guest = [...this.remotes.values()].find((r) => r.mech.alive)?.mech ?? null;
     for (const m of this.mechs) {
       if (m.team !== 1 || !m.alive || m.remote) continue;
+      // the expedition world is big: only stream what is near the guest
+      if (this.exp && (!guest || m.position.distanceTo(guest.position) > 260)) continue;
       const ai = this.ais.find((a) => a.mech === m);
       const e: NetEnemy = {
         i: m.id, k: this.archOf.get(m) ?? 'scout', p: [r1(m.position.x), r1(m.position.y), r1(m.position.z)], h: r2(m.heading),
@@ -1271,6 +1292,7 @@ export class Battle {
         e.pa = m.loadout.paint;
         e.om = Math.round(m.outMult * 1000) / 1000;
         e.lv = Object.values(m.loadout.levels ?? {})[0] ?? 0;
+        if (this.bosses.some((b) => b.mech === m)) e.b = 1;
       }
       list.push(e);
     }
@@ -1302,7 +1324,13 @@ export class Battle {
         m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m!.position, 0.6);
         this.npcs.set(e.i, m);
         this.npcCmd.set(m, emptyCommand());
+        if (e.b && def.boss) {
+          const bc = new BossController(m, def.boss, this.renderer.scene, (text) => this.pushMessage(text, 'warn'));
+          bc.grantAll();
+          this.bosses.push(bc);
+        }
       }
+      this.npcSeen.set(m, this.time);
       if (!m.alive) continue;
       m.netPos.set(e.p[0], e.p[1], e.p[2]);
       m.netHeading = e.h;
@@ -1319,6 +1347,7 @@ export class Battle {
     }
   }
   private npcCmd = new Map<Mech, ReturnType<typeof emptyCommand>>();
+  private npcSeen = new Map<Mech, number>();
 
   /** Guest: drive the enemy puppets (their guns fire here, so their shots can hit us). */
   private coopGuestStep(dt: number, live: boolean): void {
@@ -1330,8 +1359,164 @@ export class Battle {
     // wrecks of the last wave go when the next lands
   }
 
+  /** Co-op expedition: a frame went down. Returns true when handled here. */
+  private coopExpDestroyed(target: Mech, attacker: Mech | null): boolean {
+    const r = [...this.remotes.values()].find((x) => x.mech === target);
+    if (r) { r.dead = true; this.pushMessage(`${r.name} is down`, 'warn'); return true; }
+    if (target === this.player) {
+      this.opts.online!.net.send({ t: 'dead', by: -1 });
+      if (this.coopGuest) {
+        this.selfDead = true;
+        this.coopRespawnT = 6;
+        this.pushMessage('FRAME DOWN · rejoining your host in 6 s', 'warn');
+        this.startSpectating();
+        return true;
+      }
+      this.coopRespawnT = 0.5; // the host's director respawns it at the beacon; tell the guest once it has
+      return false;
+    }
+    if (this.coopHost && target.team === 1) {
+      const P = regionAt(target.position.x, target.position.z);
+      this.opts.online!.net.send({ t: 'ev', e: 'kill', d: { id: target.id, by: attacker === this.player ? 0 : 1, reg: P.region.id, boss: this.exp?.isBoss(target) ? 1 : 0 } });
+      return false;
+    }
+    if (this.coopGuest && target.npc) {
+      if (this.player.lockTarget === target) this.player.lockTarget = null;
+      this.pushMessage(`${target.callsign} destroyed`, 'kill');
+      return true;
+    }
+    return false;
+  }
+
+  private coopRespawnT = -1;
+  private coopTick = 0;
+  private coopKits = 3;
+  private coopHealCd = 0;
+  private hostMenu = false;
+
+  /** Co-op expedition, every frame: leash the guest to the host, respawns, gates, rests, kit use. */
+  private coopExpStep(dt: number, live: boolean): void {
+    const online = this.opts.online!;
+    const net = online.net;
+    if (this.coopHost) {
+      // after the director respawns us at a beacon, the guest rebuilds our frame
+      if (this.coopRespawnT > 0 && this.player.alive && this.player.structure > 0) {
+        this.coopRespawnT -= dt;
+        if (this.coopRespawnT <= 0) { this.coopRespawnT = -1; net.send({ t: 'ev', e: 'respawn', d: {} }); }
+      }
+      this.coopTick -= dt;
+      if (this.coopTick <= 0) {
+        this.coopTick = 3;
+        const gates = (this.arena as ExpeditionArena).gates.filter((g) => g.open).map((g) => g.def.gid);
+        net.send({ t: 'ev', e: 'gates', d: { ids: gates } });
+      }
+      const menu = this.exp?.hud().menu === 'beacon';
+      if (menu && !this.hostMenu) net.send({ t: 'ev', e: 'rest', d: {} });
+      this.hostMenu = menu;
+      return;
+    }
+    // guest
+    const host = this.remotes.get(0);
+    if (this.selfDead) {
+      this.coopRespawnT -= dt;
+      if (this.coopRespawnT <= 0 && host?.mech.alive) {
+        this.coopRegroup(host.mech, true);
+        this.selfDead = false;
+        this.spectate = null;
+        net.send({ t: 'ev', e: 'respawn', d: {} });
+        this.pushMessage('BACK IN THE FIGHT', 'good');
+      }
+      return;
+    }
+    // too far from the host (or the host travelled): regroup beside them
+    if (host?.mech.alive && this.player.alive && this.player.position.distanceTo(host.mech.position) > 230) this.coopRegroup(host.mech, false);
+    // drop enemies the host stopped streaming (out of range or asleep)
+    for (const [m, t] of this.npcSeen) {
+      if (m.alive && this.time - t > 3) { this.npcs.delete(m.netId); this.npcCmd.delete(m); this.npcSeen.delete(m); this.bosses = this.bosses.filter((b) => { if (b.mech === m) b.dispose(); return b.mech !== m; }); this.removeMech(m); }
+    }
+    // repair kits (H), refilled when the host rests
+    this.coopHealCd -= dt;
+    if (live && this.input.wasPressed('KeyH') && this.coopHealCd <= 0) {
+      const p = this.player;
+      if (this.coopKits <= 0) this.pushMessage('No repair kits left. They refill when your host rests at a beacon.', 'warn');
+      else if (p.structure >= p.stats.structure && p.armor >= p.stats.armor) this.pushMessage('Frame already at full strength', 'info');
+      else {
+        this.coopKits--;
+        this.coopHealCd = 1.2;
+        p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * 0.45);
+        p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * 0.45);
+        this.effects.explosion(p.center.clone(), 0.6);
+        this.pushMessage(`Repair kit used (${this.coopKits} left)`, 'good');
+      }
+    }
+  }
+
+  /** Put the guest's frame next to the host (keeping its damage unless it is a respawn). */
+  private coopRegroup(host: Mech, fresh: boolean): void {
+    const p = this.player;
+    const keep = fresh ? null : { s: p.structure, a: p.armor, e: p.energy };
+    const back = new THREE.Vector3(-Math.sin(host.heading), 0, -Math.cos(host.heading)).multiplyScalar(7);
+    let pos = host.position.clone().add(back).setY(0);
+    if (!worldWalkable(pos.x, pos.z, 1)) pos = host.position.clone().add(new THREE.Vector3(5, 0, 0)).setY(0);
+    if (!worldWalkable(pos.x, pos.z, 1)) pos = host.position.clone().setY(0);
+    this.respawnPlayer(pos, host.heading);
+    if (keep) { this.player.structure = keep.s; this.player.armor = keep.a; this.player.energy = keep.e; }
+    if (!fresh) this.pushMessage('Regrouped with your host', 'info');
+  }
+
+  /** Rebuild a pilot's frame here after they respawned on their machine. */
+  private coopRemoteRespawn(r: Remote): void {
+    const online = this.opts.online!;
+    const pl = online.players.find((p) => p.slot === r.slot)!;
+    const pos = r.mech.netPos.clone();
+    this.removeMech(r.mech);
+    const m = new Mech(this.nextId++, 0, onlineFrame(online.mode, pl), pl.name || 'Pilot', false, this.physics, pos, r.mech.netHeading);
+    m.remote = true;
+    m.netPos.copy(pos);
+    this.addMech(m);
+    this.addMarker(m);
+    this.markers.get(m.id)?.classList.add('ally');
+    r.mech = m;
+    r.dead = false;
+  }
+
   private coopEvent(e: string, d: Record<string, unknown>, from: number): void {
     const S = this.swarm;
+    if (e === 'quit') {
+      const r = this.remotes.get(from);
+      if (!r || r.gone) return;
+      r.gone = true;
+      r.dead = true;
+      this.removeMech(r.mech);
+      this.pushMessage(`${r.name} left the session`, 'warn');
+      // without the host there is no world to play in: back to the lobby
+      if (from === 0 && !this.resultSent) window.setTimeout(() => { if (!this.resultSent && !this.disposed) { this.resultSent = true; this.input.exitLock(); this.onEnd(this.computeResult(false)); } }, 2500);
+      else if (this.swarm && this.selfDead) this.endBattle(false);
+      return;
+    }
+    if (e === 'respawn') { const r = this.remotes.get(from); if (r && (r.dead || !r.mech.alive)) { this.coopRemoteRespawn(r); this.pushMessage(`${r.name} is back`, 'good'); } return; }
+    if (e === 'gates') { const A = this.arena as ExpeditionArena; for (const id of d.ids as string[]) if (A.gates.some((g) => g.def.gid === id && !g.open)) A.openGate(id); return; }
+    if (e === 'rest') {
+      const p = this.player;
+      if (p.alive) { p.structure = p.stats.structure; p.armor = p.stats.armor; }
+      this.coopKits = 3;
+      this.pushMessage('Your host rested at a beacon: frame repaired, kits refilled', 'good');
+      return;
+    }
+    if (e === 'kill' && this.mission.expedition && this.coopGuest) {
+      const m = this.npcs.get(d.id as number);
+      if (m && m.alive) m.forceDestroy(this.ctx, d.by === this.opts.online!.slot ? this.player : this.remotes.get(from)?.mech ?? null);
+      // the guest keeps its own loot: materials of the region the kill was in, and credits for the salvage
+      const hooks = this.opts.swarm;
+      if (hooks) {
+        const mat = (Object.keys(MATERIALS) as MaterialId[]).find((k) => MATERIALS[k].region === d.reg) ?? 'alloy';
+        const n = d.boss ? 6 : 1 + (Math.random() < 0.5 ? 1 : 0);
+        hooks.loot({ [mat]: n });
+        hooks.bank?.(d.boss ? 2500 : 60 + Math.round(Math.random() * 60));
+        if (d.boss) this.pushMessage(`Boss down! +${n} ${MATERIALS[mat].name} · +₵2,500`, 'good');
+      }
+      return;
+    }
     if (e === 'kill') {
       const m = this.npcs.get(d.id as number);
       if (m && m.alive) m.forceDestroy(this.ctx, d.by === this.opts.online!.slot ? this.player : this.remotes.get(from)?.mech ?? null);
@@ -1385,6 +1570,8 @@ export class Battle {
   }
 
   dispose(): void {
+    // co-op: tell the partner we left
+    if (this.coop && !this.disposed) this.opts.online?.net.send({ t: 'ev', e: 'quit', d: {} });
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     audio.stopLoops();
