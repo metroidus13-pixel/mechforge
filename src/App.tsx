@@ -24,10 +24,18 @@ import { EXPEDITION } from './data/missions';
 import { EMPTY_EXPEDITION } from './expedition/Director';
 import { ExpeditionScreen } from './ui/ExpeditionScreen';
 import { BountiesScreen } from './ui/BountiesScreen';
-import { generateBoard, REFRESH_COST } from './data/contracts';
+import { generateBoard, fillBoard, BOARD_SIZE, REFRESH_COST } from './data/contracts';
+import { SwarmScreen } from './ui/SwarmScreen';
+import { SWARM_ARENAS, swarmMaterials } from './game/swarm';
+import type { MaterialId } from './expedition/crafting';
+
+const swarmMission = (arena: ArenaId): MissionDef => ({
+  id: 'swarm', name: `Swarm Rush · ${SWARM_ARENAS.find((a) => a.id === arena)?.name ?? ''}`, arena, difficulty: 4, reward: 0, enemies: [], tips: [], swarm: true,
+  briefing: 'Endless waves. Each one bigger and tougher than the last. Kills drop materials.',
+});
 import { rankIndex } from './data/progression';
 
-type Screen = { id: 'menu' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage'; back?: 'expedition' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
+type Screen = { id: 'menu' } | { id: 'swarm' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage'; back?: 'expedition' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
 
 export default function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
@@ -56,6 +64,9 @@ export default function App() {
   useEffect(() => {
     if (profile.contracts.length === 0)
       setProfile((p) => ({ ...p, contracts: generateBoard(boardStage(p), rankIndex(p.xp)) }));
+    // boards from before star ratings get the missing 4 and 5 star contracts
+    else if (profile.contracts.length < BOARD_SIZE)
+      setProfile((p) => ({ ...p, contracts: fillBoard(p.contracts, boardStage(p), rankIndex(p.xp)) }));
   }, [profile.contracts.length]);
 
   const startDuel = useCallback((arena: ArenaId, remoteName: string, remoteLoadout: Loadout, host: boolean) => {
@@ -119,6 +130,17 @@ export default function App() {
             return hasPart(id) ? getPart(id).name : getWeapon(id).name;
           },
         } : undefined}
+        swarm={mission.swarm ? {
+          materials: swarmMaterials(profile.regionsCleared),
+          best: profile.swarmBest,
+          loot: (mats) => setProfile((p) => {
+            const m = { ...p.expedition.inv.materials };
+            for (const [k, n] of Object.entries(mats)) m[k as MaterialId] = (m[k as MaterialId] ?? 0) + (n ?? 0);
+            const next = { ...p, expedition: { ...p.expedition, inv: { ...p.expedition.inv, materials: m } } };
+            profileRef.current = next;
+            return next;
+          }),
+        } : undefined}
         onMenu={() => setScreen({ id: 'menu' })}
         onGarage={() => setScreen({ id: 'garage', back: 'expedition' })}
         mission={mission}
@@ -127,7 +149,7 @@ export default function App() {
         onFinish={(r) => (duel ? finishDuel(r, duel.remoteName) : finish(mission, r))}
         onQuit={() => {
           if (duel) { duel.net.send({ t: 'dead' }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [] }, duel.remoteName); return; }
-          setScreen({ id: mission.contract ? 'bounties' : 'menu' });
+          setScreen({ id: mission.contract ? 'bounties' : mission.swarm ? 'swarm' : 'menu' });
         }}
         onTutorialSeen={() => setProfile((p) => ({ ...p, settings: { ...p.settings, tutorialSeen: true } }))}
       />
@@ -140,7 +162,7 @@ export default function App() {
         settlement={screen.settlement}
         mission={screen.mission}
         credits={profile.credits}
-        onContinue={() => setScreen({ id: screen.mission.contract ? 'bounties' : 'menu' })}
+        onContinue={() => setScreen({ id: screen.mission.contract ? 'bounties' : screen.mission.swarm ? 'swarm' : 'menu' })}
         onRetry={() => setScreen({ id: 'battle', mission: screen.mission, run: Date.now() })}
       />
     );
@@ -167,6 +189,9 @@ export default function App() {
   if (screen.id === 'expedition') {
     return <ExpeditionScreen profile={profile} onDeploy={deploy} onGarage={() => setScreen({ id: 'garage' })} onBack={() => setScreen({ id: 'menu' })} />;
   }
+  if (screen.id === 'swarm') {
+    return <SwarmScreen profile={profile} onDeploy={(arena) => deploy(swarmMission(arena))} onBack={() => setScreen({ id: 'menu' })} />;
+  }
   if (screen.id === 'bounties') {
     return (
       <BountiesScreen
@@ -188,6 +213,7 @@ export default function App() {
       onGarage={() => setScreen({ id: 'garage' })}
       onDuel={() => setScreen({ id: 'duel' })}
       onBounties={() => setScreen({ id: 'bounties' })}
+      onSwarm={() => setScreen({ id: 'swarm' })}
       onSettings={(s) => setProfile((p) => ({ ...p, settings: s }))}
       onReset={() => setProfile(defaultProfile())}
     />

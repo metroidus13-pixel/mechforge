@@ -12,12 +12,13 @@ interface Props {
   onGarage: () => void;
   onDuel: () => void;
   onBounties: () => void;
+  onSwarm: () => void;
   onSettings: (s: Profile['settings']) => void;
   onReset: () => void;
 }
 
 /** Title screen: the game's name and four ways in, over a live scene of your own frame. */
-export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, onSettings, onReset }: Props) {
+export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, onSwarm, onSettings, onReset }: Props) {
   const [showSettings, setShowSettings] = useState(false);
   const loadout = useMemo(() => battleLoadout(profile), [profile]);
   const rank = rankProgress(profile.xp);
@@ -44,9 +45,10 @@ export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, 
             <span>EXPEDITION</span>
             <small>{resting ? `Continue from ${WORLD_BEACONS.find((b) => b.gid === resting)?.name ?? 'your beacon'}` : all ? 'The world is yours' : 'Enter the world'}</small>
           </button>
+          <button className="title-btn" onClick={go(onSwarm)}><span>SWARM RUSH</span><small>{profile.swarmBest ? `Endless waves · best wave ${profile.swarmBest}` : 'Endless waves, materials on every kill'}</small></button>
           <button className="title-btn" onClick={go(onGarage)}><span>GARAGE</span><small>{profile.loadout.name}</small></button>
           <button className="title-btn" onClick={go(onDuel)}><span>1V1 DUEL</span><small>Online, with a friend code</small></button>
-          <button className="title-btn" onClick={go(onBounties)}><span>BOUNTIES</span><small>Repeatable contracts</small></button>
+          <button className="title-btn" onClick={go(onBounties)}><span>BOUNTIES</span><small>Contracts from ★ to ★★★★★</small></button>
         </nav>
       </div>
       {showSettings && (

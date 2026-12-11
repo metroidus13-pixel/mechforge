@@ -71,6 +71,7 @@ export const TRACKS: Record<string, TrackDef> = {
   // Duels and bounty contracts
   arena: { id: 'arena', bpm: 116, root: 40, scale: AEOLIAN, progA: [0, 5, 6, 4, 0, 5, 3, 4], progB: [5, 6, 0, 4, 5, 3, 6, 4], pad: 'warm', lead: 'saw', arp: 'pluck', bass: 'pulse', drums: 'drive', reverb: 0.4, bright: 6000, seed: 101, minIntensity: 1 },
   // The epilogue and credits: the main theme in a major key, at peace
+  swarm: { id: 'swarm', bpm: 134, root: 38, scale: PHRYGIAN, progA: [0, 1, 0, 6, 0, 1, 3, 4], progB: [5, 6, 1, 0, 5, 3, 4, 4], pad: 'dark', lead: 'saw', arp: 'saw', bass: 'octave', drums: 'drive', clang: true, ambience: 'sparks', reverb: 0.35, bright: 6400, seed: 131, minIntensity: 0.6 },
   ending: { id: 'ending', bpm: 70, root: 50, scale: LYDIAN, progA: [0, 4, 5, 3, 0, 4, 1, 4], progB: [3, 4, 5, 2, 3, 1, 4, 4], pad: 'warm', lead: 'flute', arp: 'bell', bass: 'drone', drums: 'soft', reverb: 0.8, bright: 6000, seed: 7, minIntensity: 0.5, ambience: 'none' },
 };
 

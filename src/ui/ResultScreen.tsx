@@ -3,6 +3,8 @@ import { HANDLER, type MissionDef } from '../data/missions';
 import type { Settlement } from '../game/economy';
 import { RANKS } from '../data/progression';
 import { REGIONS } from '../expedition/regions';
+import { MATERIALS, type MaterialId } from '../expedition/crafting';
+import { starsOf } from '../data/contracts';
 
 const nextRegion = (id?: string) => REGIONS[REGIONS.findIndex((r) => r.id === id) + 1]?.name;
 
@@ -18,11 +20,17 @@ interface Props {
 export function ResultScreen({ result, settlement: st, mission, credits, onContinue, onRetry }: Props) {
   const mm = Math.floor(result.time / 60), ss = Math.floor(result.time % 60).toString().padStart(2, '0');
   const rankedUp = st.rankAfter > st.rankBefore;
+  const sw = mission.swarm ? result.swarm ?? { wave: 0, mats: {} } : null;
   return (
-    <div className={`result-root ${result.victory ? 'victory' : 'defeat'}`}>
+    <div className={`result-root ${result.victory || (sw && sw.wave > 0) ? 'victory' : 'defeat'}`}>
       <div className="result-box panel">
-        <div className="result-tag">{result.victory ? 'MISSION COMPLETE' : 'MISSION FAILED'}{st.newBest && <span className="best-tag">NEW BEST TIME</span>}</div>
-        <h1>{mission.name}</h1>
+        {sw ? (
+          <div className="result-tag">RUN OVER{st.newBest && <span className="best-tag">NEW BEST WAVE</span>}</div>
+        ) : (
+          <div className="result-tag">{result.victory ? 'MISSION COMPLETE' : 'MISSION FAILED'}{st.newBest && <span className="best-tag">NEW BEST TIME</span>}</div>
+        )}
+        <h1>{sw ? `Wave ${sw.wave} cleared` : mission.name}</h1>
+        {mission.contract && <div className="result-stars">{'★'.repeat(starsOf(mission))}<i>{'★'.repeat(5 - starsOf(mission))}</i></div>}
         <div className="result-stats">
           <div><span>Kills</span><b className="mono">{result.kills}</b></div>
           <div><span>Damage dealt</span><b className="mono">{result.damageDealt}</b></div>
@@ -36,7 +44,7 @@ export function ResultScreen({ result, settlement: st, mission, credits, onConti
           {st.rankBonus > 0 && <div><span>Rank pay bonus ({RANKS[st.rankBefore].title})</span><b className="mono">+₵ {st.rankBonus.toLocaleString()}</b></div>}
           {!!st.bossReward?.duplicateCredits && <div><span>Duplicate boss part payout</span><b className="mono">+₵ {st.bossReward.duplicateCredits.toLocaleString()}</b></div>}
           <div className="neg">
-            <span>Repair bill{st.repairCovered ? ' (covered by client)' : ''}</span>
+            <span>Repair bill{sw ? ' (none in Swarm Rush)' : st.repairCovered ? ' (covered by client)' : ''}</span>
             <b className="mono">{st.repair > 0 ? `−₵ ${st.repair.toLocaleString()}` : '₵ 0'}</b>
           </div>
           <div className="total"><span>Net credits</span><b className="mono credits">₵ {st.net.toLocaleString()}</b></div>
@@ -58,6 +66,13 @@ export function ResultScreen({ result, settlement: st, mission, credits, onConti
           {result.victory && mission.debrief && (
             <div className="debrief"><span>{mission.chapter} · {HANDLER.toUpperCase()}</span><p>{mission.debrief}</p></div>
           )}
+          {sw && (
+            <div className="salvage">
+              <span>MATERIALS BANKED</span>
+              {Object.keys(sw.mats).length ? Object.entries(sw.mats).map(([k, n]) => <b key={k} style={{ color: MATERIALS[k as MaterialId]?.color }}>{n} × {MATERIALS[k as MaterialId]?.name ?? k}</b>) : <b>None this run</b>}
+              <small>Already in your expedition pack. Use them to craft at beacons and for Refit Bay upgrades.</small>
+            </div>
+          )}
           {st.salvage.length > 0 && (
             <div className="salvage">
               <span>SALVAGE RECOVERED</span>
@@ -67,7 +82,7 @@ export function ResultScreen({ result, settlement: st, mission, credits, onConti
           )}
         </div>
         <div className="result-buttons">
-          <button className="btn" onClick={onRetry}>{result.victory ? 'REPLAY' : 'RETRY'}</button>
+          <button className="btn" onClick={onRetry}>{sw ? 'RUN AGAIN' : result.victory ? 'REPLAY' : 'RETRY'}</button>
           <button className="btn primary" onClick={onContinue}>RETURN TO BASE</button>
         </div>
       </div>

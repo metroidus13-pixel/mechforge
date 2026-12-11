@@ -3,7 +3,7 @@ import { getPart, hasPart } from '../data/parts';
 import { getWeapon, hasWeapon } from '../data/weapons';
 import type { MissionDef } from '../data/missions';
 import { RANK_PAY_BONUS, REPAIR_CAP, REPAIR_PER_DAMAGE, SALVAGE_CHANCE, rankIndex, xpForBattle } from '../data/progression';
-import { generateContract } from '../data/contracts';
+import { generateContract, starsOf } from '../data/contracts';
 import { renown, type Profile } from '../save/storage';
 import type { BattleResult } from './Battle';
 
@@ -62,7 +62,8 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
   const rankBefore = rankIndex(p.xp);
   const gross = result.credits;
   const rankBonus = Math.round(gross * rankBefore * RANK_PAY_BONUS);
-  const repairCovered = mission.modifier === 'covered';
+  // Swarm Rush has no repair bill: the run ends when the frame does
+  const repairCovered = mission.modifier === 'covered' || !!mission.swarm;
   const rawRepair = Math.round(result.damageTaken * REPAIR_PER_DAMAGE);
   const repair = repairCovered ? 0 : Math.min(rawRepair, Math.round((gross + rankBonus) * REPAIR_CAP));
   // a destroyed boss always yields its rare part (or credits if you already have it)
@@ -79,9 +80,9 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
   const xp = xpForBattle(result.victory, result.kills, mission.difficulty);
   const salvage = rollSalvage(result, mission, new Set(p.owned));
   const prevBest = p.bestTimes[mission.id];
-  const newBest = result.victory && !mission.contract && (prevBest === undefined || result.time < prevBest);
+  const newBest = mission.swarm ? (result.swarm?.wave ?? 0) > p.swarmBest : result.victory && !mission.contract && (prevBest === undefined || result.time < prevBest);
   const regionWin = result.victory && !!mission.expedition && !!mission.region;
-  const firstClear = regionWin ? !p.regionsCleared.includes(mission.region!) : result.victory && !mission.contract && !p.completed.includes(mission.id);
+  const firstClear = mission.swarm ? false : regionWin ? !p.regionsCleared.includes(mission.region!) : result.victory && !mission.contract && !p.completed.includes(mission.id);
   const completed = firstClear && !mission.expedition ? [...p.completed, mission.id] : p.completed;
   const regionsCleared = regionWin && firstClear ? [...p.regionsCleared, mission.region!] : p.regionsCleared;
   const bountiesWon = p.bountiesWon + (mission.contract && result.victory ? 1 : 0);
@@ -91,14 +92,16 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
   let contracts = p.contracts;
   if (mission.contract && result.victory) {
     const stage = boardStage({ ...p, completed, regionsCleared, bountiesWon });
-    contracts = p.contracts.map((c) => (c.id === mission.id ? generateContract(stage, rankIndex(newXp)) : c));
+    contracts = p.contracts.map((c) => (c.id === mission.id ? generateContract(stage, rankIndex(newXp), starsOf(c)) : c));
   }
 
   const profile: Profile = {
     ...p,
     credits: p.credits + net,
     wins: p.wins + (result.victory ? 1 : 0),
-    losses: p.losses + (result.victory ? 0 : 1),
+    losses: p.losses + (result.victory || mission.swarm ? 0 : 1),
+    swarmBest: Math.max(p.swarmBest, result.swarm?.wave ?? 0),
+    swarmRuns: p.swarmRuns + (mission.swarm ? 1 : 0),
     kills: p.kills + result.kills,
     completed,
     regionsCleared,
@@ -107,7 +110,7 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
     xp: newXp,
     owned: [...p.owned, ...salvage, ...(bossReward && !bossReward.duplicateCredits ? [bossReward.id] : [])],
     contracts,
-    bestTimes: newBest ? { ...p.bestTimes, [mission.id]: Math.round(result.time * 10) / 10 } : p.bestTimes,
+    bestTimes: newBest && !mission.swarm ? { ...p.bestTimes, [mission.id]: Math.round(result.time * 10) / 10 } : p.bestTimes,
   };
   return {
     profile,

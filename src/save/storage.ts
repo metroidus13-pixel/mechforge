@@ -54,6 +54,9 @@ export interface Profile {
   /** Fastest victory per mission id, in seconds. */
   bestTimes: Record<string, number>;
   duelWins: number;
+  /** Swarm Rush: highest wave cleared, and runs played. */
+  swarmBest: number;
+  swarmRuns: number;
   duelLosses: number;
   /** Duel-only build, made in the duel garage with every non-boss item unlocked. Separate from the campaign frame. */
   duelLoadout: Loadout | null;
@@ -125,6 +128,8 @@ export function defaultProfile(): Profile {
     contracts: [],
     bestTimes: {},
     duelWins: 0,
+    swarmBest: 0,
+    swarmRuns: 0,
     duelLosses: 0,
     duelLoadout: null,
     duelDesigns: [],
@@ -241,9 +246,11 @@ export function loadProfile(): Profile {
       champions: Array.isArray(data.champions) ? data.champions.filter((c: unknown): c is string => typeof c === 'string') : [],
       designs: Array.isArray(data.designs) ? data.designs.filter(validLoadout).slice(0, MAX_DESIGNS) : [],
       xp: typeof data.xp === 'number' && isFinite(data.xp) ? Math.max(0, Math.floor(data.xp)) : 0,
-      contracts: Array.isArray(data.contracts) ? data.contracts.filter(validContract).slice(0, 3) : [],
+      contracts: Array.isArray(data.contracts) ? data.contracts.filter(validContract).slice(0, 5) : [],
       bestTimes: Object.fromEntries(Object.entries(data.bestTimes ?? {}).filter(([k, v]) => typeof k === 'string' && typeof v === 'number' && isFinite(v) && v > 0)),
       duelWins: Number(data.duelWins) || 0,
+      swarmBest: Math.max(0, Math.floor(Number(data.swarmBest) || 0)),
+      swarmRuns: Math.max(0, Math.floor(Number(data.swarmRuns) || 0)),
       duelLosses: Number(data.duelLosses) || 0,
       duelLoadout: validLoadout(data.duelLoadout) ? stripRare(data.duelLoadout) : null,
       duelDesigns: Array.isArray(data.duelDesigns) ? data.duelDesigns.filter(validLoadout).map(stripRare).slice(0, MAX_DESIGNS) : [],

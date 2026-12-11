@@ -1,4 +1,4 @@
-import { ITEMS, itemDef } from '../expedition/crafting';
+import { ITEMS, itemDef, MATERIALS, type MaterialId } from '../expedition/crafting';
 import type { HudState, HudWeapon } from '../game/hudStore';
 
 const CAT_ICON: Record<string, string> = {
@@ -71,6 +71,11 @@ export function HUD({ s }: { s: HudState }) {
             <span className="ht-label">SCRAP · KITS</span>
             <span className="ht-value big">{s.expedition.scrap}<small> · {'◆'.repeat(s.expedition.kits)}{'◇'.repeat(s.expedition.kitsMax - s.expedition.kits)}</small></span>
           </div>
+) : s.swarm ? (
+          <div className="ht-block center">
+            <span className="ht-label">{s.swarm.elite ? 'ALPHA WAVE' : 'WAVE'} · HOSTILES</span>
+            <span className="ht-value big">{s.swarm.wave || '–'}<small> · {s.swarm.state === 'fight' ? `${s.swarm.left}/${s.swarm.total}` : 'clear'}</small></span>
+          </div>
         ) : (
           <div className="ht-block center">
             <span className="ht-label">HOSTILES</span>
@@ -78,7 +83,7 @@ export function HUD({ s }: { s: HudState }) {
           </div>
         )}
         <div className="ht-block right">
-          <span className="ht-label">{s.expedition ? "RUN TIME" : "MISSION TIME"}</span>
+          <span className="ht-label">{s.expedition || s.swarm ? "RUN TIME" : "MISSION TIME"}</span>
           <span className="ht-value mono">{mm}:{ss}</span>
         </div>
       </div>
@@ -91,6 +96,27 @@ export function HUD({ s }: { s: HudState }) {
             <div className="hb-fill" style={{ width: `${(s.boss.structure / Math.max(1, s.boss.structureMax)) * 100}%` }} />
           </div>
         </div>
+      )}
+
+      {s.swarm && (
+        <>
+          {s.swarm.state === 'break' && s.phase === 'fighting' && (
+            <div className="swarm-next">
+              <span>{s.swarm.wave ? `WAVE ${s.swarm.wave} CLEARED` : 'SWARM RUSH'}</span>
+              <b>WAVE {s.swarm.wave + 1}{(s.swarm.wave + 1) % 5 === 0 ? ' · ALPHA' : ''} IN {Math.ceil(s.swarm.breakT)}</b>
+            </div>
+          )}
+          <div className="swarm-panel">
+            <div><span>REPAIR KITS (H)</span><b>{'◆'.repeat(s.swarm.kits) || '–'}</b></div>
+            <div><span>EARNED</span><b className="mono">₵ {s.swarm.credits.toLocaleString()}</b></div>
+            <div><span>BEST</span><b className="mono">{s.swarm.best ? `Wave ${s.swarm.best}` : '–'}</b></div>
+            {Object.keys(s.swarm.mats).length > 0 && (
+              <div className="swarm-mats">
+                {Object.entries(s.swarm.mats).map(([k, n]) => <i key={k} style={{ color: MATERIALS[k as MaterialId].color }} title={MATERIALS[k as MaterialId].name}>◆{n}</i>)}
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {s.expedition && (

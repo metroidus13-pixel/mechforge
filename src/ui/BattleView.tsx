@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Battle, type BattleResult, type DuelSetup } from '../game/Battle';
 import type { Settings } from '../save/storage';
 import type { ExpeditionHooks } from '../expedition/Director';
+import type { SwarmHooks } from '../game/swarm';
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { HUD } from './HUD';
@@ -22,6 +23,7 @@ interface Props {
   onTutorialSeen: () => void;
   duel?: DuelSetup;
   expedition?: ExpeditionHooks;
+  swarm?: SwarmHooks;
   onFinish: (r: BattleResult) => void;
   onQuit: () => void;
   /** Expedition: leave to the title menu / the garage (you come back at your last beacon). */
@@ -29,7 +31,7 @@ interface Props {
   onGarage?: () => void;
 }
 
-export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel, expedition, onMenu, onGarage }: Props) {
+export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel, expedition, swarm, onMenu, onGarage }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [battle, setBattle] = useState<Battle | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +40,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
   const s = useSyncExternalStore(store.subscribe, store.get);
 
   useEffect(() => {
-    const b = new Battle(ref.current!, mission, loadout, { ...settings, duel, expedition }, onFinish);
+    const b = new Battle(ref.current!, mission, loadout, { ...settings, duel, expedition, swarm }, onFinish);
     let alive = true;
     b.start()
       .then(() => {
@@ -122,7 +124,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
                   <div><b>R</b><span>Reload. Firing too long overheats your weapons.</span></div>
                   <div><b>ESC</b><span>Pause, restart or abandon the mission.</span></div>
                 </div>
-                <div className="tut-foot">{expedition ? <>Expedition: <b>E</b> rests at beacons, <b>H</b> uses a repair kit, <b>M</b> opens the map, <b>1 to 5</b> use crafted items. Dying drops your scrap where you fell.</> : <>Destroy every hostile frame to win. Damage you take costs credits to repair afterwards.</>}</div>
+                <div className="tut-foot">{expedition ? <>Expedition: <b>E</b> rests at beacons, <b>H</b> uses a repair kit, <b>M</b> opens the map, <b>1 to 5</b> use crafted items. Dying drops your scrap where you fell.</> : swarm ? <>Swarm Rush: survive endless waves. Every wave is bigger and tougher. <b>H</b> uses a repair kit (2 to start, +1 per Alpha wave). Kills drop materials from regions you have opened.</> : <>Destroy every hostile frame to win. Damage you take costs credits to repair afterwards.</>}</div>
               </div>
             )}
             <button className="btn primary">{TOUCH ? 'TAP TO ENGAGE' : 'CLICK TO ENGAGE'}</button>
@@ -150,9 +152,11 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
             <h2>{duel ? 'DUEL MENU' : 'PAUSED'}</h2>
             <div className="pause-buttons">
               <button className="btn primary" onClick={() => battle.requestLock()}>RESUME</button>
-              {!duel && <button className="btn" onClick={() => setRunId((n) => n + 1)}>RESTART MISSION</button>}
+              {!duel && !swarm && <button className="btn" onClick={() => setRunId((n) => n + 1)}>RESTART MISSION</button>}
+              {swarm && <button className="btn danger" onClick={() => battle.endSwarm()}>END RUN (KEEP REWARDS)</button>}
+              {swarm && <div className="dim small-note">Materials are already banked. Ending now pays out kills and cleared waves.</div>}
               {duel && <div className="dim small-note">The duel keeps running while this menu is open.</div>}
-              <button className="btn danger" onClick={onQuit}>{duel ? 'FORFEIT DUEL' : 'ABANDON (NO REWARD)'}</button>
+              {!swarm && <button className="btn danger" onClick={onQuit}>{duel ? 'FORFEIT DUEL' : 'ABANDON (NO REWARD)'}</button>}
             </div>
           </div>
         </div>

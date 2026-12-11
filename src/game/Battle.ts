@@ -23,6 +23,9 @@ import { ScenePlayer, type SceneDef } from './Scene';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
+import { STAR_ENEMY } from '../data/contracts';
+import { waveSpec, rollDrop, SWARM_BREAK, SWARM_KITS, type SwarmHooks, type SwarmHud, type WaveSpec } from './swarm';
+import { MATERIALS, type MaterialId } from '../expedition/crafting';
 import { ExpeditionDirector, type ExpeditionHooks, type ExpeditionHost } from '../expedition/Director';
 import type { ExpeditionArena } from '../arena/ExpeditionArena';
 
@@ -36,10 +39,12 @@ export interface BattleResult {
   /** Archetypes of the enemies destroyed (for salvage). */
   killed: ArchetypeId[];
   breakdown: { label: string; amount: number }[];
+  /** Swarm Rush: the last wave cleared and the materials banked. */
+  swarm?: { wave: number; mats: Partial<Record<string, number>> };
 }
 
 export interface DuelSetup { net: DuelNet; host: boolean; remoteName: string; remoteLoadout: Loadout }
-export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; duel?: DuelSetup; expedition?: ExpeditionHooks }
+export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; duel?: DuelSetup; expedition?: ExpeditionHooks; swarm?: SwarmHooks }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
@@ -197,7 +202,10 @@ export class Battle {
       const sp = this.exp.init();
       this.respawnPlayer(sp.pos, sp.heading);
     }
-    if (!this.exp) this.mission.enemies.forEach((arch, i) => {
+    if (this.mission.swarm && this.opts.swarm) {
+      this.swarm = { hooks: this.opts.swarm, wave: 0, state: 'break', breakT: 4, kits: SWARM_KITS, credits: 0, kills: 0, waveBonus: 0, killCredits: 0, mats: {}, spec: waveSpec(1), total: 0, healCd: 0 };
+    }
+    if (!this.exp && !this.swarm) this.mission.enemies.forEach((arch, i) => {
       if (i >= maxActive) this.reserve.push(() => this.spawnEnemy(arch, i, true));
       else this.spawnEnemy(arch, i, false);
     });
@@ -208,6 +216,7 @@ export class Battle {
     this.pushMessage(`Mission: ${this.mission.name}`, 'info');
     if (duel) this.pushMessage(`Duel against ${duel.remoteName}. First frame down loses.`, 'warn');
     else if (this.exp) this.pushMessage('Rest at beacons (E). Repair kits: H. Dying drops your scrap.', 'info');
+    else if (this.swarm) this.pushMessage('Survive the waves. Repair kits: H. Kills drop materials.', 'warn');
     else if (this.reserve.length) this.pushMessage(`${maxActive} hostile frame${maxActive > 1 ? 's' : ''} detected, ${this.reserve.length} more in reserve`, 'warn');
     else this.pushMessage(`${this.mission.enemies.length} hostile frame${this.mission.enemies.length > 1 ? 's' : ''} detected`, 'warn');
     this.last = performance.now();
@@ -218,7 +227,7 @@ export class Battle {
   private reserve: Array<() => void> = [];
   private reserveTimer = -1;
 
-  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number; champion?: { name: string; paint: { primary: string; secondary: string; glow: string }; dmg: number } }): Mech {
+  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash?: number; aggro?: number; elite?: boolean; power?: number; level?: number; champion?: { name: string; paint: { primary: string; secondary: string; glow: string }; dmg: number } }): Mech {
       const def = ARCHETYPES[arch];
       let sp = at ?? this.arena.enemySpawns[i % this.arena.enemySpawns.length];
       if (late) {
@@ -231,7 +240,7 @@ export class Battle {
       }
       const name = def.callsign[Math.floor(Math.random() * def.callsign.length)];
       // harder operations field upgraded enemy weapons
-      const lvl = cfg?.level ?? this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
+      const lvl = cfg?.level ?? (this.swarm ? this.swarm.spec.level : undefined) ?? this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
       const levels = Object.fromEntries(Object.values(def.loadout.weapons).filter((w): w is string => !!w).map((w) => [w, lvl]));
       const bossInfo = def.boss;
       const champ = cfg?.champion;
@@ -245,6 +254,8 @@ export class Battle {
         this.bosses.push(new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn')));
       }
       if (this.mission.modifier === 'armoured') m.reinforce(1.25);
+      const star = this.mission.stars ? STAR_ENEMY[this.mission.stars] : undefined;
+      if (star && !bossInfo) { m.reinforce(star.hp); m.armor *= star.hp; (m.stats as { armor: number }).armor = m.armor; m.outMult *= star.dmg; }
       if (this.opts.expedition && !bossInfo) {
         // the expedition fields many frames at once, so each one is softer than a mission enemy
         m.reinforce(DIFFICULTY.expeditionHealth);
@@ -252,7 +263,16 @@ export class Battle {
         (m.stats as { armor: number }).armor = m.armor;
         m.outMult = DIFFICULTY.expeditionDamage * (champ?.dmg ?? 1);
       }
-      if (this.opts.expedition) {
+      if (this.swarm && !bossInfo) {
+        // swarms field many frames at once: each starts as soft as an expedition enemy, then the wave hardens it
+        const sp = this.swarm.spec;
+        const hp = DIFFICULTY.expeditionHealth * sp.hp;
+        m.reinforce(hp);
+        m.armor *= hp;
+        (m.stats as { armor: number }).armor = m.armor;
+        m.outMult = DIFFICULTY.expeditionDamage * sp.dmg * (champ?.dmg ?? 1);
+      }
+      if (this.opts.expedition || this.swarm) {
         // enemies keep pace with your frame (refits, cores, better parts)
         const sc = enemyScale(frameRating(this.player.stats), !!bossInfo);
         if (sc.hp > 1.001) { m.reinforce(sc.hp); m.armor *= sc.hp; (m.stats as { armor: number }).armor = m.armor; }
@@ -261,9 +281,10 @@ export class Battle {
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
       // expedition enemies keep to their own patch of the route and only notice you up close
-      const nav = cfg ? this.arena.navPoints.filter((p) => p.distanceTo(sp.pos) < cfg.leash) : this.arena.navPoints;
+      const leash = cfg?.leash;
+      const nav = leash ? this.arena.navPoints.filter((p) => p.distanceTo(sp.pos) < leash) : this.arena.navPoints;
       const ai = new AIController(m, { ...def.ai, aimError: def.ai.aimError * DIFFICULTY.aimError, reaction: def.ai.reaction + DIFFICULTY.reactionDelay }, def.id, nav.length ? nav : [sp.pos.clone()], this.arena.half);
-      if (cfg) { ai.home = sp.pos.clone(); ai.leash = cfg.leash * 1.8; ai.aggroRange = cfg.aggro; }
+      if (leash) { ai.home = sp.pos.clone(); ai.leash = leash * 1.8; ai.aggroRange = cfg?.aggro ?? ai.aggroRange; }
       this.ais.push(ai);
       if (late) { this.addMarker(m); this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn'); }
       if (at) this.addMarker(m);
@@ -510,6 +531,7 @@ export class Battle {
       this.exp.onKill(target);
       return;
     }
+    if (this.swarm) { this.swarmDestroyed(target); return; }
     if (target === this.player) {
       this.opts.duel?.net.send({ t: 'dead' });
       this.pushMessage('CRITICAL: Frame destroyed', 'warn');
@@ -538,6 +560,15 @@ export class Battle {
     if (this.exp) {
       const credits = 0;
       return { victory, killed: [], kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: 0, time: this.time, credits, breakdown };
+    }
+    if (this.swarm) {
+      const S = this.swarm;
+      const reached = S.state === 'break' ? S.wave : S.wave - 1;
+      if (S.killCredits) breakdown.push({ label: `Confirmed kills (${S.kills})`, amount: S.killCredits });
+      if (S.waveBonus) breakdown.push({ label: `Waves cleared (${reached})`, amount: S.waveBonus });
+      breakdown.push({ label: 'Damage dealt bonus', amount: Math.round(p.damageDealt * 0.2) });
+      const credits = breakdown.reduce((a, b) => a + b.amount, 0);
+      return { victory, killed: [], kills: S.kills, damageDealt: Math.round(p.damageDealt), damageTaken: Math.round(this.damageTaken), time: this.time, credits, breakdown, swarm: { wave: reached, mats: { ...S.mats } } };
     }
     if (victory) breakdown.push({ label: 'Mission contract', amount: this.mission.reward });
     const killValue = this.mechs
@@ -690,10 +721,11 @@ export class Battle {
       if (this.reserveTimer <= 0) {
         this.reserve.shift()?.();
         const alive = this.mechs.filter((m) => m.team === 1 && m.alive).length;
-        if (this.reserve.length && alive < (this.mission.maxActive ?? 99)) this.reserveTimer = 6;
+        if (this.reserve.length && alive < (this.swarm ? this.swarm.spec.maxActive : this.mission.maxActive ?? 99)) this.reserveTimer = this.swarm ? 1.5 : 6;
       }
     }
     const combatLive = this.phase === 'fighting';
+    if (this.swarm && combatLive) this.swarmUpdate(dt);
 
     // player
     const enemies = this.mechs.filter((m) => m.team === 1);
@@ -727,6 +759,9 @@ export class Battle {
     if (this.exp) {
       audio.musicTrack(this.exp.musicTrack());
       audio.musicCombat(this.exp.musicCombat());
+    } else if (this.swarm) {
+      audio.musicTrack(this.swarm.spec.elite && this.swarm.state === 'fight' ? 'boss:swarm' : 'swarm');
+      audio.musicCombat(this.swarm.state === 'fight');
     } else {
       audio.musicTrack('arena');
       audio.musicCombat(true);
@@ -849,13 +884,150 @@ export class Battle {
       aimDistance: this.rig.aimDistance,
       fps: this.fps,
       expedition: this.exp ? this.exp.hud() : null,
+      swarm: this.swarmHud(),
       scene: this.scene ? this.scene.hud() : null,
     });
   }
 
+  /** Swarm Rush run state. */
+  private swarm: {
+    hooks: SwarmHooks; wave: number; state: 'fight' | 'break'; breakT: number; kits: number; credits: number; kills: number;
+    waveBonus: number; killCredits: number; mats: Partial<Record<MaterialId, number>>; spec: WaveSpec; total: number; healCd: number;
+  } | null = null;
+
+  private swarmUpdate(dt: number): void {
+    const S = this.swarm!;
+    S.healCd -= dt;
+    if (this.input.wasPressed('KeyH') && S.healCd <= 0 && this.player.alive) {
+      const p = this.player;
+      if (S.kits <= 0) this.pushMessage('No repair kits left. Clear an Alpha wave for another.', 'warn');
+      else if (p.structure >= p.stats.structure && p.armor >= p.stats.armor) this.pushMessage('Frame already at full strength', 'info');
+      else {
+        S.kits--;
+        S.healCd = 1.2;
+        p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * 0.45);
+        p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * 0.45);
+        this.effects.explosion(p.center.clone(), 0.6);
+        audio.play('reload', p.position, 1);
+        this.pushMessage(`Repair kit used (${S.kits} left)`, 'good');
+      }
+    }
+    if (S.state !== 'break') return;
+    const before = Math.ceil(S.breakT);
+    S.breakT -= dt;
+    if (Math.ceil(S.breakT) !== before && before <= 3 && before > 0) audio.play('ui');
+    if (S.breakT <= 0) this.startWave(S.wave + 1);
+  }
+
+  /** Pick a drop point on the arena's nav grid, out of sight range but not across the map. */
+  private swarmSpawnPoint(): { pos: THREE.Vector3; heading: number } {
+    const pp = this.player.position;
+    const pts = this.arena.navPoints.filter((p) => {
+      const d = p.distanceTo(pp);
+      return d > 65 && d < 150 && !this.mechs.some((m) => m.alive && m.position.distanceTo(p) < 8);
+    });
+    let pos: THREE.Vector3;
+    if (pts.length) pos = pts[Math.floor(Math.random() * pts.length)].clone();
+    else {
+      let best = -1;
+      pos = this.arena.enemySpawns[0].pos.clone();
+      for (const s of this.arena.enemySpawns) { const d = s.pos.distanceTo(pp); if (d > best) { best = d; pos = s.pos.clone(); } }
+    }
+    pos.y = 0;
+    return { pos, heading: Math.atan2(pp.x - pos.x, pp.z - pos.z) };
+  }
+
+  private swarmSpawn(arch: ArchetypeId, alpha: boolean): void {
+    const at = this.swarmSpawnPoint();
+    const m = this.spawnEnemy(arch, 0, false, at, alpha ? {
+      power: 2.2,
+      champion: { name: `Alpha ${ARCHETYPES[arch].label}`, paint: { primary: '#2a0d12', secondary: '#ff3d6e', glow: '#ff2050' }, dmg: 1.25 },
+    } : undefined);
+    if (alpha) this.markers.get(m.id)?.classList.add('champion');
+    // drop-in flare so arrivals read even at range
+    this.effects.explosion(at.pos.clone().setY(1.5), 0.7);
+    audio.play('dash', at.pos, 0.5);
+  }
+
+  private startWave(n: number): void {
+    const S = this.swarm!;
+    // clear the last wave's wrecks before the next one lands
+    for (const m of this.mechs.filter((x) => x.team === 1 && !x.alive)) this.removeMech(m);
+    S.wave = n;
+    S.state = 'fight';
+    S.spec = waveSpec(n);
+    S.total = S.spec.enemies.length;
+    const list = [...S.spec.enemies];
+    const alpha = S.spec.elite ? list.pop()! : null;
+    list.forEach((arch, i) => {
+      if (i < S.spec.maxActive) this.swarmSpawn(arch, false);
+      else this.reserve.push(() => this.swarmSpawn(arch, false));
+    });
+    if (alpha) this.reserve.unshift(() => { this.swarmSpawn(alpha, true); this.pushMessage(`ALPHA INBOUND: ${ARCHETYPES[alpha].label}`, 'warn'); });
+    if (alpha && this.reserve.length) this.reserveTimer = 3;
+    this.pushMessage(`WAVE ${n}${S.spec.elite ? ' · ALPHA WAVE' : ''}: ${S.total} hostiles`, 'warn');
+    audio.play('lock');
+  }
+
+  private swarmDestroyed(target: Mech): void {
+    const S = this.swarm!;
+    if (target === this.player) {
+      this.pushMessage(`FRAME LOST ON WAVE ${S.wave}`, 'warn');
+      this.endBattle(false);
+      return;
+    }
+    if (this.player.lockTarget === target) this.player.lockTarget = null;
+    S.kills++;
+    const arch = this.archOf.get(target);
+    const alpha = target.callsign.startsWith('Alpha ');
+    const pay = Math.round(110 * (ARCHETYPES[arch ?? 'scout']?.threat ?? 1) * (1 + 0.1 * (S.wave - 1)) * (alpha ? 3 : 1));
+    S.killCredits += pay;
+    const drop = rollDrop(S.hooks.materials, S.wave, alpha);
+    const bits: string[] = [];
+    for (const [k, n] of Object.entries(drop)) {
+      S.mats[k as MaterialId] = (S.mats[k as MaterialId] ?? 0) + (n ?? 0);
+      bits.push(`+${n} ${MATERIALS[k as MaterialId].name}`);
+    }
+    if (bits.length) S.hooks.loot(drop);
+    this.pushMessage(`${target.callsign} destroyed · +₵${pay}${bits.length ? ' · ' + bits.join(', ') : ''}`, 'kill');
+    const left = this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length;
+    if (this.reserve.length) this.reserveTimer = Math.max(this.reserveTimer, 1.5);
+    if (left > 0) return;
+    // wave cleared: bonus, a breather and a patch-up
+    const bonus = 150 * S.wave + (S.spec.elite ? 600 : 0);
+    S.waveBonus += bonus;
+    S.state = 'break';
+    S.breakT = SWARM_BREAK;
+    const p = this.player;
+    p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * 0.3);
+    p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * 0.3);
+    if (S.spec.elite) S.kits++;
+    if (S.wave > S.hooks.best) S.hooks.best = S.wave;
+    this.pushMessage(`WAVE ${S.wave} CLEARED · +₵${bonus}${S.spec.elite ? ' · +1 repair kit' : ''} · frame patched 30%`, 'good');
+    audio.play('ui');
+  }
+
+  /** Swarm Rush: end the run now and keep what you earned. */
+  endSwarm(): void {
+    if (!this.swarm || this.phase === 'victory' || this.phase === 'defeat') return;
+    this.paused = false;
+    this.endBattle(false);
+    this.endTimer = 0.2;
+  }
+
+  private swarmHud(): SwarmHud | null {
+    const S = this.swarm;
+    if (!S) return null;
+    return {
+      wave: S.wave, state: S.state, breakT: Math.max(0, S.breakT),
+      left: this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length, total: S.total,
+      elite: S.spec.elite, kits: S.kits, credits: S.killCredits + S.waveBonus, best: S.hooks.best, mats: S.mats,
+    };
+  }
+
   /** Debug/test hook: exposes internals for automated testing. */
   debug() {
-    return { player: this.player, mechs: this.mechs, ais: this.ais, phase: this.phase, time: this.time, exp: this.exp, arena: this.arena };
+    return { player: this.player, mechs: this.mechs, ais: this.ais, phase: this.phase, time: this.time, exp: this.exp, arena: this.arena, swarm: this.swarm };
   }
 
   dispose(): void {

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { ARENA_NAMES, MODIFIER_INFO, type MissionDef } from '../data/missions';
 import { ARCHETYPES } from '../data/archetypes';
-import { REFRESH_COST } from '../data/contracts';
+import { REFRESH_COST, STAR_INFO, starsOf } from '../data/contracts';
+
+const Stars = ({ n }: { n: number }) => <span className={`stars s${n}`} aria-label={`${n} of 5 stars`}>{'★'.repeat(n)}<i>{'★'.repeat(5 - n)}</i></span>;
 import { computeMechStats } from '../mech/stats';
 import { battleLoadout, type Profile } from '../save/storage';
 import { MenuBackdrop } from './MenuBackdrop';
@@ -33,7 +35,7 @@ export function BountiesScreen({ profile, onDeploy, onRefresh, onBack }: Props) 
           {profile.contracts.map((m) => (
             <button key={m.id} className={`xp-region ${cur?.id === m.id ? 'sel' : ''}`} onClick={() => { click(); setSelId(m.id); }}>
               <span className="xp-num">₵</span>
-              <span className="xp-name">{m.name.replace('Bounty: ', '')}<small>{ARENA_NAMES[m.arena]}{m.modifier ? ` · ${MODIFIER_INFO[m.modifier].label}` : ''}</small></span>
+              <span className="xp-name">{m.name.replace('Bounty: ', '')} <Stars n={starsOf(m)} /><small>{ARENA_NAMES[m.arena]}{m.modifier ? ` · ${MODIFIER_INFO[m.modifier].label}` : ''}</small></span>
               <span className="xp-state mono">{(m.reward / 1000).toFixed(1)}k</span>
             </button>
           ))}
@@ -44,12 +46,14 @@ export function BountiesScreen({ profile, onDeploy, onRefresh, onBack }: Props) 
           <div className="xp-detail">
             <div className="xp-num big">{ARENA_NAMES[cur.arena].toUpperCase()}</div>
             <h3>{cur.name.replace('Bounty: ', '')}</h3>
+            <div className="bounty-stars"><Stars n={starsOf(cur)} /> <b>{STAR_INFO[starsOf(cur)].label}</b> <small>{STAR_INFO[starsOf(cur)].text}</small></div>
             <p>{cur.briefing}</p>
             {cur.modifier && <div className="xp-resume"><b>{MODIFIER_INFO[cur.modifier].label}</b> {MODIFIER_INFO[cur.modifier].text}</div>}
             <div className="xp-facts">
-              {cur.enemies.map((e, i) => (
-                <div key={i}><span>TARGET</span><b>{ARCHETYPES[e].label}</b><small>{ARCHETYPES[e].description}</small></div>
-              ))}
+              {Array.from(new Set(cur.enemies)).map((e) => {
+                const n = cur.enemies.filter((x) => x === e).length;
+                return <div key={e}><span>TARGET</span><b>{ARCHETYPES[e].label}{n > 1 ? ` ×${n}` : ''}</b>{cur.enemies.length <= 3 && <small>{ARCHETYPES[e].description}</small>}</div>;
+              })}
               <div><span>PAY</span><b className="mono">₵ {cur.reward.toLocaleString()}</b><small>+ kill and performance bonuses</small></div>
             </div>
             {cur.tips.filter(Boolean).length > 0 && <ul className="xp-tips">{cur.tips.filter(Boolean).map((t, k) => <li key={k}>{t}</li>)}</ul>}

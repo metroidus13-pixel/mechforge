@@ -31,10 +31,14 @@ export interface MissionDef {
   /** Set on generated bounty contracts. */
   modifier?: ContractModifier;
   contract?: boolean;
+  /** Bounty difficulty, 1 to 5 stars. */
+  stars?: number;
   /** Boss operation: a unique giant frame with special attacks and a rare reward. */
   boss?: boolean;
   /** Souls-like expedition run (linear level, beacons, scrap) instead of a single fight. */
   expedition?: boolean;
+  /** Swarm Rush: endless waves on one arena. */
+  swarm?: boolean;
   /** Which expedition region (see expedition/regions.ts). */
   region?: string;
   /** At most this many enemies fight at once; the rest wait in reserve and arrive one at a time as enemies go down. */
