@@ -244,9 +244,60 @@ export function paintMaterial(color: string, metalness = 0.55, roughness = 0.5):
         clearcoat: 0.2, clearcoatRoughness: 0.5,
       })
       : new THREE.MeshStandardMaterial({ color, metalness, roughness, map: panelColor(), roughnessMap: panelRoughness() }));
+    if (ultra) weatherPaint(m);
     paintCache.set(key, m);
   }
   return m;
+}
+
+/**
+ * Medium and up: weathering on painted armour, computed in the shader so it follows every part's real shape.
+ * - edge wear: where the surface normal bends sharply (bevels, plate rims), paint is chipped to bright bare metal;
+ * - grime: dirt and soot creeping up from the feet, broken up by noise;
+ * - streaks: faint vertical rain/oil streaks on side faces.
+ */
+function weatherPaint(m: THREE.MeshStandardMaterial): void {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWxPos;\nvarying vec3 vWxNor;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+  {
+    vec4 wp = vec4(transformed, 1.0);
+    #ifdef USE_INSTANCING
+      wp = instanceMatrix * wp;
+    #endif
+    vWxPos = (modelMatrix * wp).xyz;
+    vWxNor = normalize(mat3(modelMatrix) * objectNormal);
+  }`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vWxPos;
+varying vec3 vWxNor;
+float wxHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float wxNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(wxHash(i), wxHash(i + vec3(1,0,0)), f.x), mix(wxHash(i + vec3(0,1,0)), wxHash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(wxHash(i + vec3(0,0,1)), wxHash(i + vec3(1,0,1)), f.x), mix(wxHash(i + vec3(0,1,1)), wxHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float wxEdge = 0.0;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  {
+    vec3 wn = normalize(vWxNor);
+    float curv = clamp(length(fwidth(wn)) / max(length(fwidth(vWxPos)), 1e-4) * 0.09, 0.0, 1.0);
+    float chip = smoothstep(0.35, 0.75, wxNoise(vWxPos * 9.0)) ;
+    wxEdge = smoothstep(0.25, 0.7, curv) * (0.35 + 0.65 * chip);
+    float n = wxNoise(vWxPos * 1.7) * 0.6 + wxNoise(vWxPos * 5.3) * 0.4;
+    float grime = (1.0 - smoothstep(0.2, 2.6 + n * 1.6, vWxPos.y)) * 0.55;
+    float streak = smoothstep(0.62, 0.9, wxNoise(vec3(vWxPos.x * 6.0, vWxPos.y * 0.35, vWxPos.z * 6.0))) * (1.0 - abs(wn.y)) * 0.22;
+    diffuseColor.rgb *= 1.0 - grime * (0.6 + 0.4 * n) - streak;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.57), wxEdge * 0.55);
+  }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = mix(roughnessFactor, 0.32, wxEdge * 0.8);`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+  metalnessFactor = mix(metalnessFactor, 0.95, wxEdge * 0.8);`);
+  };
+  m.customProgramCacheKey = () => 'weatherPaint';
 }
 
 const glowCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -304,6 +355,12 @@ export function mats(): Mats {
     hazard: markShared(new THREE.MeshStandardMaterial({ map: hazardTexture(), metalness: 0.3, roughness: 0.6 })),
     glass: markShared(new THREE.MeshStandardMaterial({ color: '#0a0f14', metalness: 0.9, roughness: 0.08 })),
   };
+  if (ultra) {
+    // Medium and up: worn edges and grime on the bare metal parts too; slightly lighter gunmetal so weapons read in shade
+    m.gunmetal.color.set('#3d4246'); m.gunmetal.roughnessMap = panelRoughness();
+    m.barrel.color.set('#26292c'); m.barrel.roughnessMap = panelRoughness();
+    for (const k of ['darkMetal', 'frame', 'gunmetal', 'barrel'] as const) weatherPaint(m[k]);
+  }
   if (ultra) _matsByTier.u = m; else _matsByTier.n = m;
   return m;
 }

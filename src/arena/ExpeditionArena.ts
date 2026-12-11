@@ -228,6 +228,48 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
     }
   }
 
+  // ── Medium and up: ground scatter (rubble at the cliff feet, pebbles and scrap across the floors) ──
+  // own rng per region so the colliding layout never depends on the graphics tier (co-op players may differ)
+  if (isUltra()) {
+    const pebble = new THREE.DodecahedronGeometry(1, 0);
+    const scrap = new THREE.BoxGeometry(1, 0.08, 0.6);
+    disposables.push(pebble, scrap);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
+    for (const o of R) {
+      const rr = rng(911 + o.p.index * 131);
+      const b = o.p.bounds;
+      const rocks: THREE.Matrix4[] = [], scraps: THREE.Matrix4[] = [];
+      const tries = Math.min(5200, Math.round(((b.x1 - b.x0) * (b.z1 - b.z0)) / 55));
+      for (let i = 0; i < tries; i++) {
+        const x = b.x0 + rr() * (b.x1 - b.x0), z = b.z0 + rr() * (b.z1 - b.z0);
+        if (!worldWalkable(x, z, 0)) continue;
+        let nearWall = false;
+        for (let k = 0; k < 4 && !nearWall; k++) { const a = k * Math.PI / 2; nearWall = !worldWalkable(x + Math.cos(a) * 7, z + Math.sin(a) * 7, 0); }
+        if (!nearWall && rr() < 0.72) continue;
+        if (regionAt(x, z) !== o.p) continue;
+        const big = nearWall && rr() < 0.35;
+        const sz = big ? 0.9 + rr() * 1.6 : 0.15 + rr() * 0.5;
+        const isScrap = !big && o.T.rock.style !== 'strata' && rr() < 0.25;
+        e.set(rr() * 3, rr() * 6.3, rr() * 3);
+        if (isScrap) e.set((rr() - 0.5) * 0.4, rr() * 6.3, (rr() - 0.5) * 0.4);
+        q.setFromEuler(e);
+        ps.set(x - o.p.ox, isScrap ? 0.05 : sz * 0.35, z - o.p.oz);
+        sc.set(sz * (isScrap ? 2.2 : 1), sz * (isScrap ? 1 : 0.6 + rr() * 0.3), sz * (isScrap ? 2.2 : 1));
+        (isScrap ? scraps : rocks).push(m4.compose(ps, q, sc).clone());
+      }
+      const put = (geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[]) => {
+        if (!list.length) return;
+        const im = new THREE.InstancedMesh(geo, mat, list.length);
+        list.forEach((mm, i) => im.setMatrixAt(i, mm));
+        im.castShadow = true; im.receiveShadow = true;
+        im.computeBoundingSphere();
+        o.g.add(im);
+      };
+      put(pebble, o.rockMat, rocks);
+      put(scrap, o.coverMat, scraps);
+    }
+  }
+
   // ── per-region content: seams, cover, boss floor rim, dressing, skyline, atmosphere ──
   const envs: Env[] = [];
   const allCover = [...PLACED.flatMap((p) => p.region.cover.map((c) => ({ ...c, x: c.x + p.ox, z: c.z + p.oz }))), ...LINKS.flatMap((l) => l.cover)];

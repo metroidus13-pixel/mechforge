@@ -136,6 +136,7 @@ export function skyDome(top = '#3f5468', midC = '#b9a690', bottomC = '#4a443d', 
   const m = new THREE.Mesh(geo, mat);
   m.renderOrder = -10;
   m.userData.dynamic = true;
+  m.userData.skyDome = true;
   return m;
 }
 

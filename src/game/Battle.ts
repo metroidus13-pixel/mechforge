@@ -158,6 +158,10 @@ export class Battle {
       ao: T.ao,
       msaa: T.msaa,
       grade: T.grade,
+      shafts: T.shafts,
+      sharpen: T.sharpen,
+      lens: T.lens,
+      skyEnv: T.skyEnv,
     });
     const canvas = this.renderer.renderer.domElement;
     this.input = new Input(canvas);
@@ -187,6 +191,13 @@ export class Battle {
       else if (shooter === this.player) { jamMsgT = now; this.pushMessage(`${target.callsign} ECM jammed your missile`, 'warn'); }
     };
     this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality);
+    if (T.shadowMap >= 4096) {
+      // Ultra: a tighter sun shadow box around the player for crisp contact shadows
+      const sc = this.arena.sun.shadow.camera;
+      sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55;
+      sc.updateProjectionMatrix();
+      this.arena.sun.shadow.normalBias = 0.3;
+    }
     this.rig = new CameraRig(this.renderer.camera);
 
     const self = this;
@@ -876,9 +887,13 @@ export class Battle {
       this.rig.update(dt, this.player, this.physics, 0);
       this.publishHud(false);
     }
+    this.renderer.updateSun(this.arena?.sun);
+    if ((this.skyEnvT -= 1) <= 0) { this.skyEnvT = 30; this.renderer.updateSkyEnvironment((this.scene3?.fog as THREE.Fog | null)?.color ?? '#3a3530'); }
     this.renderer.render();
     this.input.endFrame();
   };
+  private skyEnvT = 0;
+  private get scene3(): THREE.Scene | undefined { return this.renderer?.scene; }
 
   private step(dt: number): void {
     const ctx = this.ctx;

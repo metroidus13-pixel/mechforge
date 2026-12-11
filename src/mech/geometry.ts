@@ -7,10 +7,13 @@ import { isUltra } from '../engine/gfxTier';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
+/** Medium and up: rounder cylinders and spheres (6-sided shapes such as hex prisms are kept). */
+function hiSeg(seg: number): number { return isUltra() && seg >= 8 ? Math.min(48, Math.round(seg * 1.75)) : seg; }
+
 export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
   const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
   // Ultra: smoother bevels and world-scaled panel UVs; otherwise the original lighter box
-  if (isUltra()) return cachedGeo(`rboxU:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => worldUV(new RoundedBoxGeometry(w, h, d, 3, rr)));
+  if (isUltra()) return cachedGeo(`rboxU:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => worldUV(new RoundedBoxGeometry(w, h, d, 4, Math.max(rr, Math.min(0.045, w / 4, h / 4, d / 4)))));
   return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => new RoundedBoxGeometry(w, h, d, 2, rr));
 }
 
@@ -38,7 +41,7 @@ export function worldUV(g: THREE.BufferGeometry, k = 0.35): THREE.BufferGeometry
  * `taper` shrinks the top edge (0..0.5) to make sloped plates.
  */
 export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0): THREE.BufferGeometry {
-  return cachedGeo(`plate:${r3(w)}:${r3(h)}:${r3(d)}:${r3(chamfer)}:${r3(taper)}`, () => {
+  return cachedGeo(`plate${isUltra() ? 'U' : ''}:${r3(w)}:${r3(h)}:${r3(d)}:${r3(chamfer)}:${r3(taper)}`, () => {
     const c = Math.min(chamfer, w / 3, h / 3);
     const hw = w / 2, hh = h / 2, tw = hw * (1 - taper);
     const s = new THREE.Shape();
@@ -51,8 +54,9 @@ export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0
     s.lineTo(-tw, hh - c);
     s.lineTo(-hw, -hh + c);
     s.closePath();
-    const bev = Math.min(0.04, d / 4);
-    const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 1, curveSegments: 1 });
+    const hi = isUltra();
+    const bev = hi ? Math.min(0.06, d / 3.2) : Math.min(0.04, d / 4);
+    const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: hi ? 3 : 1, curveSegments: 1 });
     g.translate(0, 0, -(d - bev * 2) / 2);
     g.computeVertexNormals();
     // Planar UVs scaled to world size so panel textures stay consistent.
@@ -69,6 +73,7 @@ export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0
 
 /** Cylinder aligned to Z axis (barrels, pistons). */
 export function zcyl(rt: number, rb: number, len: number, seg = 16): THREE.BufferGeometry {
+  seg = hiSeg(seg);
   return cachedGeo(`zcyl:${r3(rt)}:${r3(rb)}:${r3(len)}:${seg}`, () => {
     const g = new THREE.CylinderGeometry(rt, rb, len, seg);
     g.rotateX(Math.PI / 2);
@@ -78,6 +83,7 @@ export function zcyl(rt: number, rb: number, len: number, seg = 16): THREE.Buffe
 
 /** Cylinder aligned to X axis (joint axles). */
 export function xcyl(r: number, len: number, seg = 16): THREE.BufferGeometry {
+  seg = hiSeg(seg);
   return cachedGeo(`xcyl:${r3(r)}:${r3(len)}:${seg}`, () => {
     const g = new THREE.CylinderGeometry(r, r, len, seg);
     g.rotateZ(Math.PI / 2);
@@ -86,15 +92,18 @@ export function xcyl(r: number, len: number, seg = 16): THREE.BufferGeometry {
 }
 
 export function ycyl(rt: number, rb: number, len: number, seg = 16): THREE.BufferGeometry {
+  seg = hiSeg(seg);
   return cachedGeo(`ycyl:${r3(rt)}:${r3(rb)}:${r3(len)}:${seg}`, () => new THREE.CylinderGeometry(rt, rb, len, seg));
 }
 
 export function sphere(r: number, seg = 16): THREE.BufferGeometry {
+  seg = hiSeg(seg);
   return cachedGeo(`sph:${r3(r)}:${seg}`, () => new THREE.SphereGeometry(r, seg, Math.max(8, seg / 2)));
 }
 
 export function torusZ(r: number, tube: number): THREE.BufferGeometry {
-  return cachedGeo(`torus:${r3(r)}:${r3(tube)}`, () => new THREE.TorusGeometry(r, tube, 8, 20));
+  const hi = isUltra();
+  return cachedGeo(`torus${hi ? 'U' : ''}:${r3(r)}:${r3(tube)}`, () => new THREE.TorusGeometry(r, tube, hi ? 12 : 8, hi ? 36 : 20));
 }
 
 export function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, cast = true): THREE.Mesh {

@@ -9,20 +9,63 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /** Final colour grade in display space: gentle contrast S-curve, saturation, warm/cool split and vignette. */
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, contrast: { value: 1.08 }, saturation: { value: 1.1 }, vignette: { value: 0.32 } },
+  uniforms: { tDiffuse: { value: null }, contrast: { value: 1.08 }, saturation: { value: 1.1 }, vignette: { value: 0.32 }, px: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, sharpen: { value: 0.0 }, ca: { value: 0.0 }, grain: { value: 0.0 }, time: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float contrast; uniform float saturation; uniform float vignette; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float contrast; uniform float saturation; uniform float vignette; uniform vec2 px; uniform float sharpen; uniform float ca; uniform float grain; uniform float time; varying vec2 vUv;
     void main(){
+      vec2 d = vUv - 0.5;
       vec4 c = texture2D(tDiffuse, vUv);
       vec3 col = c.rgb;
+      if (ca > 0.0) {
+        // lens chromatic aberration, growing towards the frame edges
+        vec2 o = d * dot(d, d) * ca;
+        col.r = texture2D(tDiffuse, vUv + o).r;
+        col.b = texture2D(tDiffuse, vUv - o).b;
+      }
+      if (sharpen > 0.0) {
+        // contrast-adaptive sharpen: crisper textures and panel lines after anti-aliasing
+        vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, so = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
+        vec3 e = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, w = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
+        vec3 mn = min(col, min(min(n, so), min(e, w))), mx = max(col, max(max(n, so), max(e, w)));
+        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+        vec3 wgt = -amp * sharpen * 0.2;
+        col = clamp((col + (n + so + e + w) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+      }
       col = (col - 0.5) * contrast + 0.5;
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, saturation);
       // cool shadows, warm highlights
       col += mix(vec3(-0.012, 0.0, 0.018), vec3(0.018, 0.008, -0.012), smoothstep(0.2, 0.8, l));
-      vec2 d = vUv - 0.5;
       col *= 1.0 - vignette * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+      if (grain > 0.0) {
+        float g = fract(sin(dot(vUv * 1000.0 + time * 37.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        col += g * grain * (1.0 - l * 0.6);
+      }
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+    }`,
+};
+
+/** Screen-space sun shafts: march from each pixel towards the sun, gathering bright (unoccluded) sky. Linear HDR, before output. */
+const ShaftShader = {
+  uniforms: { tDiffuse: { value: null }, sunUv: { value: new THREE.Vector2(0.5, 0.5) }, strength: { value: 0.0 }, tint: { value: new THREE.Color(1, 0.85, 0.65) }, aspect: { value: 1.78 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 sunUv; uniform float strength; uniform vec3 tint; uniform float aspect; varying vec2 vUv;
+    void main(){
+      vec4 base = texture2D(tDiffuse, vUv);
+      if (strength <= 0.001) { gl_FragColor = base; return; }
+      vec2 delta = (vUv - sunUv) * (0.92 / 32.0);
+      vec2 uv = vUv;
+      float illum = 0.0, decay = 1.0;
+      for (int i = 0; i < 32; i++) {
+        uv -= delta;
+        vec3 sm = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).rgb;
+        illum += max(dot(sm, vec3(0.3, 0.59, 0.11)) - 0.9, 0.0) * decay;
+        decay *= 0.962;
+      }
+      vec2 r = (vUv - sunUv) * vec2(aspect, 1.0);
+      float falloff = 1.0 / (1.0 + dot(r, r) * 3.0);
+      base.rgb += tint * (illum / 32.0) * strength * falloff;
+      gl_FragColor = base;
     }`,
 };
 
@@ -38,6 +81,14 @@ export interface RenderOptions {
   softShadows: boolean;
   /** Ultra colour grade pass (contrast, saturation, vignette). */
   grade: boolean;
+  /** Sun shafts (High and up). */
+  shafts?: boolean;
+  /** Sharpen strength in the grade pass (0 = off). */
+  sharpen?: number;
+  /** Lens chromatic aberration and film grain (Ultra). */
+  lens?: boolean;
+  /** Build the image-based light from the arena's own sky (Medium and up). */
+  skyEnv?: boolean;
 }
 
 /** Owns the WebGL renderer, post-processing chain and resize handling. */
@@ -62,6 +113,11 @@ export class Renderer {
   private envRT: THREE.WebGLRenderTarget;
   private resizeObserver: ResizeObserver;
   private opts: RenderOptions;
+  private gradePass: ShaderPass | null = null;
+  private shaftPass: ShaderPass | null = null;
+  private skyEnvRT: THREE.WebGLRenderTarget | null = null;
+  private skyEnvKey: THREE.Object3D | null = null;
+  private time = 0;
 
   constructor(private container: HTMLElement, opts: Partial<RenderOptions> = {}) {
     this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, softShadows: false, grade: false, ...opts };
@@ -115,8 +171,14 @@ export class Renderer {
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.86);
     this.bloomPass.enabled = this.opts.bloom;
     this.composer.addPass(this.bloomPass);
+    if (this.opts.shafts) { this.shaftPass = new ShaderPass(ShaftShader); this.composer.addPass(this.shaftPass); }
     this.composer.addPass(new OutputPass());
-    if (this.opts.grade) this.composer.addPass(new ShaderPass(GradeShader));
+    if (this.opts.grade) {
+      this.gradePass = new ShaderPass(GradeShader);
+      this.gradePass.uniforms.sharpen.value = this.opts.sharpen ?? 0;
+      if (this.opts.lens) { this.gradePass.uniforms.ca.value = 0.005; this.gradePass.uniforms.grain.value = 0.03; }
+      this.composer.addPass(this.gradePass);
+    }
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -141,6 +203,70 @@ export class Renderer {
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.gradePass) this.gradePass.uniforms.px.value.set(1 / (w * this.renderer.getPixelRatio()), 1 / (h * this.renderer.getPixelRatio()));
+    if (this.shaftPass) this.shaftPass.uniforms.aspect.value = w / h;
+  }
+
+  private sunTmp = new THREE.Vector3();
+  /** Point the sun shafts at a directional light (call every frame before render). */
+  updateSun(sun: THREE.DirectionalLight | null | undefined): void {
+    if (!this.shaftPass) return;
+    const u = this.shaftPass.uniforms;
+    if (!sun || !sun.visible) { u.strength.value = 0; return; }
+    const v = this.sunTmp.copy(sun.position).sub(sun.target.position).normalize();
+    const facing = v.dot(this.camera.getWorldDirection(new THREE.Vector3()));
+    v.multiplyScalar(1000).add(this.camera.position).project(this.camera);
+    u.sunUv.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5);
+    const off = Math.max(Math.abs(v.x), Math.abs(v.y));
+    u.strength.value = facing > 0 ? 1.6 * Math.max(0, 1 - Math.max(0, off - 1) * 0.8) * Math.min(1, facing * 3) * Math.min(1.5, sun.intensity / 2) : 0;
+    (u.tint.value as THREE.Color).copy(sun.color);
+  }
+
+  /**
+   * Image-based lighting from the arena's own sky: reflections and ambient light pick up the sky colours,
+   * the horizon glow and the sun hot spot instead of a generic studio room. Rebuilt when the visible sky changes.
+   */
+  updateSkyEnvironment(groundColor: THREE.ColorRepresentation = '#3a3530'): void {
+    if (!this.opts.skyEnv) return;
+    let sky: THREE.Mesh | null = null;
+    this.scene.traverseVisible((o) => { if (!sky && o.userData.skyDome) sky = o as THREE.Mesh; });
+    if (!sky || sky === this.skyEnvKey) return;
+    this.skyEnvKey = sky;
+    const s = sky as THREE.Mesh;
+    const tmp = new THREE.Scene();
+    tmp.add(new THREE.Mesh(s.geometry, s.material));
+    // the sky alone is dimmer than the old studio light: add it a second time so overall exposure stays the same
+    const boost = (s.material as THREE.ShaderMaterial).clone();
+    boost.blending = THREE.AdditiveBlending; boost.depthTest = false; boost.transparent = true;
+    const again = new THREE.Mesh(s.geometry, boost);
+    again.renderOrder = 1;
+    tmp.add(again);
+    // dark skies (night, underground, storm) would leave almost no ambient light: add a soft fill so
+    // materials keep the brightness they had under the old studio light
+    const u = (s.material as THREE.ShaderMaterial).uniforms;
+    const avg = new THREE.Color().copy(u.top.value).add(u.mid.value).multiplyScalar(0.5);
+    const lum = avg.r * 0.2126 + avg.g * 0.7152 + avg.b * 0.0722;
+    let fill: THREE.Mesh | null = null;
+    if (lum < 0.35) {
+      const fc = new THREE.Color(u.mid.value).lerp(new THREE.Color(1, 1, 1), 0.55);
+      const fl = fc.r * 0.2126 + fc.g * 0.7152 + fc.b * 0.0722;
+      fc.multiplyScalar(((0.35 - lum) * 2) / Math.max(0.05, fl));
+      fill = new THREE.Mesh(new THREE.SphereGeometry(500, 16, 8), new THREE.MeshBasicMaterial({ color: fc, side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthTest: false }));
+      fill.renderOrder = 2;
+      tmp.add(fill);
+    }
+    const gc = new THREE.Color(groundColor).multiplyScalar(1.6);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(800, 24), new THREE.MeshBasicMaterial({ color: gc, side: THREE.DoubleSide }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -40;
+    tmp.add(ground);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const rt = pmrem.fromScene(tmp, 0.02, 1, 1200);
+    pmrem.dispose();
+    ground.geometry.dispose(); (ground.material as THREE.Material).dispose(); boost.dispose(); if (fill) { fill.geometry.dispose(); (fill.material as THREE.Material).dispose(); }
+    this.skyEnvRT?.dispose();
+    this.skyEnvRT = rt;
+    this.scene.environment = rt.texture;
   }
 
   get shadowMapSize(): number {
@@ -152,6 +278,7 @@ export class Renderer {
   }
 
   render(): void {
+    if (this.gradePass) this.gradePass.uniforms.time.value = (this.time = (this.time + 0.016) % 100);
     this.composer.render();
   }
 
@@ -165,6 +292,7 @@ export class Renderer {
       else if (mat && !mat.userData.shared) mat.dispose();
     });
     this.envRT.dispose();
+    this.skyEnvRT?.dispose();
     this.aoPass?.dispose();
     this.composer.dispose();
     this.renderer.dispose();

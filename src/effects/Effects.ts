@@ -1,7 +1,147 @@
 import * as THREE from 'three';
 import { canvasTexture, softParticleTexture } from '../engine/materials';
+import { isUltra } from '../engine/gfxTier';
 
 /* ───────────────────────── GPU point particles ───────────────────────── */
+
+/* Medium and up: puffs from a 2x2 atlas of noisy cloud shapes, each sprite rotating with its own spin,
+   and smoke lit from above (bright crowns, dark undersides) so plumes read as volumes. */
+const VERT_HQ = /* glsl */ `
+attribute float aSize;
+attribute float aAlpha;
+attribute vec3 aColor;
+attribute float aSeed;
+varying float vAlpha;
+varying vec3 vColor;
+varying float vSeed;
+varying float vRot;
+uniform float uScale;
+uniform float uTime;
+void main() {
+  vColor = aColor;
+  vSeed = aSeed;
+  vRot = aSeed * 6.2831 + uTime * (fract(aSeed * 7.31) - 0.5) * 1.6;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  float dist = -mv.z;
+  vAlpha = aAlpha * smoothstep(1.5, 7.0, dist) * mix(0.3, 1.0, smoothstep(aSize * 1.2, aSize * 4.0, dist));
+  gl_PointSize = min(aSize * uScale / max(0.1, dist), uScale * 0.2);
+  gl_Position = projectionMatrix * mv;
+}`;
+const FRAG_HQ = /* glsl */ `
+uniform sampler2D uTex;
+uniform float uLit;
+uniform float uBoost;
+varying float vAlpha;
+varying vec3 vColor;
+varying float vSeed;
+varying float vRot;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float cs = cos(vRot), sn = sin(vRot);
+  c = mat2(cs, -sn, sn, cs) * c;
+  if (abs(c.x) > 0.5 || abs(c.y) > 0.5) discard;
+  float idx = floor(vSeed * 3.999);
+  vec2 cell = vec2(mod(idx, 2.0), floor(idx / 2.0));
+  vec4 t = texture2D(uTex, (c + 0.5) * 0.5 + cell * 0.5);
+  float a = min(1.0, t.a * uBoost) * vAlpha;
+  if (a < 0.003) discard;
+  float lit = mix(1.0, mix(0.62, 1.3, 1.0 - gl_PointCoord.y), uLit);
+  gl_FragColor = vec4(vColor * t.rgb * lit, a);
+}`;
+
+/** Medium and up: chunks of rock and metal thrown out by explosions, tumbling and bouncing before they settle and shrink away. */
+class Debris {
+  readonly mesh: THREE.InstancedMesh;
+  private items: { alive: boolean; p: THREE.Vector3; v: THREE.Vector3; r: THREE.Euler; w: THREE.Vector3; s: number; life: number }[] = [];
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private sc = new THREE.Vector3();
+  private cursor = 0;
+  constructor(private cap: number) {
+    const geo = new THREE.DodecahedronGeometry(0.5, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: '#2c2723', roughness: 0.85, metalness: 0.25, flatShading: true });
+    this.mesh = new THREE.InstancedMesh(geo, mat, cap);
+    this.mesh.castShadow = true;
+    this.mesh.frustumCulled = false;
+    for (let i = 0; i < cap; i++) {
+      this.items.push({ alive: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 1, life: 0 });
+      this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
+    }
+  }
+  burst(pos: THREE.Vector3, radius: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const d = this.items[this.cursor];
+      this.cursor = (this.cursor + 1) % this.cap;
+      d.alive = true;
+      d.p.copy(pos);
+      d.p.y = Math.max(0.3, d.p.y);
+      const a = Math.random() * Math.PI * 2, up = 0.5 + Math.random();
+      const sp = radius * (2 + Math.random() * 4);
+      d.v.set(Math.cos(a) * sp, sp * up + 3, Math.sin(a) * sp);
+      d.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      d.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+      d.s = (0.12 + Math.random() * 0.3) * Math.min(2.2, 0.6 + radius * 0.35);
+      d.life = 3 + Math.random() * 2.5;
+    }
+  }
+  update(dt: number): void {
+    for (let i = 0; i < this.cap; i++) {
+      const d = this.items[i];
+      if (!d.alive) continue;
+      d.life -= dt;
+      if (d.life <= 0) { d.alive = false; this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); continue; }
+      d.v.y -= 22 * dt;
+      d.p.addScaledVector(d.v, dt);
+      if (d.p.y < d.s * 0.4) {
+        d.p.y = d.s * 0.4;
+        if (d.v.y < 0) d.v.y *= -0.32;
+        d.v.x *= 0.55; d.v.z *= 0.55; d.w.multiplyScalar(0.6);
+      }
+      d.r.x += d.w.x * dt; d.r.y += d.w.y * dt; d.r.z += d.w.z * dt;
+      const k = Math.min(1, d.life / 0.8) * d.s;
+      this.q.setFromEuler(d.r);
+      this.mesh.setMatrixAt(i, this.m.compose(d.p, this.q, this.sc.set(k, k * 0.7, k)));
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  dispose(): void { this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); this.mesh.removeFromParent(); }
+}
+
+let _puffAtlas: THREE.Texture | null = null;
+/** 2x2 atlas of soft, lumpy cloud puffs (white, alpha from layered noise blobs). */
+function puffAtlas(): THREE.Texture {
+  if (_puffAtlas) return _puffAtlas;
+  _puffAtlas = canvasTexture(256, (g, s) => {
+    const h = s / 2;
+    let seed = 7;
+    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let k = 0; k < 4; k++) {
+      const ox = (k % 2) * h, oy = Math.floor(k / 2) * h;
+      g.save();
+      g.beginPath(); g.rect(ox, oy, h, h); g.clip();
+      for (let i = 0; i < 34; i++) {
+        const a = r() * Math.PI * 2, d = r() * h * 0.26;
+        const x = ox + h / 2 + Math.cos(a) * d, y = oy + h / 2 + Math.sin(a) * d;
+        const rad = h * (0.12 + r() * 0.16);
+        const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+        const v = 200 + Math.floor(r() * 55);
+        gr.addColorStop(0, `rgba(${v},${v},${v},${0.22 + r() * 0.2})`);
+        gr.addColorStop(1, `rgba(${v},${v},${v},0)`);
+        g.fillStyle = gr;
+        g.fillRect(ox, oy, h, h);
+      }
+      // overall round falloff so the sprite edge never shows
+      g.globalCompositeOperation = 'destination-in';
+      const fo = g.createRadialGradient(ox + h / 2, oy + h / 2, h * 0.18, ox + h / 2, oy + h / 2, h * 0.5);
+      fo.addColorStop(0, 'rgba(255,255,255,1)');
+      fo.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = fo;
+      g.fillRect(ox, oy, h, h);
+      g.restore();
+    }
+  }, false);
+  return _puffAtlas;
+}
 
 const VERT = /* glsl */ `
 attribute float aSize;
@@ -52,6 +192,9 @@ class ParticleSystem {
   private col: Float32Array;
   private size: Float32Array;
   private alpha: Float32Array;
+  private seed: Float32Array;
+  private hq: boolean;
+  private time = 0;
   private geo: THREE.BufferGeometry;
   private cursor = 0;
   readonly material: THREE.ShaderMaterial;
@@ -61,16 +204,19 @@ class ParticleSystem {
     this.col = new Float32Array(cap * 3);
     this.size = new Float32Array(cap);
     this.alpha = new Float32Array(cap);
+    this.seed = new Float32Array(cap);
+    this.hq = isUltra();
     this.geo = new THREE.BufferGeometry();
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aColor', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('aSeed', new THREE.BufferAttribute(this.seed, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
     this.material = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      uniforms: { uTex: { value: softParticleTexture() }, uScale: { value: 400 } },
+      vertexShader: this.hq ? VERT_HQ : VERT,
+      fragmentShader: this.hq ? FRAG_HQ : FRAG,
+      uniforms: { uTex: { value: this.hq ? puffAtlas() : softParticleTexture() }, uScale: { value: 400 }, uTime: { value: 0 }, uLit: { value: additive ? 0 : 1 }, uBoost: { value: additive ? 1.5 : 2.2 } },
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -96,10 +242,13 @@ class ParticleSystem {
     q.r0 = c0.r; q.g0 = c0.g; q.b0 = c0.b;
     q.r1 = c1.r; q.g1 = c1.g; q.b1 = c1.b;
     q.a0 = alpha; q.grav = grav; q.drag = drag;
+    if (this.hq) { this.seed[(this.cursor + this.cap - 1) % this.cap] = Math.random(); (this.geo.attributes.aSeed as THREE.BufferAttribute).needsUpdate = true; }
   }
 
   update(dt: number, viewportH: number): void {
     this.material.uniforms.uScale.value = viewportH * 0.9;
+    this.time += dt;
+    this.material.uniforms.uTime.value = this.time;
     for (let i = 0; i < this.cap; i++) {
       const q = this.parts[i];
       if (!q.alive) { this.alpha[i] = 0; continue; }
@@ -152,6 +301,7 @@ export class Effects {
   private alpha: ParticleSystem;
   private lights: { light: THREE.PointLight; life: number; max: number; peak: number }[] = [];
   private timed: Timed[] = [];
+  private debris: Debris | null = null;
   private flashPool: THREE.Mesh[] = [];
   private ringPool: THREE.Mesh[] = [];
   private decalPool: THREE.Mesh[] = [];
@@ -169,6 +319,7 @@ export class Effects {
     this.add = new ParticleSystem(4000, true);
     this.alpha = new ParticleSystem(3000, false);
     scene.add(this.alpha.points, this.add.points);
+    if (isUltra()) { this.debris = new Debris(90); scene.add(this.debris.mesh); }
 
     for (let i = 0; i < 3; i++) {
       const l = new THREE.PointLight('#ffaa55', 0, 30, 2);
@@ -270,6 +421,10 @@ export class Effects {
       this.add.emit(pos, this.v, 0.08 + Math.random() * 0.06, size * 1.2, size * 0.2, FIRE0, this.tmpC, 1);
     }
     if (light) this.flashLight(pos, color, 6 * size, 0.07, 14);
+    if (this.debris && Math.random() < 0.35) {
+      this.v.copy(dir).multiplyScalar(2).add(this.rand(this.p, 0.4)); this.v.y += 0.6;
+      this.alpha.emit(pos, this.v, 0.7 + Math.random() * 0.4, size * 0.5, size * 2.2, SMOKE0, SMOKE1, 0.22, -0.2, 1.4);
+    }
   }
 
   sparks(pos: THREE.Vector3, normal: THREE.Vector3, count: number, color = '#ffb35a', speed = 14): void {
@@ -353,6 +508,35 @@ export class Effects {
       this.timed.push({ obj: ring, life: 0.45, max: 0.45, kind: 'ring', scale: s * 3 });
     }
     if (pos.y < 1.5) this.decal(pos, s * 1.6);
+    if (this.debris) {
+      // rolling fireball core and a dark billowing plume
+      for (let i = 0; i < (10 + s * 4) * near; i++) {
+        this.p.copy(pos).add(this.rand(this.v, s * 0.5));
+        this.v.copy(this.rand(this.v, s * 0.9)); this.v.y = Math.abs(this.v.y) + s * 0.8;
+        this.add.emit(this.p, this.v, 0.55 + Math.random() * 0.45, s * 2.0, s * 1.1, FIRE0, FIRE1, 0.42 * near, -1.2, 2.2);
+      }
+      this.tmpC.set('#3a3632'); this.tmpC2.set('#1d1c1b');
+      for (let i = 0; i < 6 + s * 2; i++) {
+        this.p.copy(pos).add(this.rand(this.v, s * 0.5)); this.p.y += s * 0.4;
+        this.v.copy(this.rand(this.v, s * 0.6)); this.v.y = Math.abs(this.v.y) + 2 + s * 0.6;
+        this.alpha.emit(this.p, this.v, 3 + Math.random() * 2.5, s * 1.4, s * 4.5, this.tmpC, this.tmpC2, 0.7, -0.15, 0.7);
+      }
+      // Medium and up: thrown debris, a dust skirt rolling out along the ground, and slow embers drifting up
+      this.debris.burst(pos, s, Math.round((4 + s * 2.5) * near));
+      if (pos.y < s + 1.5) {
+        for (let i = 0; i < 10 + s * 3; i++) {
+          const a = (i / (10 + s * 3)) * Math.PI * 2 + Math.random() * 0.3;
+          this.v.set(Math.cos(a) * s * 4.5, 0.4 + Math.random() * 0.8, Math.sin(a) * s * 4.5);
+          this.p.set(pos.x + Math.cos(a) * s * 0.6, 0.4, pos.z + Math.sin(a) * s * 0.6);
+          this.alpha.emit(this.p, this.v, 1.4 + Math.random() * 0.8, s * 1.2, s * 3.2, DUST0, DUST1, 0.45 * near, 0, 1.6);
+        }
+      }
+      this.tmpC.set('#ff8a3a');
+      for (let i = 0; i < 6 + s * 2; i++) {
+        this.v.set((Math.random() - 0.5) * 4, 2 + Math.random() * 4, (Math.random() - 0.5) * 4);
+        this.add.emit(pos, this.v, 2 + Math.random() * 1.5, 0.25, 0.08, this.tmpC, SPARK0, 0.9, -0.3, 0.6);
+      }
+    }
     const fl = this.flashPool.find((x) => !x.visible);
     if (fl) {
       fl.visible = true;
@@ -375,6 +559,7 @@ export class Effects {
   }
 
   update(dt: number, camera: THREE.Camera, viewportH: number): void {
+    this.debris?.update(dt);
     this.add.update(dt, viewportH);
     this.alpha.update(dt, viewportH);
     for (const l of this.lights) {
@@ -405,6 +590,7 @@ export class Effects {
   }
 
   dispose(): void {
+    this.debris?.dispose();
     this.add.dispose();
     this.alpha.dispose();
     for (const l of this.lights) l.light.removeFromParent();
