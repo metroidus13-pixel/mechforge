@@ -18,6 +18,7 @@ export const DUEL_PARTS: Record<string, Override> = {
   head_bulwark: { structure: 140, stats: { sensorRange: 260, lockTime: 1.8, accuracy: 1.02 }, duelNote: 'Toughest head' },
   head_raptor: { structure: 55, stats: { sensorRange: 300, lockTime: 1.05, accuracy: 0.86 }, duelNote: 'Quick lock and tight aim, fragile' },
   head_argus: { structure: 60, stats: { sensorRange: 420, lockTime: 0.7, accuracy: 1.05 }, duelNote: 'Fastest lock, loose aim' },
+  head_breakwater: { structure: 110, stats: { sensorRange: 300, lockTime: 1.3, accuracy: 0.98 }, duelNote: 'Tough helm' },
   head_vertex: { weight: 3, structure: 80, energyDraw: 3, stats: { sensorRange: 360, lockTime: 1.1, accuracy: 0.9 }, duelNote: 'Balanced, high draw' },
 
   // torsos: structure vs weight vs cooling vs twist
@@ -28,6 +29,7 @@ export const DUEL_PARTS: Record<string, Override> = {
   torso_halo: { structure: 390, stats: { twistLimit: 2.4, cooling: 10 }, duelNote: 'Light and cool' },
   torso_raptor: { structure: 410, stats: { twistLimit: 2.5, cooling: 8 }, duelNote: 'Wide twist' },
   torso_bastille: { structure: 610, stats: { twistLimit: 1.6, cooling: 7 }, duelNote: 'Heavy, tough' },
+  torso_breakwater: { structure: 620, stats: { twistLimit: 1.6, cooling: 8 }, duelNote: 'Heavy brawler' },
   torso_apex: { weight: 17, structure: 500, energyDraw: 3, stats: { twistLimit: 2.1, cooling: 10 }, duelNote: 'Mid-weight blend' },
 
   // arms: hardpoint size vs accuracy vs melee
@@ -35,6 +37,7 @@ export const DUEL_PARTS: Record<string, Override> = {
   arm_finch: { structure: 110, stats: { hardpoint: 1, accuracy: 0.76, meleeBonus: 0.7 }, duelNote: 'Light guns, sharpest aim' },
   arm_crusher: { stats: { hardpoint: 3, accuracy: 1.1, meleeBonus: 1.35 }, duelNote: 'Big guns' },
   arm_viper: { stats: { hardpoint: 2, accuracy: 0.86, meleeBonus: 1.05 }, duelNote: 'Accurate mid guns' },
+  arm_breakwater: { stats: { hardpoint: 3, accuracy: 1.1, meleeBonus: 1.5 }, duelNote: 'Big guns, heavy fists' },
   arm_vertex: { weight: 7, structure: 180, energyDraw: 1.5, stats: { hardpoint: 2, accuracy: 0.95, meleeBonus: 1.55 }, duelNote: 'Melee specialist' },
 
   // legs: speed vs carry weight vs structure vs mobility

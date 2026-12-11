@@ -39,6 +39,7 @@ export const PAINTS: { name: string; primary: string; secondary: string; glow: s
   { name: 'Crimson Guard', primary: '#7d2a24', secondary: '#1f1b1a', glow: '#ff4a2a' },
   { name: 'Midnight', primary: '#2a3140', secondary: '#121519', glow: '#7a6bff' },
   { name: 'Hazard Works', primary: '#c99a1c', secondary: '#24221e', glow: '#ff6a1a' },
+  { name: 'Harbor Steel', primary: '#46647d', secondary: '#1f262d', glow: '#4fd2ff' },
   { name: 'Gunmetal', primary: '#4a4f55', secondary: '#1c1e21', glow: '#3affb0' },
 ];
 

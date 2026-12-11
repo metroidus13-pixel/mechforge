@@ -52,6 +52,12 @@ export const PARTS: PartDef[] = [
     description: 'Endgame cut-gem sensor helm. Long sight, very fast lock and steady aim.',
     stats: { sensorRange: 500, lockTime: 0.6, accuracy: 0.8 },
   },
+  {
+    id: 'head_breakwater', category: 'head', name: 'BW-7 Breakwater Helm', maker: 'Tidewater Yards', tier: 5, price: 16500,
+    weight: 3.5, structure: 120, energyDraw: 2, style: 'breaker',
+    description: 'Low, heavily armoured helm set deep between the shoulders, with one wide visor. Tough, quick lock, steady aim.',
+    stats: { sensorRange: 380, lockTime: 0.9, accuracy: 0.9 },
+  },
 
 
   // ───────────── TORSOS ─────────────
@@ -108,6 +114,12 @@ export const PARTS: PartDef[] = [
     description: 'Endgame faceted core: a diamond hull inside an inverted pyramid shell. Strong, light for its armour, wide twist, best cooling.',
     stats: { twistLimit: 2.4, cooling: 14 },
   },
+  {
+    id: 'torso_breakwater', category: 'torso', name: 'BW-7 Breakwater Core', maker: 'Tidewater Yards', tier: 5, price: 27000,
+    weight: 21, structure: 700, energyDraw: 2.5, style: 'breaker',
+    description: 'Harbour-defence giant: a broad barrel chest around a spinning reactor turbine, with a high shoulder yoke. Huge structure and strong cooling.',
+    stats: { twistLimit: 1.8, cooling: 11 },
+  },
 
 
   // ───────────── ARMS ─────────────
@@ -140,6 +152,12 @@ export const PARTS: PartDef[] = [
     description: 'Endgame triangular-section arm. Mounts heavy weapons with near-light-arm accuracy; strong in melee.',
     stats: { hardpoint: 3, accuracy: 0.86, meleeBonus: 1.3 },
   },
+  {
+    id: 'arm_breakwater', category: 'arm', name: 'BW-7 Breakwater Arm', maker: 'Tidewater Yards', tier: 5, price: 17000,
+    weight: 9, structure: 260, energyDraw: 1, style: 'breaker',
+    description: 'Massive armoured arm with a charge-coil forearm housing. Heavy weapons, steady aim, crushing in melee.',
+    stats: { hardpoint: 3, accuracy: 0.95, meleeBonus: 1.5 },
+  },
 
 
   // ───────────── SHOULDERS ─────────────
@@ -166,6 +184,12 @@ export const PARTS: PartDef[] = [
     weight: 3.5, structure: 110, energyDraw: 0, style: 'dome',
     description: 'Domed pauldron ring. Medium hardpoint with extra structure.',
     stats: { hardpoint: 2 },
+  },
+  {
+    id: 'sh_breakwater', category: 'shoulder', name: 'BW-7 Breakwater Pauldron', maker: 'Tidewater Yards', tier: 5, price: 8000,
+    weight: 5.5, structure: 180, energyDraw: 0.5, style: 'breaker',
+    description: 'Tiered harbour-wall pauldron with a running light. Carries heavy artillery.',
+    stats: { hardpoint: 3 },
   },
 
   // ───────────── LEGS ─────────────
