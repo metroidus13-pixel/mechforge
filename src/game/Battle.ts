@@ -9,7 +9,7 @@ import { Effects } from '../effects/Effects';
 import { ProjectileSystem } from '../weapons/ProjectileSystem';
 import { buildArena, type Arena } from '../arena';
 import { DIFFICULTY } from '../data/difficulty';
-import { ARCHETYPES, type ArchetypeId } from '../data/archetypes';
+import { ARCHETYPES, type ArchetypeId, type BossAbility } from '../data/archetypes';
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { fireGroup } from '../mech/stats';
@@ -21,7 +21,8 @@ import { PlayerController } from './PlayerController';
 import { PROVOKE_TIME, AIController } from '../ai/AIController';
 import { worldWalkable } from '../expedition/world';
 import { ScenePlayer, type SceneDef } from './Scene';
-import { BossController } from '../ai/BossController';
+import { BossController, PVP_MANUAL, PVP_CD } from '../ai/BossController';
+import { pvpInfo, pvpScale, tunePvpBoss, ABILITY_NAMES } from '../net/bossvs';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
 import { STAR_ENEMY } from '../data/contracts';
@@ -214,7 +215,8 @@ export class Battle {
         const sp = onlineSpawn(this.arena, online.mode, online.players, pl.slot);
         const ally = !!MODES[online.mode].teams && !!me && pl.team === me.team;
         const lo = onlineFrame(online.mode, pl);
-        const m = new Mech(this.nextId++, ally ? 0 : 1, lo, pl.name || 'Pilot', false, this.physics, sp.pos, sp.heading);
+        const bossvs = online.mode === 'bossvs';
+        const m = new Mech(this.nextId++, ally ? 0 : 1, lo, pl.name || 'Pilot', false, this.physics, sp.pos, sp.heading, bossvs ? pvpScale(pl.boss) : 1);
         m.remote = true;
         m.netPos.copy(sp.pos);
         m.netHeading = sp.heading;
@@ -222,10 +224,12 @@ export class Battle {
         cmd.aimPoint.copy(this.player.center);
         this.remotes.set(pl.slot, { slot: pl.slot, name: pl.name, mech: m, cmd, engaged: false, dead: false, ally, team: pl.team });
         this.addMech(m);
+        if (bossvs) this.makePvpBoss(m, pl.boss);
         if (ally) { this.addMarker(m); this.markers.get(m.id)?.classList.add('ally'); }
         m.model.onFootstep = () => audio.play(m.stats.totalWeight > 75 ? 'heavyStep' : 'step', m.position, 0.6);
       }
       this.unsubNet = online.net.onMessage((m) => this.onNet(m));
+      if (online.mode === 'bossvs') this.makePvpBoss(this.player, me?.boss ?? '');
     }
 
     // enemies (missions with maxActive keep the rest in reserve until one goes down)
@@ -341,7 +345,9 @@ export class Battle {
   }
 
   private makePlayer(pos: THREE.Vector3, heading: number): void {
-    this.player = new Mech(0, 0, this.loadout, this.loadout.name || 'Player', true, this.physics, pos, heading);
+    const on = this.opts.online;
+    const bossId = on && on.mode === 'bossvs' ? on.players.find((p) => p.slot === on.slot)?.boss ?? '' : '';
+    this.player = new Mech(0, 0, this.loadout, this.loadout.name || 'Player', true, this.physics, pos, heading, bossId ? pvpScale(bossId) : 1);
     this.addMech(this.player);
     this.player.model.onFootstep = () => {
       const heavy = this.player.stats.totalWeight > 75;
@@ -677,6 +683,14 @@ export class Battle {
       case 'engaged':
         if (r) r.engaged = true;
         break;
+      case 'ability': {
+        const c = r && this.pvpBoss.get(r.mech);
+        if (c && r.mech.alive) {
+          c.cast(m.id as BossAbility, new THREE.Vector3(m.x, m.y, m.z), this.ctx, true);
+          this.pushMessage(`${r.name}: ${ABILITY_NAMES[m.id as BossAbility] ?? m.id}!`, 'warn');
+        }
+        break;
+      }
       case 'dead':
         if (!r || r.dead) return;
         r.dead = true;
@@ -746,6 +760,29 @@ export class Battle {
     }
     this.pushMessage(this.outcome.victory ? (mode.teams ? 'YOUR TEAM WINS' : 'VICTORY') : mode.teams ? 'YOUR TEAM LOST' : 'DEFEATED', this.outcome.victory ? 'good' : 'warn');
     this.endBattle(this.outcome.victory);
+  }
+
+  /** Boss vs Boss: pilot-driven boss controllers, one per frame. */
+  private pvpBoss = new Map<Mech, BossController>();
+
+  private makePvpBoss(m: Mech, bossId: string): void {
+    tunePvpBoss(m);
+    const c = new BossController(m, pvpInfo(bossId), this.renderer.scene, (text) => this.pushMessage(text, 'info'));
+    PVP_MANUAL.add(c);
+    this.pvpBoss.set(m, c);
+  }
+
+  /** Keys 1 to 3 fire the pilot's boss abilities at the aim point. */
+  private pvpBossStep(dt: number, live: boolean): void {
+    for (const c of this.pvpBoss.values()) c.update(live ? dt : 0, this.ctx, null, false);
+    const mine = this.pvpBoss.get(this.player);
+    if (!mine || !live || !this.player.alive) return;
+    mine.kit.forEach((a, i) => {
+      if (!this.input.wasPressed(`Digit${i + 1}`)) return;
+      const aim = this.player.aimPoint.clone();
+      if (mine.cast(a, aim, this.ctx)) this.opts.online?.net.send({ t: 'ability', id: a, x: aim.x, y: aim.y, z: aim.z });
+      else this.pushMessage(`${ABILITY_NAMES[a]} is cooling down (${Math.ceil(mine.cooldown(a))} s)`, 'info');
+    });
   }
 
   /** Out of a team match while your teammate fights on: the camera follows them. */
@@ -850,6 +887,7 @@ export class Battle {
     }
 
     // online: drive the other pilots' puppets and stream our own state
+    if (this.pvpBoss.size) this.pvpBossStep(dt, combatLive);
     if (this.opts.online) {
       for (const r of this.remotes.values()) {
         if (!r.mech.alive) continue;
@@ -873,7 +911,7 @@ export class Battle {
       audio.musicTrack(this.swarm.spec.elite && this.swarm.state === 'fight' ? 'boss:swarm' : 'swarm');
       audio.musicCombat(this.swarm.state === 'fight');
     } else {
-      audio.musicTrack('arena');
+      audio.musicTrack(this.opts.online?.mode === 'bossvs' ? 'boss:anvil' : 'arena');
       audio.musicCombat(true);
     }
 
@@ -995,6 +1033,11 @@ export class Battle {
       fps: this.fps,
       expedition: this.exp ? this.exp.hud() : null,
       swarm: this.swarmHud(),
+      abilities: (() => {
+        const c = this.pvpBoss.get(this.player);
+        if (!c) return null;
+        return c.kit.map((a, i) => ({ key: i + 1, name: ABILITY_NAMES[a], cd: c.cooldown(a), max: PVP_CD[a], active: a === 'shield' && c.shielded }));
+      })(),
       scene: this.scene ? this.scene.hud() : null,
     });
   }

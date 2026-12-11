@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { PVP_BOSSES, pvpBoss, ABILITY_NAMES, ABILITY_TEXT } from '../net/bossvs';
+import { ARCHETYPES } from '../data/archetypes';
 import { cleanCode, MAX_PARTY, type PartyNet, type StartInfo } from '../net/PartyNet';
 import { MODES, MODE_ORDER, MODE_READY, type ModeId } from '../net/modes';
 import { ARENA_NAMES } from '../data/missions';
@@ -31,15 +33,17 @@ export function OnlineLobby({ net, profile, onStart, onProfile, onExit }: Props)
   const duel = useMemo(() => duelLoadout(profile), [profile]);
   const main = useMemo(() => battleLoadout(profile), [profile]);
   const mode = MODES[net.mode];
-  const mine: Loadout = mode.frame === 'main' ? main : duel;
+  const [bossPick, setBossPick] = useState(() => localStorage.getItem('mechforge.bossPick') ?? PVP_BOSSES[0].id);
+  const bossRef = useRef(bossPick);
+  const bossLoadout = useMemo(() => ARCHETYPES[pvpBoss(bossPick).id].loadout, [bossPick]);
+  const mine: Loadout = mode.frame === 'main' ? main : mode.frame === 'boss' ? bossLoadout : duel;
   const myIssues = useMemo(() => computeMechStats(mine).issues, [mine]);
   const me = net.roster.find((r) => r.slot === net.mySlot);
   const ready = !!me?.ready;
-  const boss = me?.boss ?? 'boss_goliath';
 
   // open our party code with the broker; what we tell the party is always our latest builds
   useEffect(() => {
-    net.open(() => ({ name: duel.name || 'Pilot', duel, main, boss: net.me_?.boss ?? 'boss_goliath' }));
+    net.open(() => ({ name: duel.name || 'Pilot', duel, main, boss: bossRef.current }));
     net.updatePilot();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duel, main]);
@@ -66,6 +70,8 @@ export function OnlineLobby({ net, profile, onStart, onProfile, onExit }: Props)
   }, [friend, tried, net, net.status, building, version]);
 
   const click = () => { audio.resume(); audio.play('ui'); };
+  const pickBoss = (id: string) => { click(); setBossPick(id); bossRef.current = id; localStorage.setItem('mechforge.bossPick', id); net.updatePilot(); };
+  const pb = pvpBoss(bossPick);
   const playable = MODE_READY[net.mode];
   const need = mode.players - net.roster.length;
   const teamsOk = !mode.teams || [0, 1].every((t) => net.roster.filter((r) => r.team === t).length === mode.players / 2);
@@ -96,9 +102,9 @@ export function OnlineLobby({ net, profile, onStart, onProfile, onExit }: Props)
       </header>
 
       <main className="duel-main">
-        <section className="panel duel-side">
+        <section className={`panel duel-side ${mode.frame === 'boss' ? 'boss-mode' : ''}`}>
           <div className="panel-head"><span>{mode.frame === 'main' ? 'YOUR EXPEDITION FRAME' : mode.frame === 'boss' ? 'YOUR BOSS' : 'YOUR DUEL FRAME'}</span>{ready && <span className="ready-tag">READY</span>}</div>
-          <div className="duel-name">{mode.frame === 'boss' ? boss : mine.name}</div>
+          <div className="duel-name">{mode.frame === 'boss' ? ARCHETYPES[pb.id].label : mine.name}</div>
           <div className="duel-preview"><MechPreview loadout={mine} /></div>
           {mode.frame === 'duel' && (
             <>
@@ -114,6 +120,19 @@ export function OnlineLobby({ net, profile, onStart, onProfile, onExit }: Props)
                   ))}
                 </div>
               )}
+            </>
+          )}
+          {mode.frame === 'boss' && (
+            <>
+              <div className="boss-kit">{pb.blurb}<br />{pb.kit.map((a, i) => <span key={a}><b>{i + 1} · {ABILITY_NAMES[a]}</b>: {ABILITY_TEXT[a]}<br /></span>)}</div>
+              <div className="boss-pick">
+                {PVP_BOSSES.map((b) => (
+                  <button key={b.id} className={b.id === bossPick ? 'on' : ''} onClick={() => pickBoss(b.id)}>
+                    <b>{ARCHETYPES[b.id].label}</b><small>{ARCHETYPES[b.id].boss?.title}</small>
+                  </button>
+                ))}
+              </div>
+              <div className="dim small-note">Every boss is tuned to the same structure and damage output for this mode. Abilities fire at your aim point with keys 1, 2 and 3.</div>
             </>
           )}
           {mode.frame === 'main' && <div className="dim small-note">Co-op uses your expedition frame with its refits and cores. Change it in the garage from the title screen.</div>}

@@ -70,6 +70,8 @@ export interface HudState {
   fps: number;
   expedition: ExpeditionHud | null;
   swarm: SwarmHud | null;
+  /** Boss vs Boss ability bar. */
+  abilities: { key: number; name: string; cd: number; max: number; active: boolean }[] | null;
   /** A cutscene is playing (letterbox and subtitles). */
   scene: SceneHud | null;
   boss: HudBoss | null;
@@ -85,7 +87,7 @@ export function initialHud(): HudState {
     phase: 'loading', countdown: 0, paused: false, started: false, locked: false, mechName: '',
     structure: 1, structureMax: 1, armor: 1, armorMax: 1, energy: 1, energyMax: 1, heat: 0, heatMax: 100,
     overheated: false, boosting: false, speed: 0, mobility: 'jump', airborne: false, weapons: [], target: null,
-    enemiesLeft: 0, enemiesTotal: 0, missionName: '', time: 0, messages: [], aimDistance: 0, fps: 0, expedition: null, swarm: null, scene: null, boss: null, babyMode: false, keyFire: false, lockOn: false,
+    enemiesLeft: 0, enemiesTotal: 0, missionName: '', time: 0, messages: [], aimDistance: 0, fps: 0, expedition: null, swarm: null, abilities: null, scene: null, boss: null, babyMode: false, keyFire: false, lockOn: false,
   };
 }
 

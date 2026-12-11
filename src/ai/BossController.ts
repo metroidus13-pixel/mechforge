@@ -18,6 +18,10 @@ interface Fx { obj: THREE.Object3D; t: number; life: number; grow?: boolean }
 const BARRAGE_TELEGRAPH = 2.2;
 const STOMP_WINDUP = 1.0;
 const STOMP_RADIUS_BASE = 13;
+/** Boss vs Boss cooldowns (seconds) when a pilot uses the abilities by hand. */
+/** Controllers driven by a pilot (Boss vs Boss). */
+export const PVP_MANUAL = new WeakSet<BossController>();
+export const PVP_CD: Record<BossAbility, number> = { barrage: 11, stomp: 7, shield: 20, blink: 5, lance: 8, lightning: 12, vortex: 15 };
 
 export type BossAnnounce = (text: string) => void;
 
@@ -75,6 +79,92 @@ export class BossController {
     return this.abilities.has(a);
   }
 
+  /** Boss vs Boss: the abilities on the pilot's keys, in key order. */
+  get kit(): BossAbility[] { return [...this.abilities]; }
+
+  /** Seconds until an ability can be used again (manual control). */
+  cooldown(a: BossAbility): number { return Math.max(0, this.cd[a]); }
+
+  /** Lightning in manual mode tracks whoever was nearest when it was called. */
+  private boltTarget: Mech | null = null;
+
+  /**
+   * Player-controlled boss: use an ability aimed at a point. `force` replays a cast that another pilot's
+   * game already made (no cooldown check). Returns false while it is cooling down.
+   */
+  cast(a: BossAbility, aim: THREE.Vector3, ctx: CombatContext, force = false): boolean {
+    const m = this.mech;
+    if (!m.alive || !this.abilities.has(a)) return false;
+    if (!force && this.cd[a] > 0) return false;
+    this.cd[a] = PVP_CD[a];
+    const ground = aim.clone().setY(0);
+    switch (a) {
+      case 'barrage':
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          const r = i === 0 ? 0 : 7 + (i % 2) * 5;
+          this.addStrike(ground.clone().add(new THREE.Vector3(Math.cos(ang) * r, 0, Math.sin(ang) * r)), 7, 150, BARRAGE_TELEGRAPH * 0.8 + i * 0.1);
+        }
+        audio.play('lock', m.center, 1.2);
+        break;
+      case 'stomp':
+        if (this.stompT >= 0) return false;
+        this.stompT = STOMP_WINDUP;
+        this.stompRing = new THREE.Mesh(this.ringGeo, this.stompMat);
+        this.stompRing.rotation.x = -Math.PI / 2;
+        this.stompRing.position.copy(m.position).setY(0.1);
+        this.scene.add(this.stompRing);
+        audio.play('overheat', m.center, 1.2);
+        break;
+      case 'shield':
+        this.shieldT = 5;
+        m.damageMult = 0.25;
+        audio.play('reloadDone', m.center, 1.4);
+        break;
+      case 'blink': {
+        const dir = ground.clone().sub(m.position).setY(0);
+        if (dir.lengthSq() < 1) dir.set(Math.sin(m.heading), 0, Math.cos(m.heading));
+        m.push(dir.normalize().add(new THREE.Vector3(0, 0.2, 0)).normalize(), 40);
+        ctx.effects.explosion(m.center.clone(), 1.5);
+        audio.play('dash', m.center, 1.4);
+        break;
+      }
+      case 'lance': {
+        const base = Math.atan2(ground.x - m.position.x, ground.z - m.position.z);
+        for (const off of [-0.3, 0, 0.3]) {
+          for (let i = 0; i < 11; i++) {
+            const d = 7 + i * 6.5;
+            this.addStrike(m.position.clone().setY(0).add(new THREE.Vector3(Math.sin(base + off) * d, 0, Math.cos(base + off) * d)), 4, 120, 1.0 + i * 0.09, 'ice');
+          }
+        }
+        audio.play('lock', m.center, 1.2);
+        break;
+      }
+      case 'lightning': {
+        let best: Mech | null = null, bd = Infinity;
+        for (const o of ctx.mechs) {
+          if (!o.alive || o.team === m.team) continue;
+          const d = o.position.distanceTo(ground);
+          if (d < bd) { bd = d; best = o; }
+        }
+        this.boltTarget = best;
+        this.boltsLeft = 5;
+        this.boltT = 0.2;
+        break;
+      }
+      case 'vortex':
+        if (this.vortexT >= 0) return false;
+        this.vortexT = 2.6;
+        this.vortexR = 30 * (this.info.scale / 2.3);
+        this.vortexRing = new THREE.Mesh(this.ringGeo, this.vortexMat);
+        this.vortexRing.rotation.x = -Math.PI / 2;
+        this.scene.add(this.vortexRing);
+        audio.play('lock', m.center, 1.3);
+        break;
+    }
+    return true;
+  }
+
   update(dt: number, ctx: CombatContext, target: Mech | null, visible: boolean): void {
     const m = this.mech;
     for (const k of Object.keys(this.cd) as BossAbility[]) this.cd[k] -= dt;
@@ -83,6 +173,16 @@ export class BossController {
     this.updateStomp(dt, ctx);
     this.updateShield(dt);
     this.updateVortex(dt, ctx);
+    // manual lightning: bolts follow the target picked at the cast
+    if (!target && this.boltsLeft > 0 && this.boltTarget) {
+      this.boltT -= dt;
+      if (this.boltT <= 0) {
+        this.boltT = 0.7;
+        this.boltsLeft--;
+        const bt = this.boltTarget;
+        if (bt.alive) this.addStrike(bt.position.clone().add(bt.velocity.clone().setY(0).multiplyScalar(0.35)).setY(0), 5, 130, 1.0, 'bolt');
+      }
+    }
     if (!m.alive || !target || !target.alive) return;
 
     const dist = m.position.distanceTo(target.position);
@@ -333,7 +433,9 @@ export class BossController {
       const d = Math.hypot(o.position.x - center.x, o.position.z - center.z);
       if (d > radius + o.model.radius) continue;
       const f = 1 - Math.min(1, Math.max(0, d - o.model.radius) / radius) * 0.6;
-      o.applyDamage(damage * f * DIFFICULTY.bossAbilityDamage, this.mech, o.center.clone(), ctx);
+      // in Boss vs Boss the frame's damage tuning (outMult) is for its guns only, so abilities hit the same for every boss
+      const tune = PVP_MANUAL.has(this) ? 1 / Math.max(0.05, this.mech.outMult) : 1;
+      o.applyDamage(damage * f * DIFFICULTY.bossAbilityDamage * tune, this.mech, o.center.clone(), ctx);
       const dir = new THREE.Vector3(o.position.x - center.x, 0, o.position.z - center.z);
       if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
       dir.normalize().setY(0.35).normalize();

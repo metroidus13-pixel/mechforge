@@ -98,6 +98,19 @@ export function HUD({ s }: { s: HudState }) {
         </div>
       )}
 
+      {s.abilities && (
+        <div className="boss-abilities">
+          {s.abilities.map((a) => (
+            <div key={a.key} className={`ba-slot ${a.cd <= 0 ? 'ready' : ''} ${a.active ? 'active' : ''}`}>
+              <div className="ba-fill" style={{ height: `${(1 - Math.min(1, a.cd / a.max)) * 100}%` }} />
+              <kbd>{a.key}</kbd>
+              <b>{a.name}</b>
+              {a.cd > 0 && <span className="mono">{Math.ceil(a.cd)}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
       {s.swarm && (
         <>
           {s.swarm.state === 'break' && s.phase === 'fighting' && (
