@@ -42,12 +42,12 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
             <button className="xo-x" onClick={() => { click(); back(); }}>{resting ? '◂ BEACON' : 'CLOSE · M'}</button>
           </div>
           <div className="xo-mapwrap">
-            <WorldMap save={{ lit: x.lit, beacon: x.beaconId, drop: x.drop ? { ...x.drop, amount: 0 } : null }} open={x.open} cleared={x.cleared} gates={x.gates} player={x.player}
+            <WorldMap save={{ lit: x.lit, beacon: x.beaconId, drop: x.drop ? { ...x.drop, amount: 0 } : null }} visited={x.visited} cleared={x.cleared} gates={x.gates} player={x.player}
               travelBlocked={x.inCombat}
               onBeacon={(gid) => { click(); if (exp.travel(gid)) battle.requestLock(); else refresh(); }} />
           </div>
           <div className="xo-foot">
-            {x.inCombat ? <span className="warn">You are in combat: fast travel is blocked until no enemy is hunting you.</span> : <span>Click a lit beacon (◆) to travel there. Only regions you have reached are charted.</span>}
+            {x.inCombat ? <span className="warn">You are in combat: fast travel is blocked until no enemy is hunting you.</span> : <span>Click a lit beacon (◆) to travel there. Regions you have not set foot in stay under smoke.</span>}
             <span className="legend"><i className="lg-you" /> You <i className="lg-lit" /> Lit beacon <i className="lg-unlit" /> Unlit <i className="lg-drop" /> Dropped scrap</span>
           </div>
         </div>

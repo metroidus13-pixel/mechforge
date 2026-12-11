@@ -16,7 +16,7 @@ import { Mech, emptyCommand } from './Mech';
 import type { DuelNet, NetMsg } from '../net/DuelNet';
 import { CameraRig } from './CameraRig';
 import { PlayerController } from './PlayerController';
-import { AIController } from '../ai/AIController';
+import { PROVOKE_TIME, AIController } from '../ai/AIController';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
@@ -684,7 +684,8 @@ export class Battle {
     for (const ai of this.ais) {
       if (!ai.mech.alive) continue;
       if (this.exp) {
-        const sleep = this.exp.dormant(ai.mech);
+        // a frame you shot never sleeps, however far away it is
+        const sleep = this.exp.dormant(ai.mech) && (this.exp.isBoss(ai.mech) || this.ctx.time - ai.mech.lastDamageTime > PROVOKE_TIME);
         ai.mech.model.root.visible = !sleep || ai.mech.position.distanceTo(this.player.position) < 280;
         if (sleep) continue;
       }

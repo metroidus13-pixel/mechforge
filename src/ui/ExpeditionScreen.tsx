@@ -57,7 +57,7 @@ export function ExpeditionScreen({ profile, onDeploy, onGarage, onBack }: Props)
           <div className="xp-num big">ONE WORLD · {open.length} OF {REGIONS.length} REGIONS REACHED</div>
           <h3>{beacon ? beacon.name : 'Rustgate Yards'}</h3>
           <div className="xp-tagline">{beacon ? `Your last beacon, in ${REGIONS.find((r) => r.id === beacon.region)!.name}` : 'The way in'}</div>
-          <div className="xp-mapbox"><WorldMap save={save} open={open} cleared={profile.regionsCleared} player={null} /></div>
+          <div className="xp-mapbox"><WorldMap save={save} visited={save.visited} cleared={profile.regionsCleared} player={null} /></div>
           <div className="xp-facts">
             <div><span>CARRIED SCRAP</span><b className="mono">{save.scrap}</b><small>Banked as credits when you rest</small></div>
             <div><span>MATERIALS</span><b>{mats.length ? mats.map((m) => `${save.inv.materials[m]} ${MATERIALS[m].name}`).join(' · ') : '—'}</b><small>Picked up on the ground</small></div>

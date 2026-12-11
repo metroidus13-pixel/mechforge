@@ -20,8 +20,10 @@ export interface ExpeditionSave {
   inv: Inventory;
   /** Material pickups taken since the last rest. */
   taken: string[];
+  /** Regions you have set foot in (the map shows the rest under smoke). */
+  visited: string[];
 }
-export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [] };
+export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'] };
 
 export interface ExpeditionHooks {
   state: ExpeditionSave;
@@ -68,6 +70,7 @@ export interface ExpeditionHud {
   player: { x: number; z: number; heading: number };
   lit: string[];
   open: string[];
+  visited: string[];
   cleared: string[];
   gates: string[];
   drop: { x: number; z: number } | null;
@@ -409,6 +412,12 @@ export class ExpeditionDirector {
     if (input.wasPressed('KeyM')) { this.openMenu('map'); return; }
     for (const it of ITEMS) if (input.wasPressed(`Digit${it.key}`)) this.useItem(it.id);
 
+    const here = regionAt(pos.x, pos.z).region.id;
+    if (worldWalkable(pos.x, pos.z) && !this.state.visited.includes(here)) {
+      this.state.visited.push(here);
+      this.host.message(`Map updated: ${regionAt(pos.x, pos.z).region.name}`, 'info');
+      this.saveNow();
+    }
     const z = zoneAtWorld(pos.x, pos.z);
     if (z && z !== this.zone) { this.zone = z; this.showBanner(z.toUpperCase()); }
 
@@ -517,6 +526,7 @@ export class ExpeditionDirector {
       player: { x: p.position.x, z: p.position.z, heading: p.heading },
       lit: [...this.state.lit],
       open: this.openRegions,
+      visited: [...this.state.visited],
       cleared: [...this.cleared],
       gates: this.arena.gates.filter((g) => g.open).map((g) => g.def.gid),
       drop: d ? { x: d.x, z: d.z } : null,

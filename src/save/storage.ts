@@ -147,7 +147,17 @@ export function battleLoadout(p: Profile, l: Loadout = p.loadout): Loadout {
  * The expedition save (one world). Older saves kept one run per region in local ids, or a single
  * Ashfall run at the top level: their lit beacons and opened gates carry over, prefixed with the region.
  */
+/** Regions you have set foot in: saved ones, plus any with a lit beacon, plus the first. */
 function validExpedition(e: unknown): ExpeditionSave {
+  const out = validExpeditionCore(e);
+  const saved = e && typeof e === 'object' && Array.isArray((e as { visited?: unknown }).visited) ? (e as { visited: unknown[] }).visited : [];
+  const regionIds = REGIONS.map((r) => r.id);
+  const v = new Set<string>([regionIds[0], ...out.lit.map((g) => g.split(':')[0]), ...saved.filter((s): s is string => typeof s === 'string')]);
+  out.visited = regionIds.filter((id) => v.has(id));
+  return out;
+}
+
+function validExpeditionCore(e: unknown): ExpeditionSave {
   const out = structuredClone(EMPTY_EXPEDITION);
   if (!e || typeof e !== 'object') return out;
   const beaconIds = WORLD_BEACONS.map((b) => b.gid), gateIds = WORLD_GATES.map((g) => g.gid);

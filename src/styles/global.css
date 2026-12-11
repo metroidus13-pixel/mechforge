@@ -688,7 +688,8 @@ input { -webkit-user-select: text; user-select: text; }
 .wm-arena { fill: rgba(255,60,40,0.12); stroke: #ff5a3a; stroke-width: 2; }
 .wm-arena.done { fill: rgba(90,220,120,0.08); stroke: #5adc78; }
 .wm-skull { fill: #ffd0c0; text-anchor: middle; }
-.wm-region { fill: rgba(255,240,225,0.75); letter-spacing: 0.12em; font-weight: 600; }
+.wm-region { fill: rgba(255,240,225,0.75); letter-spacing: 0.12em; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #000; stroke-width: 3px; }
+.wm-region.unknown { fill: rgba(200,190,180,0.45); }
 .wm-gate { fill: #ff4a3a; }
 .wm-gate.open { fill: #4a4440; }
 .wm-beacon path { fill: #6a625a; stroke: #000; stroke-width: 0.6; }

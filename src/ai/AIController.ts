@@ -15,6 +15,9 @@ const tmpB = new THREE.Vector3();
  * steering with obstacle avoidance, predictive aiming with human-like error, and per-weapon fire control.
  * Archetype profiles tune the same machinery into distinct behaviours.
  */
+/** Seconds an expedition enemy keeps hunting whoever shot it, ignoring its aggro range and leash. */
+export const PROVOKE_TIME = 25;
+
 export class AIController {
   readonly cmd: MechCommand = emptyCommand();
   state: AIState = 'patrol';
@@ -93,11 +96,14 @@ export class AIController {
       const c = e.center;
       const d = c.distanceTo(m.position);
       const attackedByIt = m.lastAttacker === e && ctx.time - m.lastDamageTime < 3;
-      if (d > Math.min(m.stats.sensorRange, this.aggroRange) && !(attackedByIt && d < m.stats.sensorRange)) continue;
+      // shot from any range: the frame turns on its attacker at once and hunts it for a while
+      const provoked = m.lastAttacker === e && ctx.time - m.lastDamageTime < PROVOKE_TIME;
+      if (attackedByIt) { this.lastSeen.copy(e.position); this.lastSeenTime = ctx.time; }
+      if (d > Math.min(m.stats.sensorRange, this.aggroRange) && !provoked) continue;
       const ang = Math.abs(wrap(Math.atan2(c.x - m.position.x, c.z - m.position.z) - m.torsoYaw));
       const los = this.hasLOS(ctx, eye, c);
-      const sees = los && (ang < this.profile.fov || d < 45 || attackedByIt || e.boosting && d < 120);
-      if (!sees && !attackedByIt) continue;
+      const sees = los && (ang < this.profile.fov || d < 45 || provoked || e.boosting && d < 120);
+      if (!sees && !provoked) continue;
       seenAny = seenAny || los;
       const score = d + (e === this.target ? -30 : 0) + (attackedByIt ? -40 : 0);
       if (score < bestScore) { bestScore = score; best = e; }
@@ -115,7 +121,8 @@ export class AIController {
     this.visible = !!this.target && this.target.alive && seenAny && this.hasLOS(ctx, eye, this.target.center);
     if (this.target && !this.target.alive) { this.target = null; this.visible = false; }
     // leashed (expedition) enemies give up once you leave their patch and walk back home
-    if (this.home && this.target && this.target.position.distanceTo(this.home) > this.leash) {
+    const hunting = !!this.target && m.lastAttacker === this.target && ctx.time - m.lastDamageTime < PROVOKE_TIME;
+    if (this.home && this.target && !hunting && this.target.position.distanceTo(this.home) > this.leash) {
       this.target = null; this.visible = false; this.lastSeenTime = -100;
     }
     m.lockTarget = this.target;

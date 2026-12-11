@@ -3,7 +3,8 @@ import type { ExpeditionSave } from '../expedition/Director';
 
 interface Props {
   save: Pick<ExpeditionSave, 'lit' | 'beacon' | 'drop'>;
-  open: string[];
+  /** Regions you have set foot in; the rest of the world is drawn under smoke. */
+  visited: string[];
   cleared: string[];
   /** Open gates (global ids). */
   gates?: string[];
@@ -16,9 +17,11 @@ interface Props {
 const PAD = 40;
 
 /** Top-down map of the regions you have reached. North is up (svg y = -z). */
-export function WorldMap({ save, open, cleared, gates = [], player, onBeacon, travelBlocked }: Props) {
-  const shown = PLACED.filter((p) => open.includes(p.region.id));
-  const links = LINKS.filter((l) => open.includes(l.to));
+export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon, travelBlocked }: Props) {
+  const shown = PLACED;
+  const links = LINKS;
+  const known = (id: string) => visited.includes(id);
+  const fogged = PLACED.filter((p) => !known(p.region.id));
   const xs = [...shown.flatMap((p) => [p.bounds.x0, p.bounds.x1]), ...links.flatMap((l) => l.rects.flatMap((r) => [r.x0, r.x1]))];
   const zs = [...shown.flatMap((p) => [p.bounds.z0, p.bounds.z1]), ...links.flatMap((l) => l.rects.flatMap((r) => [r.z0, r.z1]))];
   const x0 = Math.min(...xs) - PAD, x1 = Math.max(...xs) + PAD, z0 = Math.min(...zs) - PAD, z1 = Math.max(...zs) + PAD;
@@ -26,6 +29,15 @@ export function WorldMap({ save, open, cleared, gates = [], player, onBeacon, tr
   return (
     <svg className="world-map" viewBox={`${x0} ${-z1} ${x1 - x0} ${z1 - z0}`} preserveAspectRatio="xMidYMid meet">
       <defs>
+        <filter id="wm-smoke" x="-20%" y="-20%" width="140%" height="140%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.007" numOctaves="3" seed="7" result="n" />
+          <feColorMatrix in="n" type="matrix" values="0 0 0 0 0.33  0 0 0 0 0.31  0 0 0 0 0.29  0 0 0 0.9 -0.2" result="smoke" />
+          <feGaussianBlur in="SourceAlpha" stdDeviation="18" result="soft" />
+          <feComposite in="smoke" in2="soft" operator="in" result="cloud" />
+          <feFlood floodColor="#2e2b28" floodOpacity="0.96" />
+          <feComposite in2="soft" operator="in" result="base" />
+          <feMerge><feMergeNode in="base" /><feMergeNode in="cloud" /></feMerge>
+        </filter>
         <pattern id="wm-grid" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth={k} /></pattern>
       </defs>
       <rect x={x0} y={-z1} width={x1 - x0} height={z1 - z0} fill="url(#wm-grid)" />
@@ -42,15 +54,14 @@ export function WorldMap({ save, open, cleared, gates = [], player, onBeacon, tr
           <g key={p.region.id} style={{ ['--wm' as string]: t.glow }}>
             {p.region.rects.map((r, i) => <rect key={i} x={r.x0 + p.ox} y={-(r.z1 + p.oz)} width={r.x1 - r.x0} height={r.z1 - r.z0} className="wm-ground" />)}
             <circle cx={A.x + p.ox} cy={-(A.z + p.oz)} r={A.r} className={`wm-arena ${done ? 'done' : ''}`} />
-            <text x={A.x + p.ox} y={-(A.z + p.oz) + 4 * k} className="wm-skull" fontSize={14 * k}>{done ? '✓' : '☠'}</text>
-            <text x={p.bounds.x0 + 4 * k} y={-p.bounds.z1 + 8 * k} className="wm-region" fontSize={15 * k}>{p.region.name.toUpperCase()}</text>
+            {known(p.region.id) && <text x={A.x + p.ox} y={-(A.z + p.oz) + 4 * k} className="wm-skull" fontSize={14 * k}>{done ? '✓' : '☠'}</text>}
           </g>
         );
       })}
-      {WORLD_GATES.filter((g) => open.includes(g.region)).map((g) => (
+      {WORLD_GATES.filter((g) => known(g.region) || (g.link && known(g.link.to))).map((g) => (
         <rect key={g.gid} x={g.x - g.w / 2} y={-(g.z + g.d / 2)} width={Math.max(g.w, 3 * k)} height={Math.max(g.d, 3 * k)} className={`wm-gate ${gates.includes(g.gid) ? 'open' : ''}`} />
       ))}
-      {WORLD_BEACONS.filter((b) => open.includes(b.region)).map((b) => {
+      {WORLD_BEACONS.filter((b) => known(b.region)).map((b) => {
         const lit = save.lit.includes(b.gid);
         const here = save.beacon === b.gid;
         const can = lit && !!onBeacon && !travelBlocked;
@@ -63,6 +74,22 @@ export function WorldMap({ save, open, cleared, gates = [], player, onBeacon, tr
           </g>
         );
       })}
+      {fogged.map((p) => {
+        const b = p.bounds, m = 45;
+        return (
+          <g key={`fog-${p.region.id}`} className="wm-fog">
+            <rect x={b.x0 - m} y={-(b.z1 + m)} width={b.x1 - b.x0 + 2 * m} height={b.z1 - b.z0 + 2 * m} rx={60} filter="url(#wm-smoke)" />
+          </g>
+        );
+      })}
+      {LINKS.filter((l) => !known(l.to)).map((l) => l.rects.map((r, i) => (
+        <rect key={`lf-${l.to}-${i}`} x={r.x0 - 20} y={-(r.z1 + 20)} width={r.x1 - r.x0 + 40} height={r.z1 - r.z0 + 40} rx={30} filter="url(#wm-smoke)" className="wm-fog-rect" />
+      )))}
+      {shown.map((p) => (
+        <text key={`n-${p.region.id}`} x={(p.bounds.x0 + p.bounds.x1) / 2} y={-p.bounds.z1 + 10 * k} className={`wm-region ${known(p.region.id) ? '' : 'unknown'}`} fontSize={15 * k}>
+          {known(p.region.id) ? p.region.name.toUpperCase() : 'UNCHARTED'}
+        </text>
+      ))}
       {save.drop && <circle cx={save.drop.x} cy={-save.drop.z} r={5 * k} className="wm-drop" />}
       {player && (
         <g transform={`translate(${player.x} ${-player.z}) rotate(${(player.heading * 180) / Math.PI})`}>
