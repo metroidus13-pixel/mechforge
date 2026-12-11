@@ -379,12 +379,23 @@ export class Mech {
         else if (ok(t.x, next.z)) { next.x = t.x; this.velocity.x = 0; }
         else { next.x = t.x; next.z = t.z; this.velocity.x = this.velocity.z = 0; }
       }
+      // never below the floor: a capsule that has settled into the ground makes the controller treat the floor
+      // as a wall, and walking stalls (boosting could still push through)
+      const floorY = this.capsuleOffset + 0.02;
+      let onFloor = false;
+      if (next.y < floorY) { next.y = floorY; onFloor = true; if (this.velocity.y < 0) this.velocity.y = 0; }
       this.body.setNextKinematicTranslation(next);
-      this.grounded = this.controller.computedGrounded();
+      this.grounded = this.controller.computedGrounded() || onFloor;
       if (dt > 0) {
         // blocked by walls: kill velocity into the obstacle
-        if (Math.abs(mvd.x) < Math.abs(delta.x) * 0.5) this.velocity.x *= 0.5;
-        if (Math.abs(mvd.z) < Math.abs(delta.z) * 0.5) this.velocity.z *= 0.5;
+        // only a real wall (a contact that is not floor) slows you, never the ground under your feet
+        let wall = false;
+        for (let k = 0, n = this.controller.numComputedCollisions(); k < n; k++) {
+          const c = this.controller.computedCollision(k);
+          if (c && Math.abs(c.normal1.y) < 0.7) { wall = true; break; }
+        }
+        if (wall && Math.abs(mvd.x) < Math.abs(delta.x) * 0.5) this.velocity.x *= 0.5;
+        if (wall && Math.abs(mvd.z) < Math.abs(delta.z) * 0.5) this.velocity.z *= 0.5;
       }
       if (this.grounded && this.velocity.y < 0) {
         if (!this.wasGrounded && this.velocity.y < -8) {
