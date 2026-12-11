@@ -81,6 +81,9 @@ export class Mech {
   damageMult = 1;
   /** Duel opponent driven by network state instead of local physics. */
   remote = false;
+  /** Co-op guest: an enemy run by the host's game (its id there). */
+  npc = false;
+  netId = -1;
   /** Latest network target for a remote mech. */
   readonly netPos = new THREE.Vector3();
   netHeading = 0;
@@ -160,11 +163,13 @@ export class Mech {
   }
 
   /** Damage pipeline: deflector shield → armour (with resistance) → structure. */
-  applyDamage(amount: number, attacker: Mech | null, point: THREE.Vector3, ctx: CombatContext): void {
+  applyDamage(amount: number, attacker: Mech | null, point: THREE.Vector3, ctx: CombatContext, raw = false): void {
     if (!this.alive || amount <= 0) return;
     if (this.remote) {
       // the opponent's own game is authoritative for its health; show the hit here only
       const shown = amount * (1 - this.stats.armorResist);
+      // co-op: our hits on the host's enemies are sent to the host, who applies them
+      if (this.npc && attacker?.isPlayer) ctx.onNetHit?.(this, amount * attacker.outMult * attacker.stats.damageMul);
       if (attacker) attacker.damageDealt += shown;
       ctx.onDamage(this, shown, attacker, point);
       return;
@@ -175,10 +180,10 @@ export class Mech {
       return;
     }
     amount *= this.damageMult * this.takenMult;
-    if (attacker) amount *= attacker.outMult * attacker.stats.damageMul;
+    if (attacker && !raw) amount *= attacker.outMult * attacker.stats.damageMul;
     if (this.stats.lastStand > 0 && this.structure < this.stats.structure * 0.35) amount *= 1 - this.stats.lastStand;
     // AI opponents hit a little softer (difficulty tuning); duel opponents are unaffected
-    if (this.isPlayer && attacker && !attacker.isPlayer && !attacker.remote) amount *= DIFFICULTY.enemyDamage;
+    if (this.isPlayer && attacker && !attacker.isPlayer && (!attacker.remote || attacker.npc)) amount *= DIFFICULTY.enemyDamage;
     amount = Math.min(amount, (this.armor + this.structure) / Math.max(0.5, 1 - this.stats.armorResist) + 1);
     let dmg = amount;
     if (this.stats.shieldFactor > 0 && this.energy > 5) {

@@ -14,7 +14,7 @@ import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { fireGroup } from '../mech/stats';
 import { Mech, emptyCommand } from './Mech';
-import type { PartyNet, Envelope, RosterEntry } from '../net/PartyNet';
+import type { PartyNet, Envelope, RosterEntry, NetEnemy } from '../net/PartyNet';
 import { MODES, onlineFrame, type ModeId } from '../net/modes';
 import { CameraRig } from './CameraRig';
 import { PlayerController } from './PlayerController';
@@ -51,7 +51,10 @@ export interface BattleResult {
 export interface OnlineSetup { net: PartyNet; mode: ModeId; players: RosterEntry[]; slot: number; seed: number }
 
 /** Another pilot's frame, driven by their game's state stream. */
-interface Remote { slot: number; name: string; mech: Mech; cmd: ReturnType<typeof emptyCommand>; engaged: boolean; dead: boolean; ally: boolean; team: number }
+interface Remote { slot: number; name: string; mech: Mech; cmd: ReturnType<typeof emptyCommand>; engaged: boolean; dead: boolean; ally: boolean; team: number; gone?: boolean }
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /** Where each pilot starts in an online match (the same on every machine). */
 export function onlineSpawn(arena: Arena, mode: ModeId, players: RosterEntry[], slot: number): { pos: THREE.Vector3; heading: number } {
@@ -195,6 +198,7 @@ export class Battle {
       get time() { return self.time; },
       onDamage: (t, amt, attacker, point) => this.onDamage(t, amt, attacker, point),
       onDestroyed: (t, attacker) => this.onDestroyed(t, attacker),
+      onNetHit: (t, amt) => { if (t.netId >= 0) this.opts.online?.net.send({ t: 'hit', i: t.netId, amt: Math.round(amt * 10) / 10 }); },
     };
     this.projectiles.bind(this.ctx);
 
@@ -213,7 +217,7 @@ export class Battle {
       for (const pl of online.players) {
         if (pl.slot === online.slot) continue;
         const sp = onlineSpawn(this.arena, online.mode, online.players, pl.slot);
-        const ally = !!MODES[online.mode].teams && !!me && pl.team === me.team;
+        const ally = !MODES[online.mode].pvp || (!!MODES[online.mode].teams && !!me && pl.team === me.team);
         const lo = onlineFrame(online.mode, pl);
         const bossvs = online.mode === 'bossvs';
         const m = new Mech(this.nextId++, ally ? 0 : 1, lo, pl.name || 'Pilot', false, this.physics, sp.pos, sp.heading, bossvs ? pvpScale(pl.boss) : 1);
@@ -240,6 +244,7 @@ export class Battle {
       this.respawnPlayer(sp.pos, sp.heading);
     }
     if (this.mission.swarm && this.opts.swarm) {
+      this.coop = online && !MODES[online.mode].pvp ? { host: online.slot === 0, sendT: 0, seen: new Map() } : null;
       this.swarm = { hooks: this.opts.swarm, wave: 0, state: 'break', breakT: 4, kits: SWARM_KITS, credits: 0, kills: 0, waveBonus: 0, killCredits: 0, regenT: 0, mats: {}, spec: waveSpec(1), total: 0, healCd: 0 };
     }
     if (!this.exp && !this.swarm) this.mission.enemies.forEach((arch, i) => {
@@ -308,6 +313,8 @@ export class Battle {
         m.armor *= hp;
         (m.stats as { armor: number }).armor = m.armor;
         m.outMult = DIFFICULTY.expeditionDamage * sp.dmg * (champ?.dmg ?? 1);
+        // co-op Swarm Rush: two pilots face a little more
+        if (this.coop) { m.reinforce(1.1); m.armor *= 1.1; (m.stats as { armor: number }).armor = m.armor; m.outMult *= 1.1; }
       }
       if (this.opts.expedition || this.swarm) {
         // enemies keep pace with your frame (refits, cores, better parts)
@@ -570,7 +577,7 @@ export class Battle {
       this.exp.onKill(target);
       return;
     }
-    if (this.swarm) { this.swarmDestroyed(target); return; }
+    if (this.swarm) { this.swarmDestroyed(target, attacker); return; }
     if (this.opts.online) { this.onlineDestroyed(target, attacker); return; }
     if (target === this.player) {
       this.pushMessage('CRITICAL: Frame destroyed', 'warn');
@@ -600,7 +607,7 @@ export class Battle {
       const credits = 0;
       return { victory, killed: [], kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: 0, time: this.time, credits, breakdown };
     }
-    if (this.opts.online) {
+    if (this.opts.online && MODES[this.opts.online.mode].pvp) {
       return { victory, killed: [], kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: Math.round(this.damageTaken), time: this.time, credits: 0, breakdown, online: this.outcome ?? { victory, place: victory ? 1 : 2, winners: [] } };
     }
     if (this.swarm) {
@@ -683,6 +690,18 @@ export class Battle {
       case 'engaged':
         if (r) r.engaged = true;
         break;
+      case 'en':
+        if (this.coopGuest) this.coopGuestApply(m.list, m.left ?? 0);
+        break;
+      case 'ev':
+        if (this.coop) this.coopEvent(m.e, (m.d ?? {}) as Record<string, unknown>, m.from);
+        break;
+      case 'hit': {
+        if (!this.coopHost) break;
+        const t = this.mechs.find((x) => x.id === m.i && x.team === 1 && x.alive && !x.remote);
+        if (t) t.applyDamage(m.amt, r?.mech ?? null, t.center.clone(), this.ctx, true);
+        break;
+      }
       case 'ability': {
         const c = r && this.pvpBoss.get(r.mech);
         if (c && r.mech.alive) {
@@ -701,6 +720,7 @@ export class Battle {
         if (!r || r.dead) return;
         if (this.phase !== 'victory' && this.phase !== 'defeat') this.pushMessage(`${r.name} disconnected.`, 'warn');
         r.dead = true;
+        r.gone = true;
         this.deathOrder.push(r.slot);
         r.mech.forceDestroy(this.ctx, null);
         break;
@@ -888,6 +908,8 @@ export class Battle {
 
     // online: drive the other pilots' puppets and stream our own state
     if (this.pvpBoss.size) this.pvpBossStep(dt, combatLive);
+    if (this.coopHost) this.coopHostTick(dt);
+    if (this.coopGuest) this.coopGuestStep(dt, combatLive);
     if (this.opts.online) {
       for (const r of this.remotes.values()) {
         if (!r.mech.alive) continue;
@@ -1075,7 +1097,7 @@ export class Battle {
     const before = Math.ceil(S.breakT);
     S.breakT -= dt;
     if (Math.ceil(S.breakT) !== before && before <= 3 && before > 0) audio.play('ui');
-    if (S.breakT <= 0) this.startWave(S.wave + 1);
+    if (S.breakT <= 0 && !this.coopGuest) this.startWave(S.wave + 1);
   }
 
   /** Pick a drop point on the arena's nav grid, out of sight range but not across the map. */
@@ -1126,36 +1148,205 @@ export class Battle {
     if (alpha && this.reserve.length) this.reserveTimer = 3;
     this.pushMessage(`WAVE ${n}${S.spec.elite ? ' · ALPHA WAVE' : ''}: ${S.total} hostiles`, 'warn');
     audio.play('lock');
+    if (this.coop) this.opts.online!.net.send({ t: 'ev', e: 'wave', d: { wave: n, total: S.total, elite: S.spec.elite } });
   }
 
-  private swarmDestroyed(target: Mech): void {
+  private swarmDestroyed(target: Mech, attacker: Mech | null = null): void {
     const S = this.swarm!;
     if (target === this.player) {
+      if (this.coop) {
+        this.selfDead = true;
+        this.opts.online!.net.send({ t: 'dead', by: -1 });
+        if (this.partnerAlive()) {
+          this.pushMessage('FRAME DOWN · you are back in when your partner clears the wave', 'warn');
+          this.startSpectating();
+          return;
+        }
+      }
       this.pushMessage(`FRAME LOST ON WAVE ${S.wave}`, 'warn');
       this.endBattle(false);
+      return;
+    }
+    const ally = [...this.remotes.values()].find((r) => r.mech === target);
+    if (ally) {
+      ally.dead = true;
+      this.pushMessage(`${ally.name} is down`, 'warn');
+      if (this.selfDead) { this.pushMessage(`BOTH FRAMES LOST ON WAVE ${S.wave}`, 'warn'); this.endBattle(false); }
       return;
     }
     if (this.player.lockTarget === target) this.player.lockTarget = null;
     S.kills++;
     const alpha = target.callsign.startsWith('Alpha ');
+    if (this.coopHost) this.opts.online!.net.send({ t: 'ev', e: 'kill', d: { id: target.id, by: attacker === this.player ? 0 : 1 } });
     // Swarm Rush pays no credits: it is the best place to farm materials
     const bits = this.swarmLoot(rollDrop(S.hooks.materials, S.wave, alpha));
     this.pushMessage(`${target.callsign} destroyed${bits ? ' · ' + bits : ''}`, 'kill');
+    if (this.coopGuest) return; // the host says when the wave is clear
     const left = this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length;
     if (this.reserve.length) this.reserveTimer = Math.max(this.reserveTimer, 1.5);
     if (left > 0) return;
-    // wave cleared: bonus, a breather and a patch-up
+    if (this.coopHost) this.opts.online!.net.send({ t: 'ev', e: 'clear', d: { wave: S.wave, elite: S.spec.elite } });
+    this.swarmCleared();
+  }
+
+  /** Wave cleared: a crate of materials, a breather, a big regen, and a downed partner is back in. */
+  private swarmCleared(): void {
+    const S = this.swarm!;
     const bonusMats = this.swarmLoot(rollWaveBonus(S.hooks.materials, S.wave, S.spec.elite));
     S.state = 'break';
     S.breakT = SWARM_BREAK;
+    if (this.coop) this.coopRevive();
     const p = this.player;
     // a big regen over the first seconds of the break: 70% structure and all armour back
     S.regenT = SWARM_REGEN_TIME;
     this.effects.explosion(p.center.clone(), 0.5);
     if (S.spec.elite) S.kits++;
     if (S.wave > S.hooks.best) S.hooks.best = S.wave;
-    this.pushMessage(`WAVE ${S.wave} CLEARED · ${bonusMats ? bonusMats + ' · ' : ''}${S.spec.elite ? ' · +1 repair kit' : ''} · regenerating 70% structure and full armour`, 'good');
+    this.pushMessage(`WAVE ${S.wave} CLEARED${bonusMats ? ' · ' + bonusMats : ''}${S.spec.elite ? ' · +1 repair kit' : ''} · regenerating 70% structure and full armour`, 'good');
     audio.play('ui');
+  }
+
+  /* ───────── co-op (host runs the enemies, the guest sees puppets of them) ───────── */
+
+  private coop: { host: boolean; sendT: number; seen: Map<number, number> } | null = null;
+  private get coopHost(): boolean { return !!this.coop?.host; }
+  private get coopGuest(): boolean { return !!this.coop && !this.coop.host; }
+  private npcs = new Map<number, Mech>();
+  private coopLeft = 0;
+
+  private partnerAlive(): boolean {
+    return [...this.remotes.values()].some((r) => !r.dead && r.mech.alive);
+  }
+
+  /** Everyone who is down comes back at their start point with half structure. */
+  private coopRevive(): void {
+    const online = this.opts.online!;
+    if (this.selfDead) {
+      const sp = onlineSpawn(this.arena, online.mode, online.players, online.slot);
+      this.respawnPlayer(sp.pos, sp.heading);
+      this.player.structure = this.player.stats.structure * 0.5;
+      this.selfDead = false;
+      this.spectate = null;
+      this.pushMessage('BACK IN THE FIGHT', 'good');
+    }
+    for (const r of this.remotes.values()) {
+      if (!r.dead || r.gone) continue;
+      const pl = online.players.find((p) => p.slot === r.slot)!;
+      const sp = onlineSpawn(this.arena, online.mode, online.players, r.slot);
+      this.removeMech(r.mech);
+      const m = new Mech(this.nextId++, 0, onlineFrame(online.mode, pl), pl.name || 'Pilot', false, this.physics, sp.pos, sp.heading);
+      m.remote = true;
+      m.netPos.copy(sp.pos);
+      m.netHeading = sp.heading;
+      this.addMech(m);
+      this.addMarker(m);
+      this.markers.get(m.id)?.classList.add('ally');
+      r.mech = m;
+      r.dead = false;
+      this.pushMessage(`${r.name} is back in the fight`, 'good');
+    }
+  }
+
+  /** Host: stream every enemy to the guest ten times a second. */
+  private coopHostTick(dt: number): void {
+    const c = this.coop!;
+    c.sendT -= dt;
+    if (c.sendT > 0) return;
+    c.sendT = 0.1;
+    const list: NetEnemy[] = [];
+    for (const m of this.mechs) {
+      if (m.team !== 1 || !m.alive || m.remote) continue;
+      const ai = this.ais.find((a) => a.mech === m);
+      const e: NetEnemy = {
+        i: m.id, k: this.archOf.get(m) ?? 'scout', p: [r1(m.position.x), r1(m.position.y), r1(m.position.z)], h: r2(m.heading),
+        a: [r1(m.aimPoint.x), r1(m.aimPoint.y), r1(m.aimPoint.z)], f1: !!ai?.cmd.firePrimary, f2: !!ai?.cmd.fireSecondary,
+        hp: Math.round(m.structure), hm: m.stats.structure, ar: Math.round(m.armor), am: m.stats.armor, tg: ai?.target ? this.slotOf(ai.target) : -1,
+      };
+      // spawn details the first time (and every few seconds, in case a packet was lost)
+      const last = c.seen.get(m.id) ?? -99;
+      if (this.time - last > 3) {
+        c.seen.set(m.id, this.time);
+        e.c = m.callsign;
+        e.s = m.model.root.scale.x;
+        e.pa = m.loadout.paint;
+        e.om = Math.round(m.outMult * 1000) / 1000;
+        e.lv = Object.values(m.loadout.levels ?? {})[0] ?? 0;
+      }
+      list.push(e);
+    }
+    const left = this.mechs.filter((m) => m.team === 1 && m.alive && !m.remote).length + this.reserve.length;
+    this.opts.online!.net.send({ t: 'en', list, left });
+  }
+
+  /** Guest: create, move and fire the host's enemies here. */
+  private coopGuestApply(list: NetEnemy[], left: number): void {
+    this.coopLeft = left;
+    for (const e of list) {
+      let m = this.npcs.get(e.i);
+      if (!m) {
+        if (!e.c) continue; // wait for the spawn details
+        const def = ARCHETYPES[e.k as ArchetypeId] ?? ARCHETYPES.scout;
+        const levels = Object.fromEntries(Object.values(def.loadout.weapons).filter((w): w is string => !!w).map((w) => [w, e.lv ?? 0]));
+        const pos = new THREE.Vector3(e.p[0], e.p[1], e.p[2]);
+        m = new Mech(this.nextId++, 1, { ...def.loadout, levels, ...(e.pa ? { paint: e.pa } : {}) }, e.c, false, this.physics, pos, e.h, e.s ?? 1);
+        m.remote = true;
+        m.npc = true;
+        m.netId = e.i;
+        m.netPos.copy(pos);
+        m.netHeading = e.h;
+        m.outMult = e.om ?? 1;
+        this.archOf.set(m, def.id);
+        this.addMech(m);
+        this.addMarker(m);
+        if (e.c.startsWith('Alpha ')) this.markers.get(m.id)?.classList.add('champion');
+        m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m!.position, 0.6);
+        this.npcs.set(e.i, m);
+        this.npcCmd.set(m, emptyCommand());
+      }
+      if (!m.alive) continue;
+      m.netPos.set(e.p[0], e.p[1], e.p[2]);
+      m.netHeading = e.h;
+      (m.stats as { structure: number; armor: number }).structure = e.hm;
+      (m.stats as { armor: number }).armor = e.am;
+      m.structure = Math.max(1, e.hp);
+      m.armor = e.ar;
+      const cmd = this.npcCmd.get(m)!;
+      cmd.aimPoint.set(e.a[0], e.a[1], e.a[2]);
+      cmd.firePrimary = e.f1;
+      cmd.fireSecondary = e.f2;
+      m.lockTarget = e.tg >= 0 ? this.mechOfSlot(e.tg) : null;
+      m.lockProgress = m.lockTarget ? m.stats.lockTime : 0;
+    }
+  }
+  private npcCmd = new Map<Mech, ReturnType<typeof emptyCommand>>();
+
+  /** Guest: drive the enemy puppets (their guns fire here, so their shots can hit us). */
+  private coopGuestStep(dt: number, live: boolean): void {
+    for (const [m, cmd] of this.npcCmd) {
+      if (!m.alive) continue;
+      if (!live) cmd.firePrimary = cmd.fireSecondary = false;
+      m.update(dt, cmd, this.ctx);
+    }
+    // wrecks of the last wave go when the next lands
+  }
+
+  private coopEvent(e: string, d: Record<string, unknown>, from: number): void {
+    const S = this.swarm;
+    if (e === 'kill') {
+      const m = this.npcs.get(d.id as number);
+      if (m && m.alive) m.forceDestroy(this.ctx, d.by === this.opts.online!.slot ? this.player : this.remotes.get(from)?.mech ?? null);
+    } else if (e === 'wave' && S) {
+      for (const [id, m] of this.npcs) if (!m.alive) { this.removeMech(m); this.npcs.delete(id); this.npcCmd.delete(m); }
+      S.wave = d.wave as number;
+      S.state = 'fight';
+      S.total = d.total as number;
+      S.spec = waveSpec(S.wave);
+      this.pushMessage(`WAVE ${S.wave}${S.spec.elite ? ' · ALPHA WAVE' : ''}: ${S.total} hostiles`, 'warn');
+      audio.play('lock');
+    } else if (e === 'clear' && S) {
+      S.wave = d.wave as number;
+      this.swarmCleared();
+    }
   }
 
   /** Bank a material drop; returns the message text for it. */
@@ -1183,7 +1374,7 @@ export class Battle {
     if (!S) return null;
     return {
       wave: S.wave, state: S.state, breakT: Math.max(0, S.breakT),
-      left: this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length, total: S.total,
+      left: this.coopGuest ? this.coopLeft : this.mechs.filter((m) => m.team === 1 && m.alive).length + this.reserve.length, total: S.total,
       elite: S.spec.elite, kits: S.kits, credits: Object.values(S.mats).reduce((a, b) => a + (b ?? 0), 0), best: S.hooks.best, mats: S.mats,
     };
   }

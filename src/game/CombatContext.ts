@@ -14,4 +14,6 @@ export interface CombatContext {
   /** Called after damage has been applied, for HUD feedback and statistics. */
   onDamage(target: Mech, amount: number, attacker: Mech | null, point: THREE.Vector3): void;
   onDestroyed(target: Mech, attacker: Mech | null): void;
+  /** Co-op guest: damage our pilot dealt to an enemy the host runs. */
+  onNetHit?(target: Mech, amount: number): void;
 }

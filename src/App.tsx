@@ -72,10 +72,9 @@ export default function App() {
   const startOnline = useCallback((info: StartInfo) => {
     const net = duelNet();
     const others = info.players.filter((p) => p.slot !== net.mySlot).map((p) => p.name);
-    const mission: MissionDef = {
-      id: 'online', name: MODES[info.mode].name, arena: info.arena, difficulty: 1, reward: 0, enemies: [], tips: [],
-      briefing: MODES[info.mode].text,
-    };
+    const mission: MissionDef = info.mode === 'coop_swarm'
+      ? { ...swarmMission(info.arena), id: 'online', name: 'Co-op Swarm Rush' }
+      : { id: 'online', name: MODES[info.mode].name, arena: info.arena, difficulty: 1, reward: 0, enemies: [], tips: [], briefing: MODES[info.mode].text };
     void others;
     setScreen({ id: 'battle', mission, run: Date.now(), duel: { net, mode: info.mode, players: info.players, slot: net.mySlot, seed: info.seed } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -149,7 +148,7 @@ export default function App() {
         mission={mission}
         loadout={duel ? onlineFrame(duel.mode, { duel: duelLoadout(profile), main: battleLoadout(profile), boss: duel.players.find((p) => p.slot === duel.slot)?.boss ?? '' }) : battleLoadout(profile)}
         settings={profile.settings}
-        onFinish={(r) => (duel ? finishDuel(r, 'vs ' + duel.players.filter((p) => p.slot !== duel.slot).map((p) => p.name).join(', '), MODES[duel.mode].name) : finish(mission, r))}
+        onFinish={(r) => (duel && !MODES[duel.mode].pvp ? finish(mission, r) : duel ? finishDuel(r, 'vs ' + duel.players.filter((p) => p.slot !== duel.slot).map((p) => p.name).join(', '), MODES[duel.mode].name) : finish(mission, r))}
         onQuit={() => {
           if (duel) { duel.net.send({ t: 'dead', by: -1 }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [], online: { victory: false, place: duel.players.length, winners: [] } }, mission.name, MODES[duel.mode].name); return; }
           setScreen({ id: mission.contract ? 'bounties' : mission.swarm ? 'swarm' : 'menu' });
@@ -165,8 +164,8 @@ export default function App() {
         settlement={screen.settlement}
         mission={screen.mission}
         credits={profile.credits}
-        onContinue={() => setScreen({ id: screen.mission.contract ? 'bounties' : screen.mission.swarm ? 'swarm' : 'menu' })}
-        onRetry={() => setScreen({ id: 'battle', mission: screen.mission, run: Date.now() })}
+        onContinue={() => setScreen({ id: screen.mission.id === 'online' ? 'duel' : screen.mission.contract ? 'bounties' : screen.mission.swarm ? 'swarm' : 'menu' })}
+        onRetry={() => setScreen(screen.mission.id === 'online' ? { id: 'duel' } : { id: 'battle', mission: screen.mission, run: Date.now() })}
       />
     );
   }
