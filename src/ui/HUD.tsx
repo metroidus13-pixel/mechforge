@@ -97,6 +97,12 @@ export function HUD({ s }: { s: HudState }) {
         <>
           {s.expedition.banner && <div className="exp-banner" key={s.expedition.banner}>{s.expedition.banner}</div>}
           {s.expedition.prompt && <div className="exp-prompt">{s.expedition.prompt}</div>}
+          {s.expedition.radio && (
+            <div className="exp-radio" key={s.expedition.radio.text}>
+              <div className="exp-radio-head" style={{ color: s.expedition.radio.color }}><i style={{ background: s.expedition.radio.color }} />{s.expedition.radio.speaker}<small>{s.expedition.radio.role}</small></div>
+              <p>{s.expedition.radio.text}</p>
+            </div>
+          )}
           {s.expedition.dropDist !== null && !s.expedition.dead && <div className="exp-drop">◈ Dropped scrap · {s.expedition.dropDist} m</div>}
           <div className="exp-kits">H · Repair kit ({s.expedition.kits}) · M · Map<br />Respawn: {s.expedition.beacon}</div>
           <div className="exp-items">

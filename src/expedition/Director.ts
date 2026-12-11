@@ -7,6 +7,9 @@ import { audio } from '../engine/AudioEngine';
 import type { EnemyDef } from './layout';
 import { REGIONS } from './regions';
 import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, WORLD_START, regionAt, worldWalkable, zoneAtWorld, type Placed, type WorldBeacon } from './world';
+import { MechModel } from '../mech/MechModel';
+import type { SceneDef } from '../game/Scene';
+import { ECHO_LOGS, RADIO, SCENES, SPEAKERS, WREN_RUMOURS, WREN_TALK, lineTime, type Line } from './story';
 import { EMPTY_INVENTORY, ITEMS, MATERIALS, canCraft, craft, itemDef, type Inventory, type ItemId, type MaterialId } from './crafting';
 
 /** What survives between sessions of the expedition (saved in the profile). Ids are global ("region:id"). */
@@ -22,8 +25,16 @@ export interface ExpeditionSave {
   taken: string[];
   /** Regions you have set foot in (the map shows the rest under smoke). */
   visited: string[];
+  /** Story flags: cutscenes and radio calls already played, Wren talks heard. */
+  seen: string[];
+  /** Echo logs found. */
+  logs: string[];
+  /** Wren's gifts already given (by story stage). */
+  gifts: number[];
+  /** Rumours heard from Wren (cycles). */
+  talks: number;
 }
-export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'] };
+export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'], seen: [], logs: [], gifts: [], talks: 0 };
 
 export interface ExpeditionHooks {
   state: ExpeditionSave;
@@ -48,9 +59,12 @@ export interface ExpeditionHost {
   explosion(pos: THREE.Vector3, size: number): void;
   /** Freeze or resume the world for a menu (map, beacon). */
   setMenuPause(on: boolean): void;
+  /** Play a cutscene (the world holds still until it ends). */
+  playScene(def: SceneDef): void;
+  readonly camera: THREE.PerspectiveCamera;
 }
 
-export type ExpeditionMenu = 'beacon' | 'map' | 'craft' | null;
+export type ExpeditionMenu = 'beacon' | 'map' | 'craft' | 'archive' | null;
 
 export interface ExpeditionHud {
   scrap: number;
@@ -76,6 +90,9 @@ export interface ExpeditionHud {
   drop: { x: number; z: number } | null;
   inv: Inventory;
   buffs: { id: ItemId; left: number }[];
+  /** Radio call on screen (non-blocking dialogue). */
+  radio: { speaker: string; role: string; color: string; text: string } | null;
+  logs: string[];
 }
 
 const KITS = 3;
@@ -84,6 +101,29 @@ const GATE_RANGE = 8;
 const PICK_RANGE = 3.5;
 
 interface Pickup { id: string; mat: MaterialId; x: number; z: number; obj: THREE.Object3D | null }
+
+/** A floating name tag (canvas sprite). */
+function makeLabel(name: string, role: string): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 72;
+  const g = c.getContext('2d')!;
+  g.font = '600 34px Rajdhani, sans-serif';
+  g.textAlign = 'center';
+  g.fillStyle = 'rgba(0,0,0,0.55)';
+  g.fillRect(28, 6, 200, 60);
+  g.fillStyle = '#ffb347';
+  g.fillText(name, 128, 38);
+  g.font = '500 16px Rajdhani, sans-serif';
+  g.fillStyle = '#e8d6bc';
+  g.fillText(role, 128, 58);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, transparent: true }));
+  sp.scale.set(3.2, 0.9, 1);
+  return sp;
+}
+
+const IDLE = { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 40 };
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -110,13 +150,224 @@ export class ExpeditionDirector {
   private restingAt: string | null = null;
   private buffs = new Map<ItemId, number>();
   private cleared: string[];
+  // story
+  private radioQ: Line[] = [];
+  private radioCur: { line: Line; t: number } | null = null;
+  private pending: { t: number; play: () => void } | null = null;
+  private wren: { model: MechModel; label: THREE.Sprite; x: number; z: number } | null = null;
+  private logPickups: { id: string; x: number; z: number; obj: THREE.Object3D | null }[] = [];
+  private logGroup = new THREE.Group();
+  private lowWarned = false;
 
   constructor(private host: ExpeditionHost, private arena: ExpeditionArena, private hooks: ExpeditionHooks) {
     this.state = { ...structuredClone(EMPTY_EXPEDITION), ...structuredClone(hooks.state ?? EMPTY_EXPEDITION) };
     this.scrap = this.state.scrap ?? 0;
     this.cleared = [...hooks.cleared];
     host.scene.add(this.pickupGroup);
+    host.scene.add(this.logGroup);
   }
+
+  /* ───────── story: radio, cutscenes, Wren, echo logs ───────── */
+
+  private seen(id: string): boolean { return this.state.seen.includes(id); }
+  private mark(id: string): void { if (!this.seen(id)) { this.state.seen.push(id); this.saveNow(); } }
+
+  /** A one-time radio call. */
+  private say(key: string): void {
+    if (this.seen(`radio:${key}`) || !RADIO[key]) return;
+    this.mark(`radio:${key}`);
+    this.radioQ.push(...RADIO[key]);
+  }
+
+  private tickRadio(dt: number): void {
+    if (this.radioCur) {
+      this.radioCur.t -= dt;
+      if (this.radioCur.t <= 0) this.radioCur = null;
+    }
+    if (!this.radioCur && this.radioQ.length) {
+      const line = this.radioQ.shift()!;
+      this.radioCur = { line, t: lineTime(line.text) + 1.5 };
+    }
+  }
+
+  /** Play a cutscene once (by id). Shots end at the gameplay camera so the hand-back is smooth. */
+  private once(id: string, def: () => Omit<SceneDef, 'id'>): void {
+    if (this.seen(`scene:${id}`)) return;
+    this.mark(`scene:${id}`);
+    this.radioCur = null;
+    this.host.playScene({ id, ...def() });
+  }
+
+  private camHome(): THREE.Vector3 { return this.host.camera.position.clone(); }
+  private playerLook(): THREE.Vector3 { return this.host.player().position.clone().add(new THREE.Vector3(0, 3.5, 0)); }
+  private v(x: number, y: number, z: number) { return new THREE.Vector3(x, y, z); }
+
+  private introScene(): void {
+    const S = SCENES.intro;
+    const p = this.host.player().position;
+    this.once('intro', () => ({
+      title: S.title, sub: S.sub, lines: S.lines,
+      shots: [
+        { from: this.v(p.x + 90, 95, p.z - 40), to: this.v(p.x + 40, 70, p.z + 60), lookFrom: this.v(p.x, 0, p.z + 220), lookTo: this.v(p.x + 20, 0, p.z + 260), dur: 10 },
+        { from: this.v(p.x - 50, 45, p.z + 160), to: this.v(p.x - 20, 30, p.z + 60), lookFrom: this.v(p.x + 30, 8, p.z + 200), lookTo: this.v(p.x, 4, p.z), dur: 9 },
+        { from: this.v(p.x + 14, 10, p.z + 14), to: this.camHome(), lookFrom: this.playerLook(), lookTo: this.playerLook(), dur: 6 },
+      ],
+    }));
+  }
+
+  private regionScene(id: string): void {
+    const S = SCENES.region[id];
+    if (!S) return;
+    const P = PLACED.find((x) => x.region.id === id)!;
+    const A = P.region.arena;
+    const ax = A.x + P.ox, az = A.z + P.oz;
+    const p = this.host.player().position;
+    const cx = (P.bounds.x0 + P.bounds.x1) / 2, cz = (P.bounds.z0 + P.bounds.z1) / 2;
+    this.once(`region:${id}`, () => ({
+      title: S.title, sub: S.sub, lines: S.lines,
+      shots: [
+        { from: this.v(p.x - 60, 90, p.z - 60), to: this.v(p.x + 20, 80, p.z + 10), lookFrom: this.v(cx, 0, cz), lookTo: this.v((cx + ax) / 2, 0, (cz + az) / 2), dur: 9 },
+        { from: this.v(ax + 90, 55, az + 70), to: this.v(ax + 50, 35, az - 50), lookFrom: this.v(ax, 4, az), lookTo: this.v(ax, 2, az), dur: 8 },
+        { from: this.v(p.x + 18, 16, p.z + 18), to: this.camHome(), lookFrom: this.playerLook(), lookTo: this.playerLook(), dur: 5 },
+      ],
+    }));
+  }
+
+  private bossScene(b: { region: Placed; mech: Mech }): void {
+    const id = b.region.region.id;
+    const S = SCENES.boss[id];
+    if (!S) return;
+    const info = ARCHETYPES[b.region.region.boss.arch];
+    const B = b.mech.position.clone();
+    const sc = info.boss?.scale ?? 1.5;
+    const head = B.clone().add(this.v(0, 4.5 * sc, 0));
+    const p = this.host.player().position;
+    const a = Math.atan2(p.x - B.x, p.z - B.z);
+    const ring = (ang: number, r: number, y: number) => this.v(B.x + Math.sin(ang) * r, y, B.z + Math.cos(ang) * r);
+    this.once(`boss:${id}`, () => ({
+      title: info.label, sub: info.boss?.title, lines: S.lines,
+      shots: [
+        { from: ring(a + 0.9, 26 * sc / 1.5, 14), to: ring(a + 0.2, 20 * sc / 1.5, 9), lookFrom: head, lookTo: head, dur: 6 },
+        { from: ring(a - 0.35, 11 * sc / 1.5, 1.6), to: ring(a - 0.6, 9 * sc / 1.5, 1.2), lookFrom: head, lookTo: head.clone().add(this.v(0, 1, 0)), dur: 6 },
+        { from: ring(a, 30, 12), to: this.camHome(), lookFrom: head, lookTo: this.playerLook(), dur: 4 },
+      ],
+    }));
+  }
+
+  private fallenScene(id: string, at: THREE.Vector3): void {
+    const lines = SCENES.fallen[id];
+    if (!lines) return;
+    const home = this.camHome();
+    const look = at.clone().add(this.v(0, 2, 0));
+    this.once(`fallen:${id}`, () => ({
+      title: id === 'citadel' ? 'THE ANVIL WAKES' : undefined,
+      sub: id === 'citadel' ? 'Under the Iron Throne' : undefined,
+      lines,
+      shots: [
+        { from: home.clone().add(this.v(0, 6, 0)), to: home.clone().add(this.v(0, 22, 0)).lerp(look, 0.15), lookFrom: look, lookTo: look, dur: 8 },
+        { from: home.clone().add(this.v(0, 22, 0)).lerp(look, 0.15), to: home, lookFrom: look, lookTo: this.playerLook(), dur: 6 },
+      ],
+    }));
+  }
+
+  /** Wren, a Lamplighter: camps beside the beacon you last rested at. Talk with E. */
+  private placeWren(): void {
+    const b = WORLD_BEACONS.find((x) => x.gid === this.state.beacon) ?? null;
+    const bx = b ? b.x : WORLD_START.x, bz = b ? b.z : WORLD_START.z, h = b ? b.heading : WORLD_START.heading;
+    let spot: [number, number] | null = null;
+    for (const d of [13, 11, 16]) for (const side of [1, -1]) {
+      const x = bx + Math.cos(h) * d * side + Math.sin(h) * 4, z = bz - Math.sin(h) * d * side + Math.cos(h) * 4;
+      if (!spot && worldWalkable(x, z, 4)) spot = [x, z];
+    }
+    if (!spot) { this.removeWren(); return; }
+    if (!this.wren) {
+      const base = structuredClone(ARCHETYPES.scout.loadout);
+      base.paint = { ...base.paint, primary: '#cdbb93', secondary: '#34302b', glow: '#ffb347' };
+      const model = new MechModel(base, 0.95);
+      const label = makeLabel('WREN', 'LAMPLIGHTER');
+      model.root.add(label);
+      label.position.set(0, 8.2, 0);
+      this.host.scene.add(model.root);
+      this.wren = { model, label, x: 0, z: 0 };
+    }
+    this.wren.x = spot[0];
+    this.wren.z = spot[1];
+    this.wren.model.root.position.set(spot[0], 0, spot[1]);
+  }
+
+  private removeWren(): void {
+    if (!this.wren) return;
+    this.wren.model.root.removeFromParent();
+    this.wren.model.dispose();
+    (this.wren.label.material as THREE.SpriteMaterial).map?.dispose();
+    this.wren.label.material.dispose();
+    this.wren = null;
+  }
+
+  private talkToWren(): void {
+    const w = this.wren;
+    if (!w) return;
+    const stage = Math.min(WREN_TALK.length - 1, this.cleared.length);
+    const talk = WREN_TALK[stage];
+    const first = !this.seen(`talk:${stage}`);
+    const lines: Line[] = first ? talk.lines : [{ who: 'wren', text: WREN_RUMOURS[this.state.talks++ % WREN_RUMOURS.length] }];
+    this.mark(`talk:${stage}`);
+    const p = this.host.player().position;
+    const d = this.v(w.x - p.x, 0, w.z - p.z).normalize();
+    const side = this.v(d.z, 0, -d.x);
+    // a two-shot from the side: both frames in profile, Wren a little larger
+    const mid = this.v((p.x + w.x) / 2, 0, (p.z + w.z) / 2).addScaledVector(d, 1.5);
+    const look = mid.clone().add(this.v(0, 4, 0));
+    this.radioCur = null;
+    this.host.playScene({
+      id: 'wren', lines,
+      shots: [{ from: mid.clone().addScaledVector(side, 15).addScaledVector(d, 3).add(this.v(0, 5.5, 0)), to: mid.clone().addScaledVector(side, 12).addScaledVector(d, 4).add(this.v(0, 4.5, 0)), lookFrom: look, lookTo: look, dur: 14 }],
+      onEnd: () => {
+        const g = talk.gift;
+        if (!g || this.state.gifts.includes(stage)) return;
+        this.state.gifts.push(stage);
+        for (const [k, n] of Object.entries(g.items ?? {})) this.state.inv.items[k as ItemId] = Math.min(itemDef(k as ItemId).max, (this.state.inv.items[k as ItemId] ?? 0) + (n ?? 0));
+        for (const [k, n] of Object.entries(g.materials ?? {})) this.state.inv.materials[k as MaterialId] = (this.state.inv.materials[k as MaterialId] ?? 0) + (n ?? 0);
+        this.host.message(g.text, 'good');
+        this.saveNow();
+      },
+    });
+  }
+
+  /** Echo logs: three per open region, in fixed places; once found they stay found. */
+  private buildLogs(): void {
+    this.logGroup.clear();
+    this.logPickups = [];
+    for (const P of PLACED) {
+      if (!this.isOpen(P.region.id)) continue;
+      const logs = ECHO_LOGS.filter((l) => l.region === P.region.id);
+      const rand = rng(911 + P.index * 37);
+      let n = 0;
+      for (let tries = 0; tries < 600 && n < logs.length; tries++) {
+        const b = P.region.bounds;
+        const x = P.ox + b.x0 + rand() * (b.x1 - b.x0), z = P.oz + b.z0 + rand() * (b.z1 - b.z0);
+        if (!worldWalkable(x, z, 5)) continue;
+        const A = P.region.arena;
+        if (Math.hypot(x - (A.x + P.ox), z - (A.z + P.oz)) < A.r + 8) continue;
+        if (WORLD_BEACONS.some((bb) => Math.hypot(bb.x - x, bb.z - z) < 25)) continue;
+        if (this.logPickups.some((q) => Math.hypot(q.x - x, q.z - z) < 60)) continue;
+        const log = logs[n++];
+        if (this.state.logs.includes(log.id)) continue;
+        const g = new THREE.Group();
+        g.position.set(x, 0, z);
+        const holo = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.12), new THREE.MeshStandardMaterial({ color: '#0a1a22', emissive: '#5ad8ff', emissiveIntensity: 2.4, transparent: true, opacity: 0.85 }));
+        holo.position.y = 1.6;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.25, 1.1, 8), new THREE.MeshStandardMaterial({ color: '#2a2e33', metalness: 0.8, roughness: 0.4 }));
+        post.position.y = 0.55;
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.4, 9, 8, 1, true), new THREE.MeshBasicMaterial({ color: '#5ad8ff', transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }));
+        beam.position.y = 4.5;
+        g.add(holo, post, beam);
+        this.logGroup.add(g);
+        this.logPickups.push({ id: log.id, x, z, obj: g });
+      }
+    }
+  }
+
 
   /** Regions you can enter: the first, and each one after a cleared region. */
   private isOpen(id: string): boolean {
@@ -132,6 +383,8 @@ export class ExpeditionDirector {
     this.spawnAll();
     this.placeDrop();
     this.buildPickups();
+    this.buildLogs();
+    this.placeWren();
     const b = WORLD_BEACONS.find((x) => x.gid === this.state.beacon);
     return b ? { pos: this.beaconSpot(b), heading: b.heading } : { pos: new THREE.Vector3(WORLD_START.x, 0, WORLD_START.z), heading: WORLD_START.heading };
   }
@@ -218,6 +471,8 @@ export class ExpeditionDirector {
       boss.engaged = false;
       this.cleared.push(reg.id);
       const line = this.hooks.bossDefeated(reg.id);
+      const at = m.position.clone();
+      this.pending = { t: 2.2, play: () => this.fallenScene(reg.id, at) };
       this.showBanner(`${ARCHETYPES[reg.boss.arch].label.toUpperCase()} DEFEATED`);
       this.host.message(line, 'good');
       const link = LINKS.find((l) => l.from === reg.id);
@@ -271,6 +526,8 @@ export class ExpeditionDirector {
     if (this.state.drop) this.host.message('Your dropped scrap was lost', 'warn');
     this.state.drop = this.scrap > 0 ? { x: p.position.x, z: p.position.z, amount: this.scrap } : null;
     if (this.scrap > 0) this.host.message(`${this.scrap} scrap dropped. Return here to recover it.`, 'warn');
+    this.say('firstDeath');
+    this.lowWarned = false;
     this.scrap = 0;
     this.saveNow();
     this.placeDrop();
@@ -311,7 +568,9 @@ export class ExpeditionDirector {
     this.spawnAll();
     this.state.taken = [];
     this.buildPickups();
+    this.placeWren();
     this.saveNow();
+    if (first) this.say('firstBeacon');
     audio.play('reload', this.host.player().position, 1);
     this.showBanner(first ? 'BEACON LIT' : 'FRAME RESTORED');
     if (openMenu) { this.restingAt = b.gid; this.openMenu('beacon'); }
@@ -336,6 +595,7 @@ export class ExpeditionDirector {
     this.closeMenu();
     this.rest(b, false, false);
     this.host.message(`Travelled to ${b.name}`, 'info');
+    this.say('firstTravel');
     return true;
   }
 
@@ -345,6 +605,7 @@ export class ExpeditionDirector {
     this.state.inv = craft(this.state.inv, def);
     this.saveNow();
     this.host.message(`${def.name} crafted: press ${def.key} to use it`, 'good');
+    this.say('firstCraft');
     return true;
   }
 
@@ -380,6 +641,8 @@ export class ExpeditionDirector {
 
   update(dt: number, live: boolean): void {
     const input = this.host.input;
+    this.tickRadio(dt);
+    for (const l of this.logPickups) if (l.obj) l.obj.children[0].rotation.y += dt * 1.2;
     this.healCd -= dt;
     if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) this.banner = null; }
     if (this.dropMarker) this.dropMarker.children[1].rotation.y += dt * 2;
@@ -410,6 +673,29 @@ export class ExpeditionDirector {
     p.speedMult = this.buffs.has('phase') ? 1.25 : 1;
     p.coolMult = this.buffs.has('coolant') ? 2 : 1;
 
+    if (!this.seen('scene:intro')) { this.introScene(); return; }
+    if (this.pending) { this.pending.t -= dt; if (this.pending.t <= 0) { const f = this.pending.play; this.pending = null; f(); return; } }
+    if (!this.lowWarned && p.structure < p.stats.structure * 0.3) { this.lowWarned = true; this.say('lowHealth'); }
+    if (p.structure > p.stats.structure * 0.6) this.lowWarned = false;
+    for (const l of this.logPickups) {
+      if (!l.obj || Math.hypot(pos.x - l.x, pos.z - l.z) > 4) continue;
+      l.obj.removeFromParent();
+      l.obj = null;
+      const log = ECHO_LOGS.find((x) => x.id === l.id)!;
+      if (!this.state.logs.includes(log.id)) this.state.logs.push(log.id);
+      this.saveNow();
+      audio.play('ui', pos, 1);
+      this.host.message(`Echo log found: ${log.title} (${this.state.logs.length}/${ECHO_LOGS.length})`, 'info');
+      this.radioQ.unshift({ who: 'log', text: `${log.title}. ${log.text}` });
+      this.radioCur = null;
+      this.say('firstLog');
+    }
+    if (this.wren) {
+      const w = this.wren.model;
+      w.root.rotation.y = Math.atan2(pos.x - this.wren.x, pos.z - this.wren.z);
+      w.update(dt, IDLE);
+    }
+
     if (input.wasPressed('KeyM')) { this.openMenu('map'); return; }
     for (const it of ITEMS) if (input.wasPressed(`Digit${it.key}`)) this.useItem(it.id);
 
@@ -418,6 +704,7 @@ export class ExpeditionDirector {
       this.state.visited.push(here);
       this.host.message(`Map updated: ${regionAt(pos.x, pos.z).region.name}`, 'info');
       this.saveNow();
+      this.regionScene(here);
     }
     const z = zoneAtWorld(pos.x, pos.z);
     if (z && z !== this.zone) { this.zone = z; this.showBanner(z.toUpperCase()); }
@@ -436,6 +723,7 @@ export class ExpeditionDirector {
       pk.obj = null;
       this.state.taken.push(pk.id);
       this.addMaterial(pk.mat, 1);
+      this.say('firstMaterial');
       audio.play('reload', pos, 0.6);
     }
 
@@ -478,7 +766,13 @@ export class ExpeditionDirector {
         this.host.explosion(new THREE.Vector3(g.x, 3, g.z), 1.2);
         const reg = PLACED.find((x) => x.region.id === g.region)!.region;
         this.host.message(g.kind === 'boss' ? `${reg.arena.name} lies ahead…` : 'Shortcut opened', g.kind === 'boss' ? 'warn' : 'good');
+        this.say(g.kind === 'boss' ? 'bossGate' : 'shortcut');
       };
+    }
+    if (!act && this.wren && Math.hypot(pos.x - this.wren.x, pos.z - this.wren.z) < 7) {
+      const stage = Math.min(WREN_TALK.length - 1, this.cleared.length);
+      this.prompt = `E · Talk to Wren${!this.seen(`talk:${stage}`) ? '  ◆' : ''}`;
+      act = () => this.talkToWren();
     }
     if (act && input.wasPressed('KeyE')) act();
 
@@ -491,6 +785,7 @@ export class ExpeditionDirector {
         this.host.setBossEngaged(b.mech, true);
         this.showBanner(info.label.toUpperCase());
         this.host.message(`${info.boss?.title ?? info.label} awakens`, 'warn');
+        this.bossScene(b);
       }
     }
     // leaving the boss arena calms the boss down again (it heals back up)
@@ -533,8 +828,10 @@ export class ExpeditionDirector {
       drop: d ? { x: d.x, z: d.z } : null,
       inv: structuredClone(this.state.inv),
       buffs: [...this.buffs].map(([id, left]) => ({ id, left: Math.ceil(left) })),
+      radio: this.radioCur ? { speaker: SPEAKERS[this.radioCur.line.who].name, role: SPEAKERS[this.radioCur.line.who].role, color: SPEAKERS[this.radioCur.line.who].color, text: this.radioCur.line.text } : null,
+      logs: [...this.state.logs],
     };
   }
 
-  dispose(): void { this.pickupGroup.removeFromParent(); }
+  dispose(): void { this.pickupGroup.removeFromParent(); this.logGroup.removeFromParent(); this.removeWren(); }
 }

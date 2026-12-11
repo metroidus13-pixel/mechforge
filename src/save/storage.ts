@@ -1,5 +1,6 @@
 import { EMPTY_EXPEDITION, type ExpeditionSave } from '../expedition/Director';
 import { REGIONS } from '../expedition/regions';
+import { ECHO_LOGS } from '../expedition/story';
 import { WORLD_BEACONS, WORLD_GATES } from '../expedition/world';
 import { ITEMS, MATERIALS, type Inventory } from '../expedition/crafting';
 import type { Loadout } from '../mech/types';
@@ -154,6 +155,12 @@ function validExpedition(e: unknown): ExpeditionSave {
   const regionIds = REGIONS.map((r) => r.id);
   const v = new Set<string>([regionIds[0], ...out.lit.map((g) => g.split(':')[0]), ...saved.filter((s): s is string => typeof s === 'string')]);
   out.visited = regionIds.filter((id) => v.has(id));
+  const x = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
+  const strs = (a: unknown) => (Array.isArray(a) ? a.filter((t): t is string => typeof t === 'string') : []);
+  out.seen = strs(x.seen);
+  out.logs = strs(x.logs).filter((id) => ECHO_LOGS.some((l) => l.id === id));
+  out.gifts = Array.isArray(x.gifts) ? x.gifts.filter((n): n is number => typeof n === 'number') : [];
+  out.talks = Math.max(0, Math.floor(Number(x.talks) || 0));
   return out;
 }
 

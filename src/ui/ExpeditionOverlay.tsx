@@ -3,6 +3,8 @@ import type { Battle } from '../game/Battle';
 import type { ExpeditionHud } from '../expedition/Director';
 import { WORLD_BEACONS } from '../expedition/world';
 import { ITEMS, MATERIALS, canCraft, type MaterialId } from '../expedition/crafting';
+import { ECHO_LOGS } from '../expedition/story';
+import { REGIONS } from '../expedition/regions';
 import { WorldMap } from './WorldMap';
 import { audio } from '../engine/AudioEngine';
 
@@ -61,8 +63,26 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
             <button className="title-btn main small" onClick={() => { click(); resume(); }}><span>CONTINUE</span></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('map'); refresh(); }}><span>TRAVEL</span><small>{x.lit.length} beacon{x.lit.length === 1 ? '' : 's'} lit</small></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('craft'); refresh(); }}><span>CRAFT</span><small>Items from materials</small></button>
+            <button className="title-btn small" onClick={() => { click(); exp.openMenu('archive'); refresh(); }}><span>ARCHIVE</span><small>{x.logs.length} of {ECHO_LOGS.length} echo logs found</small></button>
             <button className="title-btn small" onClick={() => { click(); leave(onGarage); }}><span>EDIT AT GARAGE</span><small>You return to this beacon</small></button>
             <button className="title-btn small" onClick={() => { click(); leave(onMenu); }}><span>RETURN TO MENU</span><small>Progress is saved here</small></button>
+          </div>
+        </div>
+      )}
+      {x.menu === 'archive' && (
+        <div className="xo-panel archive">
+          <div className="xo-head"><span>ARCHIVE</span><b>Echo logs · {x.logs.length}/{ECHO_LOGS.length}</b><button className="xo-x" onClick={() => { click(); back(); }}>◂ BEACON</button></div>
+          <div className="xo-logs">
+            {REGIONS.map((r) => (
+              <div key={r.id} className="xo-logregion">
+                <div className="xo-logtitle">{x.visited.includes(r.id) ? r.name.toUpperCase() : 'UNCHARTED'}</div>
+                {ECHO_LOGS.filter((l) => l.region === r.id).map((l) => x.logs.includes(l.id) ? (
+                  <div key={l.id} className="xo-log"><b>{l.title}</b><p>{l.text}</p></div>
+                ) : (
+                  <div key={l.id} className="xo-log missing"><b>Unrecovered log</b><p>Look for a blue light rising from the ground.</p></div>
+                ))}
+              </div>
+            ))}
           </div>
         </div>
       )}

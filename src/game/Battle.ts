@@ -18,6 +18,7 @@ import { CameraRig } from './CameraRig';
 import { PlayerController } from './PlayerController';
 import { PROVOKE_TIME, AIController } from '../ai/AIController';
 import { worldWalkable } from '../expedition/world';
+import { ScenePlayer, type SceneDef } from './Scene';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
@@ -128,6 +129,8 @@ export class Battle {
     this.input.sensitivity = 0.0022 * this.opts.sensitivity;
     this.input.invertY = this.opts.invertY;
     this.input.onLockChange = (locked) => {
+      // Escape during a cutscene skips it (and pauses, since the mouse was released)
+      if (!locked && this.scene) this.endScene();
       if (!locked && (this.phase === 'fighting' || this.phase === 'intro')) this.paused = true;
       if (locked) {
         if (!this.started && this.opts.duel) this.opts.duel.net.send({ t: 'engaged' });
@@ -308,6 +311,8 @@ export class Battle {
       message: (t, k) => self.pushMessage(t, k),
       explosion: (pos, size) => self.effects.explosion(pos, size),
       setMenuPause: (on) => self.setMenuPause(on),
+      playScene: (def) => self.playScene(def),
+      get camera() { return self.renderer.camera; },
     };
   }
 
@@ -321,6 +326,26 @@ export class Battle {
   requestLock(): void {
     audio.resume();
     this.input.requestLock();
+  }
+
+  /* ───────── cutscenes ───────── */
+  scene: ScenePlayer | null = null;
+  playScene(def: SceneDef): void {
+    if (this.scene) this.endScene();
+    this.scene = new ScenePlayer(def);
+    this.input.releaseVirtual();
+    this.overlay?.classList.add('hidden');
+    this.publishHud(true);
+  }
+  /** Next subtitle line (also used by clicks and taps on the cutscene). */
+  advanceScene(): void { this.scene?.next(); }
+  endScene(): void {
+    const s = this.scene;
+    if (!s) return;
+    this.scene = null;
+    this.overlay?.classList.remove('hidden');
+    s.def.onEnd?.();
+    this.publishHud(true);
   }
 
   /** Expedition menus (map, beacon) freeze the world without the pause screen. */
@@ -610,7 +635,13 @@ export class Battle {
     this.fpsT += realDt;
     if (this.fpsT >= 0.5) { this.fps = Math.round(this.frames / this.fpsT); this.frames = 0; this.fpsT = 0; this.autoResolution(); }
 
-    if (!this.paused || (this.opts.duel && this.started)) {
+    if (this.scene && this.started && !this.paused) {
+      // cutscene: the world holds still while the camera plays its shots
+      this.scene.update(dt, this.input);
+      if (this.scene.done) this.endScene();
+      else this.scene.applyCamera(this.renderer.camera);
+      this.publishHud(false);
+    } else if (!this.paused || (this.opts.duel && this.started)) {
       if (this.phase === 'victory' || this.phase === 'defeat') {
         this.endTimer -= dt;
         this.timeScale = Math.min(1, this.timeScale + dt * 0.25);
@@ -800,6 +831,7 @@ export class Battle {
       aimDistance: this.rig.aimDistance,
       fps: this.fps,
       expedition: this.exp ? this.exp.hud() : null,
+      scene: this.scene ? this.scene.hud() : null,
     });
   }
 

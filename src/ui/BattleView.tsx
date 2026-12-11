@@ -56,8 +56,28 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
   const showStart = battle && !s.started;
   return (
     <div className={`battle-root ${TOUCH ? 'touch' : ''}`} ref={ref}>
-      {battle && <HUD s={s} />}
-      {battle && TOUCH && s.started && !s.paused && !s.expedition?.menu && (s.phase === 'intro' || s.phase === 'fighting') && <TouchControls battle={battle} s={s} />}
+      {battle && !s.scene && <HUD s={s} />}
+      {battle && s.scene && (
+        <div className="scene-root" onClick={() => battle.advanceScene()}>
+          <div className="scene-bar top" />
+          <div className="scene-bar bottom" />
+          {s.scene.title && (
+            <div className="scene-title" key={s.scene.title}>
+              <h1>{s.scene.title}</h1>
+              {s.scene.sub && <div>{s.scene.sub}</div>}
+            </div>
+          )}
+          {s.scene.text && (
+            <div className="scene-sub" key={s.scene.index}>
+              <b style={{ color: s.scene.color }}>{s.scene.speaker}<small>{s.scene.role}</small></b>
+              <p>{s.scene.text}</p>
+            </div>
+          )}
+          <div className="scene-hint">{TOUCH ? 'TAP for next line' : 'SPACE next line · ESC skip'}</div>
+          <button className="scene-skip" onClick={(e) => { e.stopPropagation(); battle.endScene(); }}>SKIP ▸▸</button>
+        </div>
+      )}
+      {battle && TOUCH && s.started && !s.paused && !s.expedition?.menu && !s.scene && (s.phase === 'intro' || s.phase === 'fighting') && <TouchControls battle={battle} s={s} />}
       {!battle && !error && (
         <div className="overlay-center loading">
           <div className="spinner" />
