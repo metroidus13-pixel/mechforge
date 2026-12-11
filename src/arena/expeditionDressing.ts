@@ -124,7 +124,7 @@ function rng(seed: number) {
 export interface Dressing { update(dt: number, t: number): void; dispose(): void; shafts: { x: number; y: number; z: number }[] }
 
 /** Dress a region: skyline, set pieces, clutter. */
-export function dressRegion(group: THREE.Group, physics: Physics, region: RegionDef, detailed: boolean): Dressing {
+export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: Pick<Physics, 'addStaticBox'>, region: RegionDef, detailed: boolean, blocked: (x: number, z: number) => boolean = () => false): Dressing {
   const D = new Detailer(group, region.theme.atmosphere === 'night');
   const disposables: { dispose(): void }[] = [D];
   const rand = rng(91 + region.id.charCodeAt(0));
@@ -162,7 +162,8 @@ export function dressRegion(group: THREE.Group, physics: Physics, region: Region
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     m.rotation.y = rot;
-    group.add(m);
+    m.userData.dynamic = true;
+    skyGroup.add(m);
     return m;
   };
   for (let layer = 0; layer < 2; layer++) {
@@ -171,6 +172,7 @@ export function dressRegion(group: THREE.Group, physics: Physics, region: Region
       const a = (i / n) * Math.PI * 2 + rand() * 0.15;
       const R = R0 + layer * 220 + rand() * 80;
       const x = cx + Math.cos(a) * R, z = cz + Math.sin(a) * R;
+      if (blocked(x, z)) continue;
       const mat = layer === 0 ? skyMat : skyFar;
       const s = 1 + layer * 0.8;
       if (region.id === 'rustgate') {
@@ -204,7 +206,6 @@ export function dressRegion(group: THREE.Group, physics: Physics, region: Region
       }
     }
   }
-  for (const o of group.children) if ((o as THREE.Mesh).material === skyMat || (o as THREE.Mesh).material === skyFar) o.userData.dynamic = true;
 
   // ── per-region set pieces ──
   const spots = wallSpots(region, 11);

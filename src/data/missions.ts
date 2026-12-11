@@ -1,4 +1,3 @@
-import { REGIONS } from '../expedition/regions';
 import type { ArchetypeId } from './archetypes';
 
 export type ArenaId = 'industrial' | 'industrial_night' | 'mesa' | 'expedition';
@@ -50,13 +49,12 @@ export interface MissionDef {
 
 export const HANDLER = 'Handler Okafor';
 
-/** Souls-like expedition: one mission per region, played in order. */
-export const EXPEDITIONS: MissionDef[] = REGIONS.map((r) => ({
-  id: `x_${r.id}`, name: r.name, arena: 'expedition' as const, region: r.id, difficulty: r.difficulty, reward: r.reward, expedition: true, enemies: [],
-  briefing: r.briefing, tips: r.tips,
-}));
-/** The first region (kept for tests and old references). */
-export const EXPEDITION: MissionDef = EXPEDITIONS[1];
+/** Souls-like expedition: one connected world of regions. */
+export const EXPEDITION: MissionDef = {
+  id: 'x_world', name: 'Expedition', arena: 'expedition', difficulty: 5, reward: 0, expedition: true, enemies: [],
+  briefing: 'One long road through four regions. Light beacons to rest, travel and craft. M opens the map. Keys 1 to 5 use crafted items.',
+  tips: [],
+};
 
 
 export const MISSIONS: MissionDef[] = [

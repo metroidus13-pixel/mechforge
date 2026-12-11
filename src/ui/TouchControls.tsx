@@ -1,3 +1,4 @@
+import { ITEMS } from '../expedition/crafting';
 import { useEffect, useRef, useState } from 'react';
 import type { Battle } from '../game/Battle';
 import type { HudState } from '../game/hudStore';
@@ -85,9 +86,19 @@ export function TouchControls({ battle, s }: { battle: Battle; s: HudState }) {
         {tap('RELOAD', 'KeyR', 'small reload')}
         {s.expedition && tap('USE', 'KeyE', 'small use')}
         {s.expedition && tap('KIT', 'KeyH', 'small kit')}
+        {s.expedition && tap('MAP', 'KeyM', 'small map')}
         {tap('TARGET', 'Tab', 'small target')}
         {tap(s.lockOn ? 'UNLOCK' : 'LOCK ON', 'KeyQ', `small lock ${s.lockOn ? 'on' : ''}`)}
       </div>
+      {s.expedition && (
+        <div className="tc-items">
+          {ITEMS.filter((it) => (s.expedition!.inv.items[it.id] ?? 0) > 0).map((it) => (
+            <button key={it.id} className="tc-item" onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); input.holdKey(`Digit${it.key}`, true); setTimeout(() => input.holdKey(`Digit${it.key}`, false), 80); }}>
+              {it.short}<b>{s.expedition!.inv.items[it.id]}</b>
+            </button>
+          ))}
+        </div>
+      )}
       <button className="tc-pause" onPointerDown={(e) => { e.stopPropagation(); battle.setPaused(true); }}>❚❚</button>
     </div>
   );

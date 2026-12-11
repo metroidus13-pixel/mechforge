@@ -14,14 +14,16 @@ import { DuelResult } from './ui/DuelResult';
 import type { DuelSetup } from './game/Battle';
 import type { ArenaId } from './data/missions';
 import type { Loadout } from './mech/types';
-import { boardStage, settleBattle, type Settlement } from './game/economy';
+import { boardStage, settleBattle, settleBoss, type Settlement } from './game/economy';
+import { getRegion } from './expedition/regions';
+import { EXPEDITION } from './data/missions';
 import { EMPTY_EXPEDITION } from './expedition/Director';
 import { ExpeditionScreen } from './ui/ExpeditionScreen';
 import { BountiesScreen } from './ui/BountiesScreen';
 import { generateBoard, REFRESH_COST } from './data/contracts';
 import { rankIndex } from './data/progression';
 
-type Screen = { id: 'menu' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
+type Screen = { id: 'menu' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage'; back?: 'expedition' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
 
 export default function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
@@ -82,10 +84,19 @@ export default function App() {
         key={screen.run}
         duel={duel}
         expedition={mission.expedition ? {
-          state: profile.expedition[mission.region ?? ''] ?? EMPTY_EXPEDITION,
-          save: (st) => setProfile((p) => ({ ...p, expedition: { ...p.expedition, [mission.region ?? '']: st } })),
+          state: profile.expedition ?? EMPTY_EXPEDITION,
+          save: (st) => setProfile((p) => ({ ...p, expedition: st })),
           bank: (c) => setProfile((p) => ({ ...p, credits: p.credits + c })),
+          cleared: profile.regionsCleared,
+          bossDefeated: (id) => {
+            const region = getRegion(id);
+            const line = settleBoss(profileRef.current, id, region).line;
+            setProfile((p) => { const n = settleBoss(p, id, region).profile; profileRef.current = n; return n; });
+            return line;
+          },
         } : undefined}
+        onMenu={() => setScreen({ id: 'menu' })}
+        onGarage={() => setScreen({ id: 'garage', back: 'expedition' })}
         mission={mission}
         loadout={duel ? duelLoadout(profile) : battleLoadout(profile)}
         settings={profile.settings}
@@ -125,7 +136,8 @@ export default function App() {
     return <DuelResult result={screen.result} opponent={screen.opponent} onLobby={() => setScreen({ id: 'duel' })} />;
   }
   if (screen.id === 'garage') {
-    return <Garage profile={profile} onChange={setProfile} onExit={() => setScreen({ id: 'menu' })} />;
+    const back = screen.back;
+    return <Garage profile={profile} onChange={setProfile} backLabel={back ? 'BACK TO EXPEDITION' : undefined} onExit={() => setScreen(back ? { id: 'battle', mission: EXPEDITION, run: Date.now() } : { id: 'menu' })} />;
   }
   const deploy = (m: MissionDef) => setScreen({ id: 'battle', mission: m, run: Date.now() });
   if (screen.id === 'expedition') {

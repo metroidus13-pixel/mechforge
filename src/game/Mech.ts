@@ -45,6 +45,11 @@ export class Mech {
   armor: number;
   energy: number;
   heat = 0;
+  /** Expedition buffs: outgoing damage, damage taken, speed and cooling multipliers. */
+  outMult = 1;
+  takenMult = 1;
+  speedMult = 1;
+  coolMult = 1;
   overheated = false;
   alive = true;
 
@@ -160,7 +165,8 @@ export class Mech {
       ctx.onDamage(this, shown, attacker, point);
       return;
     }
-    amount *= this.damageMult;
+    amount *= this.damageMult * this.takenMult;
+    if (attacker) amount *= attacker.outMult;
     // AI opponents hit a little softer (difficulty tuning); duel opponents are unaffected
     if (this.isPlayer && attacker && !attacker.isPlayer && !attacker.remote) amount *= DIFFICULTY.enemyDamage;
     amount = Math.min(amount, (this.armor + this.structure) / Math.max(0.5, 1 - this.stats.armorResist) + 1);
@@ -250,7 +256,7 @@ export class Mech {
     // ── resources ──
     this.fireTimer += dt;
     const coolMul = this.overheated ? 1.6 : this.fireTimer > 1 ? 1.35 : 1;
-    this.heat = Math.max(0, this.heat - s.cooling * coolMul * dt);
+    this.heat = Math.max(0, this.heat - s.cooling * coolMul * this.coolMult * dt);
     if (this.overheated && this.heat <= s.heatCapacity * 0.35) this.overheated = false;
 
     const wantsBoost = cmd.boost && cmd.move.lengthSq() > 0.01 && !this.boostLock;
@@ -293,7 +299,7 @@ export class Mech {
     } else {
       // ── locomotion ──
       const overheatSlow = this.overheated ? 0.7 : 1;
-      const maxSpeed = (this.boosting ? s.boostSpeed : s.speed) * overheatSlow;
+      const maxSpeed = (this.boosting ? s.boostSpeed : s.speed) * overheatSlow * this.speedMult;
       const mv = cmd.move;
       const moveLen = Math.min(1, mv.length());
       const desired = new THREE.Vector3(mv.x, 0, mv.y);

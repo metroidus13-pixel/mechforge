@@ -1,5 +1,7 @@
 import { EMPTY_EXPEDITION, type ExpeditionSave } from '../expedition/Director';
-import { REGIONS, getRegion } from '../expedition/regions';
+import { REGIONS } from '../expedition/regions';
+import { WORLD_BEACONS, WORLD_GATES } from '../expedition/world';
+import { ITEMS, MATERIALS, type Inventory } from '../expedition/crafting';
 import type { Loadout } from '../mech/types';
 import { DEFAULT_PLAYER_LOADOUT } from '../data/archetypes';
 import { hasPart, PARTS } from '../data/parts';
@@ -42,7 +44,7 @@ export interface Profile {
   duelLoadout: Loadout | null;
   duelDesigns: Loadout[];
   /** Souls-like expedition progress per region: last beacon, lit beacons, opened gates, dropped scrap. */
-  expedition: Record<string, ExpeditionSave>;
+  expedition: ExpeditionSave;
   expeditionClears: number;
   /** Regions whose boss has fallen (opens the next region). */
   regionsCleared: string[];
@@ -108,7 +110,7 @@ export function defaultProfile(): Profile {
     duelLosses: 0,
     duelLoadout: null,
     duelDesigns: [],
-    expedition: {},
+    expedition: structuredClone(EMPTY_EXPEDITION),
     expeditionClears: 0,
     regionsCleared: [],
     bountiesWon: 0,
@@ -141,28 +143,42 @@ export function battleLoadout(p: Profile, l: Loadout = p.loadout): Loadout {
   return { ...l, levels: p.weaponLevels };
 }
 
-/** Per-region saves. Saves from before regions held one Ashfall run at the top level. */
-function validExpeditions(e: unknown): Record<string, ExpeditionSave> {
-  if (!e || typeof e !== 'object') return {};
-  if ('lit' in e) return { ashfall: validExpedition(e, 'ashfall') };
-  const out: Record<string, ExpeditionSave> = {};
-  for (const r of REGIONS) if ((e as Record<string, unknown>)[r.id]) out[r.id] = validExpedition((e as Record<string, unknown>)[r.id], r.id);
-  return out;
-}
-
-/** Load and validate the saved profile, falling back to defaults for anything missing or invalid. */
-function validExpedition(e: unknown, regionId: string): ExpeditionSave {
+/**
+ * The expedition save (one world). Older saves kept one run per region in local ids, or a single
+ * Ashfall run at the top level: their lit beacons and opened gates carry over, prefixed with the region.
+ */
+function validExpedition(e: unknown): ExpeditionSave {
   const out = structuredClone(EMPTY_EXPEDITION);
   if (!e || typeof e !== 'object') return out;
-  const x = e as ExpeditionSave;
-  const region = getRegion(regionId);
-  const ids = (a: unknown, ok: string[]) => (Array.isArray(a) ? a.filter((s): s is string => typeof s === 'string' && ok.includes(s)) : []);
-  const beaconIds = region.beacons.map((b) => b.id), gateIds = region.gates.map((g) => g.id);
+  const beaconIds = WORLD_BEACONS.map((b) => b.gid), gateIds = WORLD_GATES.map((g) => g.gid);
+  const ids = (a: unknown, ok: string[], prefix = '') => (Array.isArray(a) ? a.filter((s): s is string => typeof s === 'string').map((s) => prefix + s).filter((s) => ok.includes(s)) : []);
+  const x = e as Partial<ExpeditionSave> & Record<string, unknown>;
+  if (!('inv' in x) && !('lit' in x)) {
+    // per-region record
+    for (const r of REGIONS) {
+      const q = x[r.id] as Partial<ExpeditionSave> | undefined;
+      if (!q) continue;
+      out.lit.push(...ids(q.lit, beaconIds, `${r.id}:`));
+      out.gates.push(...ids(q.gates, gateIds, `${r.id}:`));
+    }
+    return out;
+  }
+  if (!('inv' in x)) {
+    // a single Ashfall run from before regions
+    out.lit = ids(x.lit, beaconIds, 'ashfall:');
+    out.gates = ids(x.gates, gateIds, 'ashfall:');
+    return out;
+  }
   out.beacon = typeof x.beacon === 'string' && beaconIds.includes(x.beacon) ? x.beacon : null;
   out.lit = ids(x.lit, beaconIds);
-  out.gates = ids(x.gates, gateIds).filter((g) => g !== 'boss' || out.lit.includes(beaconIds[beaconIds.length - 1]));
+  out.gates = ids(x.gates, gateIds);
   const d = x.drop;
   out.drop = d && typeof d === 'object' && isFinite(d.x) && isFinite(d.z) && isFinite(d.amount) && d.amount > 0 ? { x: d.x, z: d.z, amount: Math.floor(d.amount) } : null;
+  out.scrap = Math.max(0, Math.floor(Number(x.scrap) || 0));
+  out.taken = Array.isArray(x.taken) ? x.taken.filter((t): t is string => typeof t === 'string') : [];
+  const inv = x.inv as Inventory | undefined;
+  const count = (o: unknown, keys: string[]) => Object.fromEntries(Object.entries((o && typeof o === 'object' ? o : {}) as Record<string, unknown>).filter(([k, v]) => keys.includes(k) && typeof v === 'number' && v > 0).map(([k, v]) => [k, Math.floor(v as number)]));
+  out.inv = { materials: count(inv?.materials, Object.keys(MATERIALS)), items: count(inv?.items, ITEMS.map((i) => i.id)) };
   return out;
 }
 
@@ -192,7 +208,7 @@ export function loadProfile(): Profile {
       duelLosses: Number(data.duelLosses) || 0,
       duelLoadout: validLoadout(data.duelLoadout) ? stripRare(data.duelLoadout) : null,
       duelDesigns: Array.isArray(data.duelDesigns) ? data.duelDesigns.filter(validLoadout).map(stripRare).slice(0, MAX_DESIGNS) : [],
-      expedition: validExpeditions(data.expedition),
+      expedition: validExpedition(data.expedition),
       expeditionClears: Number(data.expeditionClears) || 0,
       // saves from before regions: one Ashfall clear counts as clearing Ashfall
       regionsCleared: Array.isArray(data.regionsCleared)
@@ -254,7 +270,7 @@ export function fromDuelSandbox(p: Profile, sandbox: Profile): Profile {
  * Operations cleared in the old campaign still count (2 each), so older saves keep their unlocks.
  */
 export function renown(p: Profile): number {
-  const lit = Object.values(p.expedition).reduce((a, s) => a + s.lit.length, 0);
+  const lit = p.expedition.lit.length;
   return p.completed.length * 2 + p.regionsCleared.length * 6 + lit + p.bountiesWon;
 }
 

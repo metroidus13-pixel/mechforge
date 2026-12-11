@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react';
-import { EXPEDITIONS, type MissionDef } from '../data/missions';
+import { useMemo } from 'react';
+import { EXPEDITION, type MissionDef } from '../data/missions';
 import { REGIONS } from '../expedition/regions';
+import { WORLD_BEACONS } from '../expedition/world';
+import { ITEMS, MATERIALS, type MaterialId } from '../expedition/crafting';
 import { ARCHETYPES } from '../data/archetypes';
 import { itemName } from '../game/economy';
 import { computeMechStats } from '../mech/stats';
 import { battleLoadout, regionOpen, type Profile } from '../save/storage';
 import { MenuBackdrop } from './MenuBackdrop';
+import { WorldMap } from './WorldMap';
 import { audio } from '../engine/AudioEngine';
 
-const NUM = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+const NUM = ['I', 'II', 'III', 'IV'];
 
 interface Props {
   profile: Profile;
@@ -17,21 +20,16 @@ interface Props {
   onBack: () => void;
 }
 
-/** The expedition route: regions in order, each opened by clearing the one before. */
+/** The expedition: one connected world. Shows the regions you have reached, your last beacon and your pack. */
 export function ExpeditionScreen({ profile, onDeploy, onGarage, onBack }: Props) {
-  const firstOpen = REGIONS.findIndex((r, i) => regionOpen(profile, i) && !profile.regionsCleared.includes(r.id));
-  const [sel, setSel] = useState(firstOpen === -1 ? REGIONS.length - 1 : firstOpen);
-  const [tips, setTips] = useState(false);
   const loadout = useMemo(() => battleLoadout(profile), [profile]);
   const stats = useMemo(() => computeMechStats(loadout), [loadout]);
-  const region = REGIONS[sel];
-  const mission = EXPEDITIONS[sel];
-  const save = profile.expedition[region.id];
-  const boss = ARCHETYPES[region.boss.arch];
-  const reward = boss.boss?.reward;
-  const cleared = profile.regionsCleared.includes(region.id);
-  const beacon = save?.beacon ? region.beacons.find((b) => b.id === save.beacon) : null;
+  const save = profile.expedition;
+  const beacon = WORLD_BEACONS.find((b) => b.gid === save.beacon);
+  const open = REGIONS.filter((_, i) => regionOpen(profile, i)).map((r) => r.id);
   const click = () => { audio.resume(); audio.play('ui'); };
+  const mats = (Object.keys(MATERIALS) as MaterialId[]).filter((m) => (save.inv.materials[m] ?? 0) > 0);
+  const items = ITEMS.filter((it) => (save.inv.items[it.id] ?? 0) > 0);
 
   return (
     <div className="title-root">
@@ -42,40 +40,39 @@ export function ExpeditionScreen({ profile, onDeploy, onGarage, onBack }: Props)
           <button className="xp-back" onClick={() => { click(); onBack(); }}>◂ BACK</button>
           <h2 className="xp-head">EXPEDITION</h2>
           {REGIONS.map((r, i) => {
-            const open = regionOpen(profile, i);
+            const isOpen = open.includes(r.id);
             const done = profile.regionsCleared.includes(r.id);
-            const lit = profile.expedition[r.id]?.lit.length ?? 0;
+            const lit = save.lit.filter((g) => g.startsWith(`${r.id}:`)).length;
+            const boss = ARCHETYPES[r.boss.arch];
             return (
-              <button key={r.id} className={`xp-region ${sel === i ? 'sel' : ''} ${open ? '' : 'locked'} ${done ? 'done' : ''}`} disabled={!open} onClick={() => { click(); setSel(i); setTips(false); }}>
+              <div key={r.id} className={`xp-region static ${isOpen ? '' : 'locked'} ${done ? 'done' : ''}`}>
                 <span className="xp-num">{NUM[i]}</span>
-                <span className="xp-name">{r.name}<small>{!open ? `Clear ${REGIONS[i - 1].name} to open` : done ? 'Cleared' : lit ? `${lit} of ${r.beacons.length} beacons lit` : 'Unexplored'}</small></span>
-                <span className="xp-state">{!open ? '🔒' : done ? '✓' : ''}</span>
-              </button>
+                <span className="xp-name">{isOpen ? r.name : 'Uncharted'}<small>{!isOpen ? `Defeat the boss of ${REGIONS[i - 1].name} to open the way` : done ? `${boss.label} defeated · ${lit}/${r.beacons.length} beacons` : `Boss: ${boss.label} · ${lit}/${r.beacons.length} beacons`}</small></span>
+                <span className="xp-state">{!isOpen ? '🔒' : done ? '✓' : ''}</span>
+              </div>
             );
           })}
         </div>
         <div className="xp-detail">
-          <div className="xp-num big">REGION {NUM[sel]}</div>
-          <h3>{region.name}</h3>
-          <div className="xp-tagline">{region.tagline}</div>
-          <p>{region.briefing}</p>
+          <div className="xp-num big">ONE WORLD · {open.length} OF {REGIONS.length} REGIONS REACHED</div>
+          <h3>{beacon ? beacon.name : 'Rustgate Yards'}</h3>
+          <div className="xp-tagline">{beacon ? `Your last beacon, in ${REGIONS.find((r) => r.id === beacon.region)!.name}` : 'The way in'}</div>
+          <div className="xp-mapbox"><WorldMap save={save} open={open} cleared={profile.regionsCleared} player={null} /></div>
           <div className="xp-facts">
-            <div><span>BOSS</span><b>{boss.label}</b><small>{boss.boss?.title}</small></div>
-            <div><span>BOSS REWARD</span><b>{reward ? itemName(reward) : '—'}</b><small>{reward && profile.owned.includes(reward) ? 'Owned: pays ₵ 6,000 instead' : 'Rare, can\'t be bought'}</small></div>
-            <div><span>BOUNTY</span><b className="mono">₵ {region.reward.toLocaleString()}</b><small>+ scrap you carry out</small></div>
-            <div><span>DANGER</span><b>{'▮'.repeat(region.difficulty)}<i>{'▮'.repeat(8 - region.difficulty)}</i></b><small>{((n) => `${n} elite${n === 1 ? '' : 's'}`)(region.enemies.filter((e) => e.elite).length)}</small></div>
+            <div><span>CARRIED SCRAP</span><b className="mono">{save.scrap}</b><small>Banked as credits when you rest</small></div>
+            <div><span>MATERIALS</span><b>{mats.length ? mats.map((m) => `${save.inv.materials[m]} ${MATERIALS[m].name}`).join(' · ') : '—'}</b><small>Picked up on the ground</small></div>
+            <div><span>ITEMS</span><b>{items.length ? items.map((it) => `${save.inv.items[it.id]} ${it.name}`).join(' · ') : '—'}</b><small>Craft them at a beacon</small></div>
+            <div><span>NEXT REWARD</span><b>{(() => { const r = REGIONS.find((x) => open.includes(x.id) && !profile.regionsCleared.includes(x.id)); const rw = r && ARCHETYPES[r.boss.arch].boss?.reward; return r && rw ? itemName(rw) : 'All bosses defeated'; })()}</b><small>Rare boss part</small></div>
           </div>
-          {beacon && <div className="xp-resume">Resting at <b>{beacon.name}</b>{save?.drop ? ` · ${save.drop.amount} scrap waiting where you fell` : ''}</div>}
-          {cleared && <div className="xp-resume">Cleared. You can return: the region and its boss reset, and the boss pays again.</div>}
-          <button className="xp-tips-btn" onClick={() => setTips((v) => !v)}>{tips ? '▾' : '▸'} Tactics</button>
-          {tips && <ul className="xp-tips">{region.tips.map((t, k) => <li key={k}>{t}</li>)}</ul>}
+          {save.drop && <div className="xp-resume">{save.drop.amount} scrap is waiting where you fell.</div>}
           {stats.issues.length > 0 && <div className="issues">Your frame is not combat ready: {stats.issues[0]}</div>}
           <div className="xp-actions">
-            <button className="title-btn main small" disabled={stats.issues.length > 0} onClick={() => { audio.resume(); onDeploy(mission); }}>
-              <span>{beacon ? 'CONTINUE' : cleared ? 'RETURN' : 'ENTER'} ▸</span>
+            <button className="title-btn main small" disabled={stats.issues.length > 0} onClick={() => { audio.resume(); onDeploy(EXPEDITION); }}>
+              <span>{beacon ? 'CONTINUE' : 'ENTER'} ▸</span>
             </button>
             <button className="title-btn small" onClick={() => { click(); onGarage(); }}><span>GARAGE</span></button>
           </div>
+          <div className="xp-hint">In the world: M opens the map, E rests at a beacon, keys 1 to 5 use items.</div>
         </div>
       </div>
     </div>

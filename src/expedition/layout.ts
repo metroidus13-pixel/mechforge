@@ -12,7 +12,7 @@ export interface GateDef {
   id: string;
   /** Centre and size of the gate slab. */
   x: number; z: number; w: number; d: number;
-  kind: 'shortcut' | 'boss';
+  kind: 'shortcut' | 'boss' | 'link';
   /** The side it opens from: the player must stand where (pos - gate) · side > 0. */
   side: [number, number];
   label: string;

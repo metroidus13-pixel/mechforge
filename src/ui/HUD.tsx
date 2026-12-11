@@ -1,3 +1,4 @@
+import { ITEMS, itemDef } from '../expedition/crafting';
 import type { HudState, HudWeapon } from '../game/hudStore';
 
 const CAT_ICON: Record<string, string> = {
@@ -97,7 +98,16 @@ export function HUD({ s }: { s: HudState }) {
           {s.expedition.banner && <div className="exp-banner" key={s.expedition.banner}>{s.expedition.banner}</div>}
           {s.expedition.prompt && <div className="exp-prompt">{s.expedition.prompt}</div>}
           {s.expedition.dropDist !== null && !s.expedition.dead && <div className="exp-drop">◈ Dropped scrap · {s.expedition.dropDist} m</div>}
-          <div className="exp-kits">H · Repair kit ({s.expedition.kits})<br />Respawn: {s.expedition.beacon}</div>
+          <div className="exp-kits">H · Repair kit ({s.expedition.kits}) · M · Map<br />Respawn: {s.expedition.beacon}</div>
+          <div className="exp-items">
+            {ITEMS.map((it) => {
+              const n = s.expedition!.inv.items[it.id] ?? 0;
+              return <div key={it.id} className={`exp-item ${n ? '' : 'empty'}`} title={`${it.name}: ${it.text}`}><kbd>{it.key}</kbd><span>{it.short}</span><b>{n}</b></div>;
+            })}
+          </div>
+          {s.expedition.buffs.length > 0 && (
+            <div className="exp-buffs">{s.expedition.buffs.map((b) => <span key={b.id}>{itemDef(b.id).name} <b>{b.left}s</b></span>)}</div>
+          )}
           {s.expedition.dead && <div className="exp-dead"><b>FRAME LOST</b><span>Returning to {s.expedition.beacon}…</span></div>}
         </>
       )}

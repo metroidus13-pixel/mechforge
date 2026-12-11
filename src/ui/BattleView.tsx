@@ -5,6 +5,7 @@ import type { ExpeditionHooks } from '../expedition/Director';
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { HUD } from './HUD';
+import { ExpeditionOverlay } from './ExpeditionOverlay';
 import { TouchControls } from './TouchControls';
 import { isTouchDevice } from '../engine/Input';
 
@@ -22,9 +23,12 @@ interface Props {
   expedition?: ExpeditionHooks;
   onFinish: (r: BattleResult) => void;
   onQuit: () => void;
+  /** Expedition: leave to the title menu / the garage (you come back at your last beacon). */
+  onMenu?: () => void;
+  onGarage?: () => void;
 }
 
-export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel, expedition }: Props) {
+export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel, expedition, onMenu, onGarage }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [battle, setBattle] = useState<Battle | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +57,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
   return (
     <div className={`battle-root ${TOUCH ? 'touch' : ''}`} ref={ref}>
       {battle && <HUD s={s} />}
-      {battle && TOUCH && s.started && !s.paused && (s.phase === 'intro' || s.phase === 'fighting') && <TouchControls battle={battle} s={s} />}
+      {battle && TOUCH && s.started && !s.paused && !s.expedition?.menu && (s.phase === 'intro' || s.phase === 'fighting') && <TouchControls battle={battle} s={s} />}
       {!battle && !error && (
         <div className="overlay-center loading">
           <div className="spinner" />
@@ -104,7 +108,21 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
           </div>
         </div>
       )}
-      {battle && s.paused && (
+      {battle && s.expedition?.menu && <ExpeditionOverlay battle={battle} x={s.expedition} onMenu={onMenu ?? onQuit} onGarage={onGarage ?? onQuit} />}
+      {battle && s.paused && expedition && (
+        <div className="overlay-center pause">
+          <div className="cs-box">
+            <h2>PAUSED</h2>
+            <div className="pause-buttons">
+              <button className="btn primary" onClick={() => battle.requestLock()}>RESUME</button>
+              <button className="btn" onClick={() => { battle.exp?.openMenu('map'); }}>MAP</button>
+              <button className="btn danger" onClick={() => { battle.exp?.leave(); (onMenu ?? onQuit)(); }}>LEAVE TO MENU</button>
+              <div className="dim small-note">You will return at your last beacon ({s.expedition?.beacon}). Carried scrap and materials are kept.</div>
+            </div>
+          </div>
+        </div>
+      )}
+      {battle && s.paused && !expedition && (
         <div className="overlay-center pause">
           <div className="cs-box">
             <h2>{duel ? 'DUEL MENU' : 'PAUSED'}</h2>

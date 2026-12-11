@@ -9,13 +9,8 @@ import { buildAtmosphere } from './atmosphere';
 import { mergeStatic } from './merge';
 import { dressRegion, noise3, normalFromTexture, ruggedBlock } from './expeditionDressing';
 import { isUltra } from '../engine/gfxTier';
-import { walkable, type BeaconDef, type GateDef, type RegionDef, type RegionTheme } from '../expedition/layout';
-
-export interface ExpeditionArena extends Arena {
-  beacons: { def: BeaconDef; setLit(lit: boolean): void }[];
-  gates: { def: GateDef; open: boolean }[];
-  openGate(id: string): void;
-}
+import type { RegionTheme } from '../expedition/layout';
+import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, WORLD_BOUNDS, regionAt, worldWalkable, type Placed, type WorldBeacon, type WorldGate } from '../expedition/world';
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -83,25 +78,41 @@ function rockTexture(r: RegionTheme['rock']): THREE.Texture {
   return t;
 }
 
-/** An expedition region: a linear souls-like route between cliffs, ending in the boss arena. */
-export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, region: RegionDef, opts: { shadowMapSize?: number } = {}): ExpeditionArena {
-  const T = region.theme;
-  const BOUNDS = region.bounds, COVER = region.cover, CRUCIBLE = region.arena, START = region.start;
-  const walk = (x: number, z: number, m = 0) => walkable(region, x, z, m);
+export interface ExpeditionArena extends Arena {
+  beacons: { def: WorldBeacon; setLit(lit: boolean): void }[];
+  gates: { def: WorldGate; open: boolean }[];
+  openGate(gid: string): void;
+  /** Region whose sky and light are showing. */
+  activeRegion(): Placed;
+}
+
+interface Env {
+  p: Placed;
+  sky: THREE.Object3D;
+  skyline: THREE.Group;
+  atmo: { update(dt: number, focus: THREE.Vector3): void; dispose(): void; group: THREE.Group } | null;
+  T: RegionTheme;
+}
+
+/**
+ * The whole expedition as one world: every region at its offset, joined by passages.
+ * Each region keeps its own look; sky, fog and light blend over as you cross into the next one.
+ */
+export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts: { shadowMapSize?: number } = {}): ExpeditionArena {
   const M = mats();
-  const rand = rng(31 + region.id.length * 7);
   const group = new THREE.Group();
-  group.name = `arena-expedition-${region.id}`;
+  group.name = 'arena-expedition-world';
   scene.add(group);
   const disposables: { dispose(): void }[] = [];
   const detailed = isDetailed();
+  const C = 5;
 
-  const sunDir = new THREE.Vector3(...T.sunDir).normalize();
-  scene.background = new THREE.Color(T.background);
-  scene.fog = new THREE.Fog(T.fog[0], T.fog[1], T.fog[2]);
-  group.add(skyDome(T.sky[0], T.sky[1], T.sky[2], sunDir, new THREE.Color(T.sunColor), T.stars ?? 0));
-  group.add(new THREE.HemisphereLight(T.hemi[0], T.hemi[1], T.hemi[2]));
-  const sun = new THREE.DirectionalLight(T.sunColor, T.sunIntensity);
+  // ── lights shared by the world (colours follow the active region) ──
+  const T0 = PLACED[0].region.theme;
+  scene.background = new THREE.Color(T0.background);
+  scene.fog = new THREE.Fog(T0.fog[0], T0.fog[1], T0.fog[2]);
+  const hemi = new THREE.HemisphereLight(T0.hemi[0], T0.hemi[1], T0.hemi[2]);
+  const sun = new THREE.DirectionalLight(T0.sunColor, T0.sunIntensity);
   sun.castShadow = true;
   const sm = opts.shadowMapSize ?? 1024;
   sun.shadow.mapSize.set(sm, sm);
@@ -109,117 +120,172 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, regio
   sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 1; sc.far = 400;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.6;
-  group.add(sun, sun.target);
-  const sunOffset = sunDir.clone().multiplyScalar(180);
+  group.add(hemi, sun, sun.target);
+  const wb = WORLD_BOUNDS;
+  physics.addStaticBox(new THREE.Vector3((wb.x0 + wb.x1) / 2, -1, (wb.z0 + wb.z1) / 2), new THREE.Vector3((wb.x1 - wb.x0) / 2 + 200, 1, (wb.z1 - wb.z0) / 2 + 200));
 
-  // ground
-  const ashMat = new THREE.MeshStandardMaterial({ map: groundTexture(T.ground), roughness: T.ground.plates ? 0.85 : 0.98, metalness: T.ground.plates ? 0.15 : 0 });
-  disposables.push(ashMat);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), ashMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set((BOUNDS.x0 + BOUNDS.x1) / 2, 0, (BOUNDS.z0 + BOUNDS.z1) / 2);
-  ground.receiveShadow = true;
-  group.add(ground);
-  physics.addStaticBox(new THREE.Vector3((BOUNDS.x0 + BOUNDS.x1) / 2, -1, (BOUNDS.z0 + BOUNDS.z1) / 2), new THREE.Vector3(600, 1, 600));
-
-  // cliffs: every solid cell next to the route becomes basalt; rows of cells merge into long blocks
-  const rockMat = new THREE.MeshStandardMaterial({ map: rockTexture(T.rock), roughness: T.rock.style === 'panels' ? 0.75 : 0.92, metalness: T.rock.style === 'panels' ? 0.25 : 0.05 });
-  const emberMat = glowMaterial(T.glow, 3);
-  disposables.push(rockMat);
-  // High / Ultra: surface relief from the textures, like the arena upgrade
-  if (detailed) {
-    rockMat.normalMap = normalFromTexture(rockMat.map!, T.rock.style === 'panels' ? 2.5 : 4);
-    rockMat.normalScale.set(1.2, 1.2);
-    ashMat.normalMap = normalFromTexture(ashMat.map!, 2.5);
-    ashMat.normalScale.set(0.9, 0.9);
-    disposables.push(rockMat.normalMap, ashMat.normalMap);
-  }
-  if (isUltra()) { rockMat.envMapIntensity = 0.6; ashMat.envMapIntensity = 0.5; }
-  const C = 5;
-  // ring: how many cells away the nearest walkable cell is (1 = the cliff face, 2 = behind it, 3 = far backdrop)
+  // ── walkable grid and region ownership at cell resolution ──
+  const gx0 = Math.floor(wb.x0 / C) - 4, gz0 = Math.floor(wb.z0 / C) - 4;
+  const GW = Math.ceil(wb.x1 / C) + 4 - gx0, GH = Math.ceil(wb.z1 / C) + 4 - gz0;
+  const walkGrid = new Uint8Array(GW * GH);
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) walkGrid[j * GW + i] = worldWalkable((gx0 + i) * C + C / 2, (gz0 + j) * C + C / 2) ? 1 : 0;
+  const W = (i: number, j: number) => i >= 0 && j >= 0 && i < GW && j < GH && walkGrid[j * GW + i] === 1;
   const maxRing = detailed ? 3 : 2;
-  const ringAt = (x: number, z: number): number => {
-    if (walk(x, z)) return 0;
+  const ringAt = (i: number, j: number): number => {
+    if (W(i, j)) return 0;
     for (let k = 1; k <= maxRing; k++)
-      for (let dx = -k; dx <= k; dx++) for (let dz = -k; dz <= k; dz++)
-        if ((Math.abs(dx) === k || Math.abs(dz) === k) && walk(x + dx * C, z + dz * C)) return k;
+      for (let di = -k; di <= k; di++) for (let dj = -k; dj <= k; dj++)
+        if ((Math.abs(di) === k || Math.abs(dj) === k) && W(i + di, j + dj)) return k;
     return 0;
   };
+
+  // ── per-region groups (local coordinates) and materials ──
+  const R = PLACED.map((p) => {
+    const T = p.region.theme;
+    const g = new THREE.Group();
+    g.name = `region-${p.region.id}`;
+    g.position.set(p.ox, 0, p.oz);
+    group.add(g);
+    const groundMat = new THREE.MeshStandardMaterial({ map: groundTexture(T.ground), roughness: T.ground.plates ? 0.85 : 0.98, metalness: T.ground.plates ? 0.15 : 0 });
+    const rockMat = new THREE.MeshStandardMaterial({ map: rockTexture(T.rock), roughness: T.rock.style === 'panels' ? 0.75 : 0.92, metalness: T.rock.style === 'panels' ? 0.25 : 0.05 });
+    if (detailed) {
+      rockMat.normalMap = normalFromTexture(rockMat.map!, T.rock.style === 'panels' ? 2.5 : 4);
+      rockMat.normalScale.set(1.2, 1.2);
+      groundMat.normalMap = normalFromTexture(groundMat.map!, 2.5);
+      groundMat.normalScale.set(0.9, 0.9);
+      disposables.push(rockMat.normalMap, groundMat.normalMap);
+    }
+    if (isUltra()) { rockMat.envMapIntensity = 0.6; groundMat.envMapIntensity = 0.5; }
+    const coverMat = new THREE.MeshStandardMaterial({ color: T.cover, roughness: 0.85, metalness: 0.2 });
+    const crateMat = new THREE.MeshStandardMaterial({ color: T.crate, roughness: 0.8, metalness: 0.3 });
+    disposables.push(groundMat, rockMat, coverMat, crateMat);
+    // ground covering the region
+    const b = p.region.bounds;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(b.x1 - b.x0 + 40, b.z1 - b.z0 + 40), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set((b.x0 + b.x1) / 2, 0.002 * p.index, (b.z0 + b.z1) / 2);
+    ground.receiveShadow = true;
+    groundMat.map!.repeat.set((b.x1 - b.x0 + 40) / 20, (b.z1 - b.z0 + 40) / 20);
+    if (groundMat.normalMap) groundMat.normalMap.repeat.copy(groundMat.map!.repeat);
+    g.add(ground);
+    return { p, g, T, groundMat, rockMat, coverMat, crateMat, emberMat: glowMaterial(T.glow, 3), rand: rng(31 + p.region.id.length * 7) };
+  });
+  const regionIdx = (id: string) => PLACED.findIndex((p) => p.region.id === id);
+
+  // passages: ground strips in the colours of the region they leave
+  for (const l of LINKS) {
+    const r = R[regionIdx(l.from)];
+    for (const q of l.rects) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(q.x1 - q.x0 + 30, q.z1 - q.z0 + 30), r.groundMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set((q.x0 + q.x1) / 2 - r.p.ox, 0.012, (q.z0 + q.z1) / 2 - r.p.oz);
+      m.receiveShadow = true;
+      r.g.add(m);
+    }
+  }
+
+  // ── cliffs: stepped rings of rugged blocks around every walkable cell, in the owning region's rock ──
   const ringH: Record<number, [number, number]> = { 1: [8, 7], 2: [15, 11], 3: [24, 14] };
-  for (let z = BOUNDS.z0 - C; z <= BOUNDS.z1 + C; z += C) {
-    let runStart: number | null = null, runRing = 0;
-    for (let x = BOUNDS.x0 - C; x <= BOUNDS.x1 + 2 * C; x += C) {
-      const k = x <= BOUNDS.x1 + C ? ringAt(x + C / 2, z + C / 2) : 0;
-      if (runStart !== null && k !== runRing) {
+  const ownerOf = (x: number, z: number) => R[regionAt(x, z).index];
+  for (let j = 0; j < GH; j++) {
+    let runStart: number | null = null, runRing = 0, runOwner: (typeof R)[number] | null = null;
+    for (let i = 0; i <= GW; i++) {
+      const x = (gx0 + i) * C, z = (gz0 + j) * C;
+      const k = i < GW ? ringAt(i, j) : 0;
+      const owner = k ? ownerOf(x + C / 2, z + C / 2) : null;
+      if (runStart !== null && (k !== runRing || owner !== runOwner)) {
+        const o = runOwner!;
         const w = x - runStart, cx = runStart + w / 2, cz = z + C / 2;
         const [base, span] = ringH[runRing];
-        const h = base + span * (0.5 + 0.5 * noise3(cx * 0.035, runRing * 3.1, cz * 0.035)) + rand() * 2;
-        const box = new THREE.Mesh(ruggedBlock(w + 0.6, h, C + 0.6, cx, cz, T.rock.style, detailed), rockMat);
-        box.position.set(cx, h / 2, cz);
+        const h = base + span * (0.5 + 0.5 * noise3(cx * 0.035, runRing * 3.1, cz * 0.035)) + o.rand() * 2;
+        const box = new THREE.Mesh(ruggedBlock(w + 0.6, h, C + 0.6, cx, cz, o.T.rock.style, detailed), o.rockMat);
+        box.position.set(cx - o.p.ox, h / 2, cz - o.p.oz);
         box.castShadow = runRing < 3;
         box.receiveShadow = true;
-        group.add(box);
+        o.g.add(box);
         if (runRing < 3) physics.addStaticBox(new THREE.Vector3(cx, h / 2, cz), new THREE.Vector3(w / 2, h / 2, C / 2));
-        // plain walls get a cap trim so the top edge reads
-        if (T.rock.style === 'panels' && runRing === 1) {
+        if (o.T.rock.style === 'panels' && runRing === 1) {
           const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.6, C + 0.8), M.frame);
-          cap.position.set(cx, h + 0.3, cz);
-          group.add(cap);
+          cap.position.set(cx - o.p.ox, h + 0.3, cz - o.p.oz);
+          o.g.add(cap);
         }
-        // jagged crowns on rock cliffs
-        if (detailed && T.rock.style !== 'panels' && w >= 10) {
-          const crown = new THREE.Mesh(new THREE.ConeGeometry(C * 0.7, 3 + rand() * 5, 5), rockMat);
-          crown.position.set(cx + (rand() - 0.5) * w * 0.6, h + 1.5, cz);
-          group.add(crown);
+        if (detailed && o.T.rock.style !== 'panels' && w >= 10) {
+          const crown = new THREE.Mesh(new THREE.ConeGeometry(C * 0.7, 3 + o.rand() * 5, 5), o.rockMat);
+          crown.position.set(cx - o.p.ox + (o.rand() - 0.5) * w * 0.6, h + 1.5, cz - o.p.oz);
+          o.g.add(crown);
         }
         runStart = null;
       }
-      if (k > 0 && runStart === null) { runStart = x; runRing = k; }
-    }
-  }
-  // glowing slag seams along the cliff feet, every so often
-  for (let i = 0; i < T.seams; i++) {
-    const x = BOUNDS.x0 + rand() * (BOUNDS.x1 - BOUNDS.x0), z = BOUNDS.z0 + rand() * (BOUNDS.z1 - BOUNDS.z0);
-    if (!walk(x, z, -3) || walk(x, z, 3)) continue;
-    const seam = new THREE.Mesh(new THREE.BoxGeometry(0.4 + rand() * 0.5, 0.08, 3 + rand() * 6), emberMat);
-    seam.position.set(x, 0.05, z);
-    seam.rotation.y = rand() * Math.PI;
-    group.add(seam);
-  }
-
-  // cover: pillars, low walls and crates (all solid)
-  const coverMat = new THREE.MeshStandardMaterial({ color: T.cover, roughness: 0.85, metalness: 0.2 });
-  const crateMat = new THREE.MeshStandardMaterial({ color: T.crate, roughness: 0.8, metalness: 0.3 });
-  disposables.push(coverMat, crateMat);
-  for (const c of COVER) {
-    const mat = c.kind === 'crate' ? crateMat : c.kind === 'pillar' ? rockMat : coverMat;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), mat);
-    m.position.set(c.x, c.h / 2, c.z);
-    m.rotation.y = c.rot ?? 0;
-    m.castShadow = m.receiveShadow = true;
-    group.add(m);
-    physics.addStaticBox(new THREE.Vector3(c.x, c.h / 2, c.z), new THREE.Vector3(c.w / 2, c.h / 2, c.d / 2), c.rot ?? 0);
-    if (c.kind === 'wall') {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(c.w + 0.05, 0.3, c.d + 0.05), M.hazard);
-      stripe.position.set(c.x, c.h - 0.4, c.z);
-      group.add(stripe);
+      if (k > 0 && runStart === null) { runStart = x; runRing = k; runOwner = owner; }
     }
   }
 
-  // crucible rim: a ring of glowing slag around the boss floor
-  const rim = new THREE.Mesh(new THREE.RingGeometry(CRUCIBLE.r - 2.5, CRUCIBLE.r - 1.2, 64), emberMat);
-  rim.rotation.x = -Math.PI / 2;
-  rim.position.set(CRUCIBLE.x, 0.06, CRUCIBLE.z);
-  group.add(rim);
+  // ── per-region content: seams, cover, boss floor rim, dressing, skyline, atmosphere ──
+  const envs: Env[] = [];
+  const allCover = [...PLACED.flatMap((p) => p.region.cover.map((c) => ({ ...c, x: c.x + p.ox, z: c.z + p.oz }))), ...LINKS.flatMap((l) => l.cover)];
+  for (const r of R) {
+    const { p, g, T } = r;
+    const reg = p.region;
+    const walkL = (x: number, z: number, m = 0) => worldWalkable(x + p.ox, z + p.oz, m);
+    for (let i = 0; i < T.seams; i++) {
+      const x = reg.bounds.x0 + r.rand() * (reg.bounds.x1 - reg.bounds.x0), z = reg.bounds.z0 + r.rand() * (reg.bounds.z1 - reg.bounds.z0);
+      if (!walkL(x, z, -3) || walkL(x, z, 3)) continue;
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.4 + r.rand() * 0.5, 0.08, 3 + r.rand() * 6), r.emberMat);
+      seam.position.set(x, 0.05, z);
+      seam.rotation.y = r.rand() * Math.PI;
+      g.add(seam);
+    }
+    const covers = [...reg.cover, ...LINKS.filter((l) => l.from === reg.id).flatMap((l) => l.cover.map((c) => ({ ...c, x: c.x - p.ox, z: c.z - p.oz })))];
+    for (const c of covers) {
+      const mat = c.kind === 'crate' ? r.crateMat : c.kind === 'pillar' ? r.rockMat : r.coverMat;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), mat);
+      m.position.set(c.x, c.h / 2, c.z);
+      m.rotation.y = c.rot ?? 0;
+      m.castShadow = m.receiveShadow = true;
+      g.add(m);
+      physics.addStaticBox(new THREE.Vector3(c.x + p.ox, c.h / 2, c.z + p.oz), new THREE.Vector3(c.w / 2, c.h / 2, c.d / 2), c.rot ?? 0);
+      if (c.kind === 'wall') {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(c.w + 0.05, 0.3, c.d + 0.05), M.hazard);
+        stripe.position.set(c.x, c.h - 0.4, c.z);
+        g.add(stripe);
+      }
+    }
+    const rim = new THREE.Mesh(new THREE.RingGeometry(reg.arena.r - 2.5, reg.arena.r - 1.2, 64), r.emberMat);
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set(reg.arena.x, 0.06, reg.arena.z);
+    g.add(rim);
 
-  // repair beacons (bonfires): a mast with a ring that glows once lit
+    const skyline = new THREE.Group();
+    skyline.position.copy(g.position);
+    group.add(skyline);
+    const others = PLACED.filter((o) => o !== p);
+    const blocked = (lx: number, lz: number) => others.some((o) => lx + p.ox > o.bounds.x0 - 150 && lx + p.ox < o.bounds.x1 + 150 && lz + p.oz > o.bounds.z0 - 150 && lz + p.oz < o.bounds.z1 + 150);
+    const phys = { addStaticBox: (c: THREE.Vector3, h: THREE.Vector3, rot?: number) => physics.addStaticBox(c.clone().add(new THREE.Vector3(p.ox, 0, p.oz)), h, rot) } as Pick<Physics, 'addStaticBox'>;
+    const dressing = dressRegion(g, skyline, phys, reg, detailed, blocked);
+    disposables.push(dressing);
+    const sunDir = new THREE.Vector3(...T.sunDir).normalize();
+    const sky = skyDome(T.sky[0], T.sky[1], T.sky[2], sunDir, new THREE.Color(T.sunColor), T.stars ?? 0);
+    group.add(sky);
+    let atmo: Env['atmo'] = null;
+    if (detailed) {
+      const ag = new THREE.Group();
+      group.add(ag);
+      const a = buildAtmosphere(ag, { kind: T.atmosphere, fogColor: T.fog[0], sunDir, shafts: dressing.shafts.map((s) => ({ x: s.x + p.ox, y: s.y, z: s.z + p.oz })) });
+      atmo = { ...a, group: ag };
+    }
+    envs.push({ p, sky, skyline, atmo, T });
+    (r as unknown as { dressing: typeof dressing }).dressing = dressing;
+  }
+
+  // ── beacons and gates (world positions, built inside their region group) ──
   const beaconOff = new THREE.MeshStandardMaterial({ color: '#3a3330', emissive: '#331a0a', emissiveIntensity: 0.6, roughness: 0.6 });
   const beaconOn = glowMaterial('#ffb347', 5);
   disposables.push(beaconOff);
-  const beacons = region.beacons.map((def) => {
+  const beacons = WORLD_BEACONS.map((def) => {
+    const r = R[regionIdx(def.region)];
     const g = new THREE.Group();
-    g.position.set(def.x, 0, def.z);
-    g.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.0, 0.6, 8), coverMat), { castShadow: true }));
+    g.position.set(def.x - r.p.ox, 0, def.z - r.p.oz);
+    g.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.0, 0.6, 8), r.coverMat), { castShadow: true }));
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 6, 8), M.frame);
     mast.position.y = 3.3;
     g.add(mast);
@@ -230,12 +296,10 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, regio
     const light = new THREE.PointLight('#ff9a40', 0, 26, 1.6);
     light.position.y = 5;
     g.add(light);
-    group.add(g);
+    r.g.add(g);
     let spin = 0;
     return {
       def,
-      ring,
-      light,
       setLit(lit: boolean) {
         ring.material = lit ? beaconOn : beaconOff;
         light.intensity = lit ? 30 : 0;
@@ -244,71 +308,124 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, regio
     };
   });
 
-  // gates: a slab that blocks the way until opened (shortcut from one side, boss gate as a wall of fire)
   const gateMat = new THREE.MeshStandardMaterial({ color: '#2f2b29', roughness: 0.6, metalness: 0.6 });
-  const fireMat = new THREE.MeshBasicMaterial({ color: T.fire, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-  disposables.push(gateMat, fireMat);
-  const gateObjs = region.gates.map((def) => {
-    const h = def.kind === 'boss' ? 16 : 12;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(def.w, h, def.d), def.kind === 'boss' ? fireMat : gateMat);
-    mesh.position.set(def.x, h / 2, def.z);
-    mesh.userData.dynamic = true;
+  disposables.push(gateMat);
+  const fireMats = new Map<string, THREE.MeshBasicMaterial>();
+  const fireOf = (color: string) => {
+    let m = fireMats.get(color);
+    if (!m) { m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }); fireMats.set(color, m); disposables.push(m); }
+    return m;
+  };
+  const sealGlow = glowMaterial('#ff3a2a', 2.5);
+  const gateObjs = WORLD_GATES.map((def) => {
+    const r = R[regionIdx(def.region)];
+    const h = def.kind === 'boss' ? 16 : def.kind === 'link' ? 18 : 12;
+    const lx = def.x - r.p.ox, lz = def.z - r.p.oz;
+    const parts: THREE.Mesh[] = [];
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(def.w, h, def.d), def.kind === 'boss' ? fireOf(r.T.fire) : gateMat);
+    mesh.position.set(lx, h / 2, lz);
     mesh.castShadow = def.kind !== 'boss';
-    group.add(mesh);
-    let stripes: THREE.Mesh | null = null;
+    parts.push(mesh);
     if (def.kind === 'shortcut') {
-      stripes = new THREE.Mesh(new THREE.BoxGeometry(def.w + 0.1, 1, def.d + 0.1), M.hazard);
-      stripes.position.set(def.x, 2, def.z);
-      stripes.userData.dynamic = true;
-      group.add(stripes);
+      const stripes = new THREE.Mesh(new THREE.BoxGeometry(def.w + 0.1, 1, def.d + 0.1), M.hazard);
+      stripes.position.set(lx, 2, lz);
+      parts.push(stripes);
     }
+    if (def.kind === 'link') {
+      // a heavy sealed door with a glowing red seam
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(def.w > def.d ? 0.4 : def.w + 0.2, h - 2, def.w > def.d ? def.d + 0.2 : 0.4), sealGlow);
+      seam.position.set(lx, h / 2, lz);
+      parts.push(seam);
+      for (const y of [3, h - 3]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(def.w + 0.4, 0.8, def.d + 0.4), M.darkMetal);
+        band.position.set(lx, y, lz);
+        parts.push(band);
+      }
+    }
+    for (const m of parts) { m.userData.dynamic = true; r.g.add(m); }
     const collider: RAPIER.Collider = physics.addStaticBox(new THREE.Vector3(def.x, h / 2, def.z), new THREE.Vector3(def.w / 2, h / 2, def.d / 2));
-    return { def, open: false, mesh, stripes, collider };
+    return { def, open: false, parts, collider };
   });
 
-  const dressing = dressRegion(group, physics, region, detailed);
-  mergeStatic(group);
-  const atmo = detailed ? buildAtmosphere(group, { kind: T.atmosphere, fogColor: T.fog[0], sunDir, shafts: dressing.shafts }) : null;
+  for (const r of R) mergeStatic(r.g);
 
-  // AI navigation: walkable points away from walls and cover
+  // AI navigation: walkable points away from walls and cover, on a 7 m grid
   const navPoints: THREE.Vector3[] = [];
-  for (let x = BOUNDS.x0; x <= BOUNDS.x1; x += 7)
-    for (let z = BOUNDS.z0; z <= BOUNDS.z1; z += 7) {
-      if (!walk(x, z, 5)) continue;
-      if (COVER.some((c) => Math.abs(x - c.x) < c.w / 2 + 4 && Math.abs(z - c.z) < c.d / 2 + 4)) continue;
+  for (let x = wb.x0; x <= wb.x1; x += 7)
+    for (let z = wb.z0; z <= wb.z1; z += 7) {
+      if (!worldWalkable(x, z, 5)) continue;
+      if (allCover.some((c) => Math.abs(x - c.x) < c.w / 2 + 4 && Math.abs(z - c.z) < c.d / 2 + 4)) continue;
       navPoints.push(new THREE.Vector3(x, 0, z));
     }
+
+  // ── environment blending ──
+  let active = envs[0];
+  const cur = {
+    bg: new THREE.Color(T0.background), fog: new THREE.Color(T0.fog[0]), near: T0.fog[1], far: T0.fog[2],
+    hs: new THREE.Color(T0.hemi[0]), hg: new THREE.Color(T0.hemi[1]), hi: T0.hemi[2],
+    sc: new THREE.Color(T0.sunColor), si: T0.sunIntensity, dir: new THREE.Vector3(...T0.sunDir).normalize(),
+  };
+  const tgt = { bg: new THREE.Color(), fog: new THREE.Color(), hs: new THREE.Color(), hg: new THREE.Color(), sc: new THREE.Color(), dir: new THREE.Vector3() };
+  const showEnv = (e: Env) => {
+    for (const x of envs) {
+      x.sky.visible = x === e;
+      x.skyline.visible = x === e;
+      if (x.atmo) x.atmo.group.visible = x === e;
+    }
+  };
+  showEnv(active);
+  const sunOffset = new THREE.Vector3();
 
   let t = 0;
   return {
     group,
     sun,
     navPoints,
-    half: 1000,
-    playerSpawn: { pos: new THREE.Vector3(START.x, 0, START.z), heading: START.heading },
+    half: 3000,
+    playerSpawn: { pos: new THREE.Vector3(0, 0, -8), heading: 0 },
     enemySpawns: [{ pos: new THREE.Vector3(0, 0, 60), heading: Math.PI }],
     beacons,
     gates: gateObjs,
-    openGate(id: string) {
-      const g = gateObjs.find((x) => x.def.id === id);
+    activeRegion: () => active.p,
+    openGate(gid: string) {
+      const g = gateObjs.find((x) => x.def.gid === gid);
       if (!g || g.open) return;
       g.open = true;
-      g.mesh.visible = false;
-      if (g.stripes) g.stripes.visible = false;
+      for (const m of g.parts) m.visible = false;
       physics.world.removeCollider(g.collider, false);
     },
     update(dt, focus) {
       t += dt;
-      atmo?.update(dt, focus);
+      // which region's sky are we under?
+      const here = envs[regionAt(focus.x, focus.z).index];
+      if (here !== active) { active = here; showEnv(active); }
+      const T = active.T;
+      const k = 1 - Math.exp(-dt * 1.5);
+      tgt.bg.set(T.background); tgt.fog.set(T.fog[0]); tgt.hs.set(T.hemi[0]); tgt.hg.set(T.hemi[1]); tgt.sc.set(T.sunColor); tgt.dir.set(...T.sunDir).normalize();
+      cur.bg.lerp(tgt.bg, k); cur.fog.lerp(tgt.fog, k); cur.hs.lerp(tgt.hs, k); cur.hg.lerp(tgt.hg, k); cur.sc.lerp(tgt.sc, k); cur.dir.lerp(tgt.dir, k).normalize();
+      cur.near += (T.fog[1] - cur.near) * k; cur.far += (T.fog[2] - cur.far) * k; cur.hi += (T.hemi[2] - cur.hi) * k; cur.si += (T.sunIntensity - cur.si) * k;
+      (scene.background as THREE.Color).copy(cur.bg);
+      const fog = scene.fog as THREE.Fog;
+      fog.color.copy(cur.fog); fog.near = cur.near; fog.far = cur.far;
+      hemi.color.copy(cur.hs); hemi.groundColor.copy(cur.hg); hemi.intensity = cur.hi;
+      sun.color.copy(cur.sc); sun.intensity = cur.si;
+      sunOffset.copy(cur.dir).multiplyScalar(180);
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);
+      active.atmo?.update(dt, focus);
+      for (const e of envs) e.sky.position.set(focus.x, 0, focus.z);
+      // hide regions far from the player
+      for (const r of R) {
+        const b = r.p.bounds;
+        const d = Math.hypot(Math.max(b.x0 - focus.x, 0, focus.x - b.x1), Math.max(b.z0 - focus.z, 0, focus.z - b.z1));
+        r.g.visible = d < 420;
+      }
       for (const b of beacons) b.tick(dt);
-      dressing.update(dt, t);
-      fireMat.opacity = 0.35 + Math.sin(t * 6) * 0.08;
+      for (const r of R) (r as unknown as { dressing: { update(dt: number, t: number): void } }).dressing.update(dt, t);
+      for (const m of fireMats.values()) m.opacity = 0.35 + Math.sin(t * 6) * 0.08;
     },
     dispose() {
-      atmo?.dispose();
-      dressing.dispose();
+      for (const e of envs) e.atmo?.dispose();
       disposables.forEach((d) => d.dispose());
       group.removeFromParent();
     },

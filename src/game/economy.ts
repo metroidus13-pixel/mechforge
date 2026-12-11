@@ -122,3 +122,26 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
 export function boardStage(p: Profile): number {
   return Math.floor(renown(p) / 2);
 }
+
+/** A boss fell in the expedition: pay the region bounty and the rare part right away. */
+export function settleBoss(p: Profile, regionId: string, region: { name: string; reward: number; boss: { arch: string } }): { profile: Profile; line: string } {
+  const b = ARCHETYPES[region.boss.arch as keyof typeof ARCHETYPES].boss;
+  const first = !p.regionsCleared.includes(regionId);
+  let credits = region.reward;
+  let owned = p.owned;
+  let part = '';
+  if (b) {
+    if (p.owned.includes(b.reward)) credits += BOSS_DUPLICATE_CREDITS;
+    else { owned = [...p.owned, b.reward]; part = itemName(b.reward); }
+  }
+  const profile: Profile = {
+    ...p,
+    credits: p.credits + credits,
+    owned,
+    xp: p.xp + 400 + region.reward / 20,
+    wins: p.wins + 1,
+    regionsCleared: first ? [...p.regionsCleared, regionId] : p.regionsCleared,
+    expeditionClears: p.expeditionClears + 1,
+  };
+  return { profile, line: `${region.name} cleared: ₵ ${credits.toLocaleString()}${part ? ` and ${part}` : ''}${first ? ' · +6 renown' : ''}` };
+}

@@ -24,7 +24,7 @@ export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, 
   const current = REGIONS.find((r, i) => regionOpen(profile, i) && !profile.regionsCleared.includes(r.id)) ?? REGIONS[REGIONS.length - 1];
   const all = REGIONS.every((r) => profile.regionsCleared.includes(r.id));
   const go = (f: () => void) => () => { audio.resume(); audio.play('ui'); f(); };
-  const resting = profile.expedition[current.id]?.beacon;
+  const resting = profile.expedition.beacon;
 
   return (
     <div className="title-root">

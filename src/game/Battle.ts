@@ -20,7 +20,6 @@ import { AIController } from '../ai/AIController';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
-import { getRegion } from '../expedition/regions';
 import { ExpeditionDirector, type ExpeditionHooks, type ExpeditionHost } from '../expedition/Director';
 import type { ExpeditionArena } from '../arena/ExpeditionArena';
 
@@ -61,7 +60,7 @@ export class Battle {
   private ais: AIController[] = [];
   private bosses: BossController[] = [];
   /** Souls-like expedition run, when the mission is one. */
-  private exp: ExpeditionDirector | null = null;
+  exp: ExpeditionDirector | null = null;
   private nextId = 1;
   private archOf = new Map<Mech, ArchetypeId>();
   // duel state
@@ -148,7 +147,7 @@ export class Battle {
       if (target === this.player) { jamMsgT = now; this.pushMessage('Jammer: incoming missile lost lock', 'good'); }
       else if (shooter === this.player) { jamMsgT = now; this.pushMessage(`${target.callsign} ECM jammed your missile`, 'warn'); }
     };
-    this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality, this.mission.region);
+    this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality);
     this.rig = new CameraRig(this.renderer.camera);
 
     const self = this;
@@ -189,7 +188,7 @@ export class Battle {
     // enemies (missions with maxActive keep the rest in reserve until one goes down)
     const maxActive = this.mission.maxActive ?? this.mission.enemies.length;
     if (this.mission.expedition && this.opts.expedition) {
-      this.exp = new ExpeditionDirector(this.expeditionHost(), this.arena as ExpeditionArena, this.opts.expedition, getRegion(this.mission.region));
+      this.exp = new ExpeditionDirector(this.expeditionHost(), this.arena as ExpeditionArena, this.opts.expedition);
       const sp = this.exp.init();
       this.respawnPlayer(sp.pos, sp.heading);
     }
@@ -214,7 +213,7 @@ export class Battle {
   private reserve: Array<() => void> = [];
   private reserveTimer = -1;
 
-  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean; power?: number }): Mech {
+  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number }): Mech {
       const def = ARCHETYPES[arch];
       let sp = at ?? this.arena.enemySpawns[i % this.arena.enemySpawns.length];
       if (late) {
@@ -227,7 +226,7 @@ export class Battle {
       }
       const name = def.callsign[Math.floor(Math.random() * def.callsign.length)];
       // harder operations field upgraded enemy weapons
-      const lvl = this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
+      const lvl = cfg?.level ?? this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
       const levels = Object.fromEntries(Object.values(def.loadout.weapons).filter((w): w is string => !!w).map((w) => [w, lvl]));
       const bossInfo = def.boss;
       const m = new Mech(this.nextId++, 1, { ...def.loadout, levels }, bossInfo ? def.label : `${cfg?.elite ? 'Elite ' : ''}${def.label} "${name}"`, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? 1);
@@ -300,7 +299,7 @@ export class Battle {
       setBossEngaged: (m, on) => { const b = self.bosses.find((x) => x.mech === m); if (b) b.engaged = on; },
       message: (t, k) => self.pushMessage(t, k),
       explosion: (pos, size) => self.effects.explosion(pos, size),
-      win: () => self.endBattle(true),
+      setMenuPause: (on) => self.setMenuPause(on),
     };
   }
 
@@ -312,6 +311,15 @@ export class Battle {
   requestLock(): void {
     audio.resume();
     this.input.requestLock();
+  }
+
+  /** Expedition menus (map, beacon) freeze the world without the pause screen. */
+  menuOpen = false;
+  setMenuPause(on: boolean): void {
+    this.menuOpen = on;
+    this.paused = on;
+    if (on) { this.input.releaseVirtual(); this.input.exitLock(); }
+    this.publishHud(true);
   }
 
   setPaused(p: boolean): void {
@@ -483,12 +491,8 @@ export class Battle {
     const p = this.player;
     const breakdown: { label: string; amount: number }[] = [];
     if (this.exp) {
-      // expedition: scrap still carried pays out, plus the crucible bounty
-      if (victory) breakdown.push({ label: `${this.exp.region.name} bounty`, amount: this.mission.reward });
-      if (this.exp.scrap) breakdown.push({ label: 'Scrap carried out', amount: this.exp.scrap });
-      const credits = breakdown.reduce((a, b) => a + b.amount, 0);
-      const killed = victory ? [this.exp.region.boss.arch] : [];
-      return { victory, killed, kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: 0, time: this.time, credits, breakdown };
+      const credits = 0;
+      return { victory, killed: [], kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: 0, time: this.time, credits, breakdown };
     }
     if (victory) breakdown.push({ label: 'Mission contract', amount: this.mission.reward });
     const killValue = this.mechs
@@ -713,7 +717,7 @@ export class Battle {
     }
   }
 
-  private publishHud(_force: boolean): void {
+  publishHud(_force: boolean): void {
     const p = this.player;
     if (!p) return;
     const t = p.lockTarget && p.lockTarget.alive ? p.lockTarget : null;
@@ -722,7 +726,7 @@ export class Battle {
     this.hud.set({
       phase: this.phase,
       countdown: Math.max(0, Math.ceil(this.countdown)),
-      paused: this.paused && this.started,
+      paused: this.paused && this.started && !this.menuOpen,
       started: this.started,
       locked: this.input.locked,
       mechName: this.loadout.name,

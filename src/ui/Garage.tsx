@@ -79,6 +79,8 @@ interface Props {
   profile: Profile;
   onChange: (p: Profile) => void;
   onExit: () => void;
+  /** Label for the exit button when the garage was opened from somewhere other than the menu. */
+  backLabel?: string;
   /** Duel builder mode: the profile is a stand-in with every non-boss item unlocked. */
   sandbox?: boolean;
 }
@@ -91,7 +93,7 @@ export function Garage(props: Props) {
   return <SandboxCtx.Provider value={!!props.sandbox}><GarageInner {...props} /></SandboxCtx.Provider>;
 }
 
-function GarageInner({ profile, onChange, onExit, sandbox }: Props) {
+function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
   const [sel, setSel] = useState<Sel>({ kind: 'part', slot: 'torso' });
   const [hover, setHover] = useState<Loadout | null>(null);
   const [initial] = useState<Loadout>(() => structuredClone(profile.loadout));
@@ -188,7 +190,7 @@ function GarageInner({ profile, onChange, onExit, sandbox }: Props) {
             </>
           )}
           <button className="btn small" onClick={() => { click(); setLoadout(structuredClone(initial)); }}>REVERT</button>
-          <button className="btn small primary" onClick={() => { click(); onExit(); }}>DONE</button>
+          <button className="btn small primary" disabled={!!backLabel && stats.issues.length > 0} title={backLabel && stats.issues.length > 0 ? stats.issues[0] : undefined} onClick={() => { click(); onExit(); }}>{backLabel ?? 'DONE'}</button>
         </div>
       </header>
 
