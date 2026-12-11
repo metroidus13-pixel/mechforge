@@ -110,7 +110,8 @@ export function upgradeCost(w: WeaponDef, level: number): number {
   return Math.max(900 * (level + 1), Math.round((w.price * 0.4 + 1200) * (level + 1) / 100) * 100);
 }
 /** Missions that must be cleared before buying a level. */
-export const levelRequirement = (level: number): number => (level <= 1 ? 0 : level === 2 ? 1 : 3);
+/** Renown needed for a weapon level (Mk II free, Mk III 2, Mk IV 6). */
+export const levelRequirement = (level: number): number => (level <= 1 ? 0 : level === 2 ? 2 : 6);
 
 /** The weapon as it fights: base stats with upgrade level and installed mods applied. */
 export function effectiveWeapon(base: WeaponDef, tuning: WeaponTuning | undefined, level = 0): WeaponDef {

@@ -20,6 +20,7 @@ import { AIController } from '../ai/AIController';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
+import { getRegion } from '../expedition/regions';
 import { ExpeditionDirector, type ExpeditionHooks, type ExpeditionHost } from '../expedition/Director';
 import type { ExpeditionArena } from '../arena/ExpeditionArena';
 
@@ -147,7 +148,7 @@ export class Battle {
       if (target === this.player) { jamMsgT = now; this.pushMessage('Jammer: incoming missile lost lock', 'good'); }
       else if (shooter === this.player) { jamMsgT = now; this.pushMessage(`${target.callsign} ECM jammed your missile`, 'warn'); }
     };
-    this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality);
+    this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality, this.mission.region);
     this.rig = new CameraRig(this.renderer.camera);
 
     const self = this;
@@ -188,7 +189,7 @@ export class Battle {
     // enemies (missions with maxActive keep the rest in reserve until one goes down)
     const maxActive = this.mission.maxActive ?? this.mission.enemies.length;
     if (this.mission.expedition && this.opts.expedition) {
-      this.exp = new ExpeditionDirector(this.expeditionHost(), this.arena as ExpeditionArena, this.opts.expedition);
+      this.exp = new ExpeditionDirector(this.expeditionHost(), this.arena as ExpeditionArena, this.opts.expedition, getRegion(this.mission.region));
       const sp = this.exp.init();
       this.respawnPlayer(sp.pos, sp.heading);
     }
@@ -213,7 +214,7 @@ export class Battle {
   private reserve: Array<() => void> = [];
   private reserveTimer = -1;
 
-  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean }): Mech {
+  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean; power?: number }): Mech {
       const def = ARCHETYPES[arch];
       let sp = at ?? this.arena.enemySpawns[i % this.arena.enemySpawns.length];
       if (late) {
@@ -232,6 +233,7 @@ export class Battle {
       const m = new Mech(this.nextId++, 1, { ...def.loadout, levels }, bossInfo ? def.label : `${cfg?.elite ? 'Elite ' : ''}${def.label} "${name}"`, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? 1);
       this.archOf.set(m, arch);
       if (cfg?.elite) m.reinforce(1.8);
+      if (cfg?.power) m.reinforce(cfg.power);
       if (bossInfo) {
         m.reinforce(bossInfo.structureMult * DIFFICULTY.bossStructure);
         this.bosses.push(new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn')));
@@ -482,10 +484,10 @@ export class Battle {
     const breakdown: { label: string; amount: number }[] = [];
     if (this.exp) {
       // expedition: scrap still carried pays out, plus the crucible bounty
-      if (victory) breakdown.push({ label: 'Crucible bounty', amount: this.mission.reward });
+      if (victory) breakdown.push({ label: `${this.exp.region.name} bounty`, amount: this.mission.reward });
       if (this.exp.scrap) breakdown.push({ label: 'Scrap carried out', amount: this.exp.scrap });
       const credits = breakdown.reduce((a, b) => a + b.amount, 0);
-      const killed = victory ? (['boss_warden'] as ArchetypeId[]) : [];
+      const killed = victory ? [this.exp.region.boss.arch] : [];
       return { victory, killed, kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: 0, time: this.time, credits, breakdown };
     }
     if (victory) breakdown.push({ label: 'Mission contract', amount: this.mission.reward });

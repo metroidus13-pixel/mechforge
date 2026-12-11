@@ -3,7 +3,7 @@ import { PARTS, getPart } from '../data/parts';
 import { WEAPONS, getWeapon, weaponDps, weaponFitsMount } from '../data/weapons';
 import { computeMechStats, type MechStats } from '../mech/stats';
 import { SLOT_CATEGORY, WEAPON_SLOTS, type Loadout, type ModSlot, type PartDef, type SlotId, type WeaponDef, type WeaponSlot, type WeaponTuning } from '../mech/types';
-import { MAX_DESIGNS, battleLoadout, tierRequirement, tierUnlocked, type Profile } from '../save/storage';
+import { MAX_DESIGNS, battleLoadout, renown, tierRequirement, tierUnlocked, type Profile } from '../save/storage';
 import { LEVEL_NAMES, MAX_LEVEL, effectiveWeapon, levelRequirement, modsFor, upgradeCost, type WeaponModDef } from '../data/weaponMods';
 import { fireGroup } from '../mech/stats';
 import { MechPreview } from './MechPreview';
@@ -103,7 +103,7 @@ function GarageInner({ profile, onChange, onExit, sandbox }: Props) {
   const stats = useMemo(() => computeMechStats(full), [full]);
   const hoverFull = useMemo(() => (hover ? battleLoadout(profile, hover) : null), [hover, profile]);
   const cmp = useMemo(() => (hoverFull ? computeMechStats(hoverFull) : null), [hoverFull]);
-  const completed = profile.completed.length;
+  const completed = renown(profile);
   const owns = (id: string) => profile.owned.includes(id);
 
   const setLoadout = (l: Loadout) => onChange({ ...profile, loadout: l });
@@ -381,7 +381,7 @@ function Price({ id, price, profile, unlocked, req, rare }: { id: string; price:
   if (sandbox) return rare ? <span className="tag rare">BOSS ONLY · NOT IN DUELS</span> : <span className="tag owned">UNLOCKED</span>;
   if (profile.owned.includes(id)) return <span className={`tag owned ${rare ? 'rare' : ''}`}>{rare ? 'RARE · OWNED' : 'OWNED'}</span>;
   if (rare) return <span className="tag rare">BOSS REWARD</span>;
-  if (!unlocked) return <span className="tag locked">LOCKED · CLEAR {req}</span>;
+  if (!unlocked) return <span className="tag locked" title="Renown: 6 per region cleared, 1 per beacon lit, 1 per bounty won">LOCKED · RENOWN {req}</span>;
   return <span className={`tag price ${profile.credits < price ? 'short' : ''}`}>₵ {price.toLocaleString()}</span>;
 }
 
@@ -582,7 +582,7 @@ function TuningPanel({ slot, loadout, profile, onHover, onTune, onUpgrade }: {
   const group = fireGroup(loadout, slot);
   const cost = level < MAX_LEVEL ? upgradeCost(base, level) : 0;
   const req = levelRequirement(level + 1);
-  const reqOk = profile.completed.length >= req;
+  const reqOk = renown(profile) >= req;
   const hov = (t: WeaponTuning | null) => { setPreview(t); onHover(t); };
   const row = (label: string, a: number, b: number, fmt: (v: number) => string, lowerBetter = false) => {
     const d = b - a;
@@ -626,7 +626,7 @@ function TuningPanel({ slot, loadout, profile, onHover, onTune, onUpgrade }: {
         <div className="dim small-note">Each level: +7% damage, −5% heat, −5% reload. Applies to every {base.name} you mount.</div>
         {level < MAX_LEVEL && (
           <button className="btn small primary" disabled={!reqOk || profile.credits < cost} onClick={() => onUpgrade(wid, cost)}>
-            {reqOk ? `UPGRADE · ₵ ${cost.toLocaleString()}` : `CLEAR ${req} OPERATION${req > 1 ? 'S' : ''} TO UNLOCK`}
+            {reqOk ? `UPGRADE · ₵ ${cost.toLocaleString()}` : `NEEDS RENOWN ${req}`}
           </button>
         )}
       </div>

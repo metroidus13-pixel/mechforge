@@ -4,7 +4,7 @@ import { getWeapon, hasWeapon } from '../data/weapons';
 import type { MissionDef } from '../data/missions';
 import { RANK_PAY_BONUS, REPAIR_CAP, REPAIR_PER_DAMAGE, SALVAGE_CHANCE, rankIndex, xpForBattle } from '../data/progression';
 import { generateContract } from '../data/contracts';
-import type { Profile } from '../save/storage';
+import { renown, type Profile } from '../save/storage';
 import type { BattleResult } from './Battle';
 
 export interface Settlement {
@@ -80,14 +80,18 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
   const salvage = rollSalvage(result, mission, new Set(p.owned));
   const prevBest = p.bestTimes[mission.id];
   const newBest = result.victory && !mission.contract && (prevBest === undefined || result.time < prevBest);
-  const firstClear = result.victory && !mission.contract && !mission.expedition && !p.completed.includes(mission.id);
-  const completed = firstClear ? [...p.completed, mission.id] : p.completed;
+  const regionWin = result.victory && !!mission.expedition && !!mission.region;
+  const firstClear = regionWin ? !p.regionsCleared.includes(mission.region!) : result.victory && !mission.contract && !p.completed.includes(mission.id);
+  const completed = firstClear && !mission.expedition ? [...p.completed, mission.id] : p.completed;
+  const regionsCleared = regionWin && firstClear ? [...p.regionsCleared, mission.region!] : p.regionsCleared;
+  const bountiesWon = p.bountiesWon + (mission.contract && result.victory ? 1 : 0);
   const newXp = p.xp + xp;
 
   // a won contract leaves the board and a fresh one takes its place
   let contracts = p.contracts;
   if (mission.contract && result.victory) {
-    contracts = p.contracts.map((c) => (c.id === mission.id ? generateContract(completed.length, rankIndex(newXp)) : c));
+    const stage = boardStage({ ...p, completed, regionsCleared, bountiesWon });
+    contracts = p.contracts.map((c) => (c.id === mission.id ? generateContract(stage, rankIndex(newXp)) : c));
   }
 
   const profile: Profile = {
@@ -97,6 +101,9 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
     losses: p.losses + (result.victory ? 0 : 1),
     kills: p.kills + result.kills,
     completed,
+    regionsCleared,
+    bountiesWon,
+    expeditionClears: p.expeditionClears + (regionWin ? 1 : 0),
     xp: newXp,
     owned: [...p.owned, ...salvage, ...(bossReward && !bossReward.duplicateCredits ? [bossReward.id] : [])],
     contracts,
@@ -109,4 +116,9 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
       salvage: salvage.map((id) => ({ id, name: itemName(id) })), newBest, firstClear, bossReward,
     },
   };
+}
+
+/** How tough the bounty board gets (0 to 9+): grows with renown. */
+export function boardStage(p: Profile): number {
+  return Math.floor(renown(p) / 2);
 }

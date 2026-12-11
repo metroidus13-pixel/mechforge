@@ -4,7 +4,7 @@ import type { Input } from '../engine/Input';
 import type { ExpeditionArena } from '../arena/ExpeditionArena';
 import { ARCHETYPES, type ArchetypeId } from '../data/archetypes';
 import { audio } from '../engine/AudioEngine';
-import { BEACONS, BOSS, CRUCIBLE, ENEMIES, GATES, START, zoneAt, type EnemyDef } from './layout';
+import { zoneAt, type BeaconDef, type EnemyDef, type RegionDef } from './layout';
 
 /** What survives between sessions of one expedition run (saved in the profile). */
 export interface ExpeditionSave {
@@ -26,7 +26,7 @@ export interface ExpeditionHost {
   readonly scene: THREE.Scene;
   readonly input: Input;
   player(): Mech;
-  spawn(arch: ArchetypeId, pos: THREE.Vector3, heading: number, o: { leash: number; aggro: number; elite?: boolean }): Mech;
+  spawn(arch: ArchetypeId, pos: THREE.Vector3, heading: number, o: { leash: number; aggro: number; elite?: boolean; power?: number }): Mech;
   remove(m: Mech): void;
   respawnPlayer(pos: THREE.Vector3, heading: number): void;
   setBossEngaged(m: Mech, on: boolean): void;
@@ -67,7 +67,7 @@ export class ExpeditionDirector {
   private dropMarker: THREE.Group | null = null;
   private won = false;
 
-  constructor(private host: ExpeditionHost, private arena: ExpeditionArena, private hooks: ExpeditionHooks) {
+  constructor(private host: ExpeditionHost, private arena: ExpeditionArena, private hooks: ExpeditionHooks, readonly region: RegionDef) {
     this.state = structuredClone(hooks.state ?? EMPTY_EXPEDITION);
   }
 
@@ -77,8 +77,9 @@ export class ExpeditionDirector {
     for (const b of this.arena.beacons) b.setLit(this.state.lit.includes(b.def.id));
     this.spawnAll();
     this.placeDrop();
-    const b = BEACONS.find((x) => x.id === this.state.beacon);
-    return b ? { pos: this.beaconSpot(b), heading: b.heading } : { pos: new THREE.Vector3(START.x, 0, START.z), heading: START.heading };
+    const b = this.region.beacons.find((x) => x.id === this.state.beacon);
+    const st = this.region.start;
+    return b ? { pos: this.beaconSpot(b), heading: b.heading } : { pos: new THREE.Vector3(st.x, 0, st.z), heading: st.heading };
   }
 
   private beaconSpot(b: { x: number; z: number; heading: number }): THREE.Vector3 {
@@ -87,9 +88,10 @@ export class ExpeditionDirector {
 
   private spawnAll(): void {
     for (const e of this.enemies) if (e.mech) this.host.remove(e.mech);
-    this.enemies = ENEMIES.map((def) => ({ def, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, def) }));
+    this.enemies = this.region.enemies.map((def) => ({ def, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, def) }));
     if (this.boss) this.host.remove(this.boss);
-    this.boss = this.host.spawn(BOSS.arch, new THREE.Vector3(BOSS.x, 0, BOSS.z), BOSS.heading, BOSS);
+    const B = this.region.boss;
+    this.boss = this.host.spawn(B.arch, new THREE.Vector3(B.x, 0, B.z), B.heading, B);
     this.bossEngaged = false;
     this.host.setBossEngaged(this.boss, false);
   }
@@ -104,8 +106,8 @@ export class ExpeditionDirector {
 
   onKill(m: Mech): void {
     if (m === this.boss) {
-      this.scrap += 4000;
-      this.host.message('ASHEN WARDEN DESTROYED', 'good');
+      this.scrap += this.region.bossScrap;
+      this.host.message(`${ARCHETYPES[this.region.boss.arch].label.toUpperCase()} DESTROYED`, 'good');
       this.won = true;
       this.hooks.save(structuredClone(EMPTY_EXPEDITION));
       this.host.win();
@@ -143,7 +145,7 @@ export class ExpeditionDirector {
     this.dropMarker = g;
   }
 
-  private rest(b: (typeof BEACONS)[number], first: boolean): void {
+  private rest(b: BeaconDef, first: boolean): void {
     if (!this.state.lit.includes(b.id)) this.state.lit.push(b.id);
     this.state.beacon = b.id;
     this.arena.beacons.find((x) => x.def.id === b.id)?.setLit(true);
@@ -175,11 +177,12 @@ export class ExpeditionDirector {
       this.deadT -= dt;
       this.prompt = null;
       if (this.deadT <= 0) {
-        const b = BEACONS.find((x) => x.id === this.state.beacon);
+        const b = this.region.beacons.find((x) => x.id === this.state.beacon);
+        const st = this.region.start;
         this.kits = KITS;
-        this.host.respawnPlayer(b ? this.beaconSpot(b) : new THREE.Vector3(START.x, 0, START.z), b ? b.heading : START.heading);
+        this.host.respawnPlayer(b ? this.beaconSpot(b) : new THREE.Vector3(st.x, 0, st.z), b ? b.heading : st.heading);
         this.spawnAll();
-        this.showBanner(b ? b.name.toUpperCase() : 'GATEHOUSE');
+        this.showBanner((b ? b.name : this.region.name).toUpperCase());
       }
       return;
     }
@@ -188,7 +191,7 @@ export class ExpeditionDirector {
     const pos = p.position;
 
     // area titles
-    const z = zoneAt(pos.x, pos.z);
+    const z = zoneAt(this.region, pos.x, pos.z);
     if (z && z !== this.zone) { this.zone = z; this.showBanner(z.toUpperCase()); }
 
     // recover dropped scrap
@@ -219,43 +222,47 @@ export class ExpeditionDirector {
     // interactions: beacons, gates
     this.prompt = null;
     let act: (() => void) | null = null;
-    for (const b of BEACONS) {
+    for (const b of this.region.beacons) {
       if (Math.hypot(pos.x - b.x, pos.z - b.z) > REST_RANGE) continue;
       if (this.enemiesNear(pos, 45)) { this.prompt = 'Enemies nearby: you cannot rest'; break; }
       const first = !this.state.lit.includes(b.id);
       this.prompt = `E · ${first ? 'Light' : 'Rest at'} ${b.name}`;
       act = () => this.rest(b, first);
     }
-    for (const g of GATES) {
+    for (const g of this.region.gates) {
       if (this.arena.gates.find((x) => x.def.id === g.id)?.open) continue;
-      if (Math.hypot(pos.x - g.x, pos.z - g.z) > GATE_RANGE + g.d / 2 * 0.6) continue;
-      if (Math.abs(pos.z - g.z) > g.d / 2 + 4 || Math.abs(pos.x - g.x) > GATE_RANGE) continue;
-      if (g.kind === 'shortcut' && g.side && (pos.x - g.x) * g.side[0] + (pos.z - g.z) * g.side[1] < 0) { this.prompt = 'This gate opens from the other side'; continue; }
-      if (g.kind === 'boss' && pos.x > g.x) continue;
+      // distance across the slab (along its facing) and along it
+      const across = (pos.x - g.x) * g.side[0] + (pos.z - g.z) * g.side[1];
+      const along = g.side[0] !== 0 ? Math.abs(pos.z - g.z) : Math.abs(pos.x - g.x);
+      const half = g.side[0] !== 0 ? g.d / 2 : g.w / 2;
+      if (Math.abs(across) > GATE_RANGE || along > half + 4) continue;
+      if (across < 0) { if (g.kind === 'shortcut') this.prompt = 'This gate opens from the other side'; continue; }
       this.prompt = `E · ${g.label}`;
       act = () => {
         this.arena.openGate(g.id);
         if (!this.state.gates.includes(g.id)) this.state.gates.push(g.id);
         this.hooks.save(this.state);
         this.host.explosion(new THREE.Vector3(g.x, 3, g.z), 1.2);
-        this.host.message(g.kind === 'boss' ? 'The Crucible lies ahead…' : 'Shortcut opened', g.kind === 'boss' ? 'warn' : 'good');
+        this.host.message(g.kind === 'boss' ? `${this.region.arena.name} lies ahead…` : 'Shortcut opened', g.kind === 'boss' ? 'warn' : 'good');
       };
     }
     if (act && input.wasPressed('KeyE')) act();
 
-    // the Warden wakes when you step into the Crucible
-    if (this.boss && this.boss.alive && !this.bossEngaged && Math.hypot(pos.x - CRUCIBLE.x, pos.z - CRUCIBLE.z) < CRUCIBLE.r - 6) {
+    // the boss wakes when you step into its arena
+    const A = this.region.arena;
+    if (this.boss && this.boss.alive && !this.bossEngaged && Math.hypot(pos.x - A.x, pos.z - A.z) < A.r - 6) {
+      const info = ARCHETYPES[this.region.boss.arch];
       this.bossEngaged = true;
       this.host.setBossEngaged(this.boss, true);
-      this.showBanner('ASHEN WARDEN');
-      this.host.message('Keeper of the Crucible awakens', 'warn');
+      this.showBanner(info.label.toUpperCase());
+      this.host.message(`${info.boss?.title ?? info.label} awakens`, 'warn');
     }
   }
 
   hud(): ExpeditionHud {
     const p = this.host.player();
     const d = this.state.drop;
-    const b = BEACONS.find((x) => x.id === this.state.beacon);
+    const b = this.region.beacons.find((x) => x.id === this.state.beacon);
     return {
       scrap: this.scrap,
       kits: this.kits,
@@ -264,7 +271,7 @@ export class ExpeditionDirector {
       banner: this.banner,
       dropDist: d ? Math.round(Math.hypot(p.position.x - d.x, p.position.z - d.z)) : null,
       dead: this.deadT > 0,
-      beacon: b?.name ?? 'Start',
+      beacon: b?.name ?? `${this.region.name} entrance`,
     };
   }
 }

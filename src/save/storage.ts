@@ -1,5 +1,5 @@
 import { EMPTY_EXPEDITION, type ExpeditionSave } from '../expedition/Director';
-import { BEACONS, GATES } from '../expedition/layout';
+import { REGIONS, getRegion } from '../expedition/regions';
 import type { Loadout } from '../mech/types';
 import { DEFAULT_PLAYER_LOADOUT } from '../data/archetypes';
 import { hasPart, PARTS } from '../data/parts';
@@ -41,9 +41,13 @@ export interface Profile {
   /** Duel-only build, made in the duel garage with every non-boss item unlocked. Separate from the campaign frame. */
   duelLoadout: Loadout | null;
   duelDesigns: Loadout[];
-  /** Souls-like expedition progress: last beacon, lit beacons, opened gates, dropped scrap. */
-  expedition: ExpeditionSave;
+  /** Souls-like expedition progress per region: last beacon, lit beacons, opened gates, dropped scrap. */
+  expedition: Record<string, ExpeditionSave>;
   expeditionClears: number;
+  /** Regions whose boss has fallen (opens the next region). */
+  regionsCleared: string[];
+  /** Bounty contracts won (counts toward renown). */
+  bountiesWon: number;
   settings: Settings;
 }
 
@@ -104,8 +108,10 @@ export function defaultProfile(): Profile {
     duelLosses: 0,
     duelLoadout: null,
     duelDesigns: [],
-    expedition: structuredClone(EMPTY_EXPEDITION),
+    expedition: {},
     expeditionClears: 0,
+    regionsCleared: [],
+    bountiesWon: 0,
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -135,16 +141,26 @@ export function battleLoadout(p: Profile, l: Loadout = p.loadout): Loadout {
   return { ...l, levels: p.weaponLevels };
 }
 
+/** Per-region saves. Saves from before regions held one Ashfall run at the top level. */
+function validExpeditions(e: unknown): Record<string, ExpeditionSave> {
+  if (!e || typeof e !== 'object') return {};
+  if ('lit' in e) return { ashfall: validExpedition(e, 'ashfall') };
+  const out: Record<string, ExpeditionSave> = {};
+  for (const r of REGIONS) if ((e as Record<string, unknown>)[r.id]) out[r.id] = validExpedition((e as Record<string, unknown>)[r.id], r.id);
+  return out;
+}
+
 /** Load and validate the saved profile, falling back to defaults for anything missing or invalid. */
-function validExpedition(e: unknown): ExpeditionSave {
+function validExpedition(e: unknown, regionId: string): ExpeditionSave {
   const out = structuredClone(EMPTY_EXPEDITION);
   if (!e || typeof e !== 'object') return out;
   const x = e as ExpeditionSave;
+  const region = getRegion(regionId);
   const ids = (a: unknown, ok: string[]) => (Array.isArray(a) ? a.filter((s): s is string => typeof s === 'string' && ok.includes(s)) : []);
-  const beaconIds = BEACONS.map((b) => b.id), gateIds = GATES.map((g) => g.id);
+  const beaconIds = region.beacons.map((b) => b.id), gateIds = region.gates.map((g) => g.id);
   out.beacon = typeof x.beacon === 'string' && beaconIds.includes(x.beacon) ? x.beacon : null;
   out.lit = ids(x.lit, beaconIds);
-  out.gates = ids(x.gates, gateIds).filter((g) => g !== 'boss' || out.lit.includes('lastlamp'));
+  out.gates = ids(x.gates, gateIds).filter((g) => g !== 'boss' || out.lit.includes(beaconIds[beaconIds.length - 1]));
   const d = x.drop;
   out.drop = d && typeof d === 'object' && isFinite(d.x) && isFinite(d.z) && isFinite(d.amount) && d.amount > 0 ? { x: d.x, z: d.z, amount: Math.floor(d.amount) } : null;
   return out;
@@ -176,8 +192,13 @@ export function loadProfile(): Profile {
       duelLosses: Number(data.duelLosses) || 0,
       duelLoadout: validLoadout(data.duelLoadout) ? stripRare(data.duelLoadout) : null,
       duelDesigns: Array.isArray(data.duelDesigns) ? data.duelDesigns.filter(validLoadout).map(stripRare).slice(0, MAX_DESIGNS) : [],
-      expedition: validExpedition(data.expedition),
+      expedition: validExpeditions(data.expedition),
       expeditionClears: Number(data.expeditionClears) || 0,
+      // saves from before regions: one Ashfall clear counts as clearing Ashfall
+      regionsCleared: Array.isArray(data.regionsCleared)
+        ? data.regionsCleared.filter((id): id is string => typeof id === 'string' && REGIONS.some((r) => r.id === id))
+        : Number(data.expeditionClears) > 0 ? ['ashfall'] : [],
+      bountiesWon: Number(data.bountiesWon) || 0,
       settings: validSettings(data.settings),
     };
   } catch {
@@ -228,13 +249,27 @@ export function fromDuelSandbox(p: Profile, sandbox: Profile): Profile {
   return { ...p, duelLoadout: stripRare(sandbox.loadout), duelDesigns: sandbox.designs.map(stripRare) };
 }
 
-/** Tier gating: tier 2 after one cleared operation, tier 3 after three, tier 4 after all five. */
-export function tierUnlocked(tier: number, completed: number): boolean {
-  return tier <= 1 || (tier === 2 && completed >= 1) || (tier === 3 && completed >= 3) || (tier === 4 && completed >= 5) || (tier === 5 && completed >= 10);
+/**
+ * Renown: how far the pilot has got. Clearing a region is worth 6, each beacon lit 1, each bounty won 1.
+ * Operations cleared in the old campaign still count (2 each), so older saves keep their unlocks.
+ */
+export function renown(p: Profile): number {
+  const lit = Object.values(p.expedition).reduce((a, s) => a + s.lit.length, 0);
+  return p.completed.length * 2 + p.regionsCleared.length * 6 + lit + p.bountiesWon;
+}
+
+/** Tier gating by renown: tier 2 at 2, tier 3 at 6 (first region), tier 4 at 12, tier 5 at 18. */
+export function tierUnlocked(tier: number, renownPts: number): boolean {
+  return renownPts >= tierRequirement(tier);
 }
 
 export function tierRequirement(tier: number): number {
-  return tier <= 1 ? 0 : tier === 2 ? 1 : tier === 3 ? 3 : tier === 4 ? 5 : 10;
+  return tier <= 1 ? 0 : tier === 2 ? 2 : tier === 3 ? 6 : tier === 4 ? 12 : 18;
+}
+
+/** A region is open once the one before it is cleared. */
+export function regionOpen(p: Profile, index: number): boolean {
+  return index === 0 || p.regionsCleared.includes(REGIONS[index - 1].id) || p.regionsCleared.includes(REGIONS[index].id);
 }
 
 export function saveProfile(p: Profile): void {

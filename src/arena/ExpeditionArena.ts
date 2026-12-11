@@ -7,7 +7,8 @@ import { skyDome } from './IndustrialArena';
 import { isDetailed } from '../engine/gfxTier';
 import { buildAtmosphere } from './atmosphere';
 import { mergeStatic } from './merge';
-import { BEACONS, BOUNDS, COVER, CRUCIBLE, GATES, START, walkable, type BeaconDef, type GateDef } from '../expedition/layout';
+import { dressRegion, noise3, ruggedBlock } from './expeditionDressing';
+import { walkable, type BeaconDef, type GateDef, type RegionDef, type RegionTheme } from '../expedition/layout';
 
 export interface ExpeditionArena extends Arena {
   beacons: { def: BeaconDef; setLit(lit: boolean): void }[];
@@ -20,17 +21,22 @@ function rng(seed: number) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
-function ashTexture(): THREE.Texture {
+function groundTexture(g0: RegionTheme['ground']): THREE.Texture {
   const t = canvasTexture(1024, (g, s) => {
-    g.fillStyle = '#3b3532';
+    g.fillStyle = g0.base;
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 16000; i++) {
       const v = Math.random();
-      g.fillStyle = v < 0.5 ? `rgba(20,16,14,${0.1 + Math.random() * 0.2})` : `rgba(110,98,90,${0.05 + Math.random() * 0.12})`;
+      g.fillStyle = v < 0.5 ? `rgba(${g0.dark},${0.1 + Math.random() * 0.2})` : `rgba(${g0.light},${0.05 + Math.random() * 0.12})`;
       g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 1 + Math.random() * 3);
     }
-    // cooled slag cracks
-    g.strokeStyle = 'rgba(15,10,8,0.5)';
+    if (g0.plates) {
+      // poured slabs / deck plates
+      g.strokeStyle = `rgba(${g0.dark},0.55)`;
+      g.lineWidth = 3;
+      for (let k = 0; k <= 8; k++) { g.beginPath(); g.moveTo(0, k * s / 8); g.lineTo(s, k * s / 8); g.stroke(); g.beginPath(); g.moveTo(k * s / 8, 0); g.lineTo(k * s / 8, s); g.stroke(); }
+    }
+    g.strokeStyle = g0.crack;
     g.lineWidth = 2;
     for (let i = 0; i < 40; i++) {
       let x = Math.random() * s, y = Math.random() * s;
@@ -43,17 +49,32 @@ function ashTexture(): THREE.Texture {
   return t;
 }
 
-function basaltTexture(): THREE.Texture {
+function rockTexture(r: RegionTheme['rock']): THREE.Texture {
   const t = canvasTexture(512, (g, s) => {
-    g.fillStyle = '#2b2624';
+    g.fillStyle = r.base;
     g.fillRect(0, 0, s, s);
-    // columnar joints
-    for (let x = 0; x < s; x += 18 + Math.random() * 26) {
-      g.fillStyle = `rgba(${10 + Math.random() * 20},${8 + Math.random() * 14},${6 + Math.random() * 10},0.6)`;
-      g.fillRect(x, 0, 2 + Math.random() * 2, s);
+    if (r.style === 'columns') {
+      for (let x = 0; x < s; x += 18 + Math.random() * 26) {
+        g.fillStyle = `rgba(${r.joint},0.6)`;
+        g.fillRect(x, 0, 2 + Math.random() * 2, s);
+      }
+    } else if (r.style === 'strata') {
+      // layered sandstone bands
+      for (let y = 0; y < s; y += 6 + Math.random() * 22) {
+        g.fillStyle = `rgba(${Math.random() < 0.5 ? r.joint : r.fleck},${0.15 + Math.random() * 0.3})`;
+        g.fillRect(0, y, s, 3 + Math.random() * 10);
+      }
+    } else {
+      // riveted wall panels
+      g.strokeStyle = `rgba(${r.joint},0.8)`;
+      g.lineWidth = 3;
+      for (let k = 0; k <= 4; k++) { g.beginPath(); g.moveTo(0, k * s / 4); g.lineTo(s, k * s / 4); g.stroke(); }
+      for (let k = 0; k <= 3; k++) { g.beginPath(); g.moveTo(k * s / 3 + (k % 2) * 20, 0); g.lineTo(k * s / 3 + (k % 2) * 20, s); g.stroke(); }
+      g.fillStyle = `rgba(${r.fleck},0.5)`;
+      for (let k = 0; k < 4; k++) for (let x = 8; x < s; x += 32) g.fillRect(x, k * s / 4 + 6, 3, 3);
     }
     for (let i = 0; i < 2500; i++) {
-      g.fillStyle = `rgba(90,80,72,${Math.random() * 0.15})`;
+      g.fillStyle = `rgba(${r.fleck},${Math.random() * 0.15})`;
       g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 1 + Math.random() * 6);
     }
   });
@@ -61,22 +82,25 @@ function basaltTexture(): THREE.Texture {
   return t;
 }
 
-/** Ashfall Foundry: a linear souls-like route between basalt cliffs, ending in the Crucible. */
-export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts: { shadowMapSize?: number } = {}): ExpeditionArena {
+/** An expedition region: a linear souls-like route between cliffs, ending in the boss arena. */
+export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, region: RegionDef, opts: { shadowMapSize?: number } = {}): ExpeditionArena {
+  const T = region.theme;
+  const BOUNDS = region.bounds, COVER = region.cover, CRUCIBLE = region.arena, START = region.start;
+  const walk = (x: number, z: number, m = 0) => walkable(region, x, z, m);
   const M = mats();
-  const rand = rng(31);
+  const rand = rng(31 + region.id.length * 7);
   const group = new THREE.Group();
-  group.name = 'arena-expedition';
+  group.name = `arena-expedition-${region.id}`;
   scene.add(group);
   const disposables: { dispose(): void }[] = [];
   const detailed = isDetailed();
 
-  const sunDir = new THREE.Vector3(0.55, 0.22, -0.6).normalize();
-  scene.background = new THREE.Color('#3a2a26');
-  scene.fog = new THREE.Fog('#4a352c', 55, 300);
-  group.add(skyDome('#15131a', '#8a4a2e', '#241a17', sunDir, new THREE.Color(1.0, 0.45, 0.2)));
-  group.add(new THREE.HemisphereLight('#c9a48a', '#2a1a14', 0.9));
-  const sun = new THREE.DirectionalLight('#ffab70', 2.4);
+  const sunDir = new THREE.Vector3(...T.sunDir).normalize();
+  scene.background = new THREE.Color(T.background);
+  scene.fog = new THREE.Fog(T.fog[0], T.fog[1], T.fog[2]);
+  group.add(skyDome(T.sky[0], T.sky[1], T.sky[2], sunDir, new THREE.Color(T.sunColor), T.stars ?? 0));
+  group.add(new THREE.HemisphereLight(T.hemi[0], T.hemi[1], T.hemi[2]));
+  const sun = new THREE.DirectionalLight(T.sunColor, T.sunIntensity);
   sun.castShadow = true;
   const sm = opts.shadowMapSize ?? 1024;
   sun.shadow.mapSize.set(sm, sm);
@@ -88,52 +112,65 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
   const sunOffset = sunDir.clone().multiplyScalar(180);
 
   // ground
-  const ashMat = new THREE.MeshStandardMaterial({ map: ashTexture(), roughness: 0.98, metalness: 0 });
+  const ashMat = new THREE.MeshStandardMaterial({ map: groundTexture(T.ground), roughness: T.ground.plates ? 0.85 : 0.98, metalness: T.ground.plates ? 0.15 : 0 });
   disposables.push(ashMat);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), ashMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(180, 0, 90);
+  ground.position.set((BOUNDS.x0 + BOUNDS.x1) / 2, 0, (BOUNDS.z0 + BOUNDS.z1) / 2);
   ground.receiveShadow = true;
   group.add(ground);
-  physics.addStaticBox(new THREE.Vector3(180, -1, 90), new THREE.Vector3(600, 1, 600));
+  physics.addStaticBox(new THREE.Vector3((BOUNDS.x0 + BOUNDS.x1) / 2, -1, (BOUNDS.z0 + BOUNDS.z1) / 2), new THREE.Vector3(600, 1, 600));
 
   // cliffs: every solid cell next to the route becomes basalt; rows of cells merge into long blocks
-  const rockMat = new THREE.MeshStandardMaterial({ map: basaltTexture(), roughness: 0.92, metalness: 0.05 });
-  const emberMat = glowMaterial('#ff5a1a', 3);
+  const rockMat = new THREE.MeshStandardMaterial({ map: rockTexture(T.rock), roughness: T.rock.style === 'panels' ? 0.75 : 0.92, metalness: T.rock.style === 'panels' ? 0.25 : 0.05 });
+  const emberMat = glowMaterial(T.glow, 3);
   disposables.push(rockMat);
   const C = 5;
-  const solidNear = (x: number, z: number) => {
-    if (walkable(x, z)) return false;
-    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (walkable(x + dx * C, z + dz * C)) return true;
-    return false;
+  // ring: how many cells away the nearest walkable cell is (1 = the cliff face, 2 = behind it, 3 = far backdrop)
+  const maxRing = detailed ? 3 : 2;
+  const ringAt = (x: number, z: number): number => {
+    if (walk(x, z)) return 0;
+    for (let k = 1; k <= maxRing; k++)
+      for (let dx = -k; dx <= k; dx++) for (let dz = -k; dz <= k; dz++)
+        if ((Math.abs(dx) === k || Math.abs(dz) === k) && walk(x + dx * C, z + dz * C)) return k;
+    return 0;
   };
-  for (let z = BOUNDS.z0; z <= BOUNDS.z1; z += C) {
-    let runStart: number | null = null;
-    for (let x = BOUNDS.x0; x <= BOUNDS.x1 + C; x += C) {
-      const s = x <= BOUNDS.x1 && solidNear(x + C / 2, z + C / 2);
-      if (s && runStart === null) runStart = x;
-      if (!s && runStart !== null) {
+  const ringH: Record<number, [number, number]> = { 1: [8, 7], 2: [15, 11], 3: [24, 14] };
+  for (let z = BOUNDS.z0 - C; z <= BOUNDS.z1 + C; z += C) {
+    let runStart: number | null = null, runRing = 0;
+    for (let x = BOUNDS.x0 - C; x <= BOUNDS.x1 + 2 * C; x += C) {
+      const k = x <= BOUNDS.x1 + C ? ringAt(x + C / 2, z + C / 2) : 0;
+      if (runStart !== null && k !== runRing) {
         const w = x - runStart, cx = runStart + w / 2, cz = z + C / 2;
-        const h = 13 + rand() * 9;
-        const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, C), rockMat);
+        const [base, span] = ringH[runRing];
+        const h = base + span * (0.5 + 0.5 * noise3(cx * 0.035, runRing * 3.1, cz * 0.035)) + rand() * 2;
+        const box = new THREE.Mesh(ruggedBlock(w + 0.6, h, C + 0.6, cx, cz, T.rock.style, detailed), rockMat);
         box.position.set(cx, h / 2, cz);
-        box.castShadow = box.receiveShadow = true;
+        box.castShadow = runRing < 3;
+        box.receiveShadow = true;
         group.add(box);
-        physics.addStaticBox(new THREE.Vector3(cx, h / 2, cz), new THREE.Vector3(w / 2, h / 2, C / 2));
-        // jagged crown on top so the cliff line isn't flat
-        if (detailed && w >= 10) {
+        if (runRing < 3) physics.addStaticBox(new THREE.Vector3(cx, h / 2, cz), new THREE.Vector3(w / 2, h / 2, C / 2));
+        // plain walls get a cap trim so the top edge reads
+        if (T.rock.style === 'panels' && runRing === 1) {
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.6, C + 0.8), M.frame);
+          cap.position.set(cx, h + 0.3, cz);
+          group.add(cap);
+        }
+        // jagged crowns on rock cliffs
+        if (detailed && T.rock.style !== 'panels' && w >= 10) {
           const crown = new THREE.Mesh(new THREE.ConeGeometry(C * 0.7, 3 + rand() * 5, 5), rockMat);
           crown.position.set(cx + (rand() - 0.5) * w * 0.6, h + 1.5, cz);
           group.add(crown);
         }
         runStart = null;
       }
+      if (k > 0 && runStart === null) { runStart = x; runRing = k; }
     }
   }
   // glowing slag seams along the cliff feet, every so often
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < T.seams; i++) {
     const x = BOUNDS.x0 + rand() * (BOUNDS.x1 - BOUNDS.x0), z = BOUNDS.z0 + rand() * (BOUNDS.z1 - BOUNDS.z0);
-    if (!walkable(x, z, -3) || walkable(x, z, 3)) continue;
+    if (!walk(x, z, -3) || walk(x, z, 3)) continue;
     const seam = new THREE.Mesh(new THREE.BoxGeometry(0.4 + rand() * 0.5, 0.08, 3 + rand() * 6), emberMat);
     seam.position.set(x, 0.05, z);
     seam.rotation.y = rand() * Math.PI;
@@ -141,8 +178,8 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
   }
 
   // cover: pillars, low walls and crates (all solid)
-  const coverMat = new THREE.MeshStandardMaterial({ color: '#4a423d', roughness: 0.85, metalness: 0.2 });
-  const crateMat = new THREE.MeshStandardMaterial({ color: '#5a3a26', roughness: 0.8, metalness: 0.3 });
+  const coverMat = new THREE.MeshStandardMaterial({ color: T.cover, roughness: 0.85, metalness: 0.2 });
+  const crateMat = new THREE.MeshStandardMaterial({ color: T.crate, roughness: 0.8, metalness: 0.3 });
   disposables.push(coverMat, crateMat);
   for (const c of COVER) {
     const mat = c.kind === 'crate' ? crateMat : c.kind === 'pillar' ? rockMat : coverMat;
@@ -169,7 +206,7 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
   const beaconOff = new THREE.MeshStandardMaterial({ color: '#3a3330', emissive: '#331a0a', emissiveIntensity: 0.6, roughness: 0.6 });
   const beaconOn = glowMaterial('#ffb347', 5);
   disposables.push(beaconOff);
-  const beacons = BEACONS.map((def) => {
+  const beacons = region.beacons.map((def) => {
     const g = new THREE.Group();
     g.position.set(def.x, 0, def.z);
     g.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.0, 0.6, 8), coverMat), { castShadow: true }));
@@ -199,9 +236,9 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
 
   // gates: a slab that blocks the way until opened (shortcut from one side, boss gate as a wall of fire)
   const gateMat = new THREE.MeshStandardMaterial({ color: '#2f2b29', roughness: 0.6, metalness: 0.6 });
-  const fireMat = new THREE.MeshBasicMaterial({ color: '#ff7a2a', transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  const fireMat = new THREE.MeshBasicMaterial({ color: T.fire, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
   disposables.push(gateMat, fireMat);
-  const gateObjs = GATES.map((def) => {
+  const gateObjs = region.gates.map((def) => {
     const h = def.kind === 'boss' ? 16 : 12;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(def.w, h, def.d), def.kind === 'boss' ? fireMat : gateMat);
     mesh.position.set(def.x, h / 2, def.z);
@@ -219,14 +256,15 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
     return { def, open: false, mesh, stripes, collider };
   });
 
+  const dressing = dressRegion(group, physics, region, detailed);
   mergeStatic(group);
-  const atmo = detailed ? buildAtmosphere(group, { kind: 'night', fogColor: '#4a352c', sunDir }) : null;
+  const atmo = detailed ? buildAtmosphere(group, { kind: T.atmosphere, fogColor: T.fog[0], sunDir }) : null;
 
   // AI navigation: walkable points away from walls and cover
   const navPoints: THREE.Vector3[] = [];
   for (let x = BOUNDS.x0; x <= BOUNDS.x1; x += 7)
     for (let z = BOUNDS.z0; z <= BOUNDS.z1; z += 7) {
-      if (!walkable(x, z, 5)) continue;
+      if (!walk(x, z, 5)) continue;
       if (COVER.some((c) => Math.abs(x - c.x) < c.w / 2 + 4 && Math.abs(z - c.z) < c.d / 2 + 4)) continue;
       navPoints.push(new THREE.Vector3(x, 0, z));
     }
@@ -255,10 +293,12 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);
       for (const b of beacons) b.tick(dt);
+      dressing.update(dt, t);
       fireMat.opacity = 0.35 + Math.sin(t * 6) * 0.08;
     },
     dispose() {
       atmo?.dispose();
+      dressing.dispose();
       disposables.forEach((d) => d.dispose());
       group.removeFromParent();
     },

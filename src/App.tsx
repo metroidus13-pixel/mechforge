@@ -14,11 +14,14 @@ import { DuelResult } from './ui/DuelResult';
 import type { DuelSetup } from './game/Battle';
 import type { ArenaId } from './data/missions';
 import type { Loadout } from './mech/types';
-import { settleBattle, type Settlement } from './game/economy';
+import { boardStage, settleBattle, type Settlement } from './game/economy';
+import { EMPTY_EXPEDITION } from './expedition/Director';
+import { ExpeditionScreen } from './ui/ExpeditionScreen';
+import { BountiesScreen } from './ui/BountiesScreen';
 import { generateBoard, REFRESH_COST } from './data/contracts';
 import { rankIndex } from './data/progression';
 
-type Screen = { id: 'menu' } | { id: 'garage' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
+type Screen = { id: 'menu' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
 
 export default function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
@@ -41,11 +44,11 @@ export default function App() {
     audio.music(screen.id === 'battle' ? 'battle' : 'menu');
     if (screen.id === 'battle' && !screen.duel) netRef.current?.leave();
   }, [screen.id]);
-  // the bounty board opens after the first campaign operation
+  // the bounty board is always stocked
   useEffect(() => {
-    if (profile.completed.length >= 1 && profile.contracts.length === 0)
-      setProfile((p) => ({ ...p, contracts: generateBoard(p.completed.length, rankIndex(p.xp)) }));
-  }, [profile.completed.length, profile.contracts.length]);
+    if (profile.contracts.length === 0)
+      setProfile((p) => ({ ...p, contracts: generateBoard(boardStage(p), rankIndex(p.xp)) }));
+  }, [profile.contracts.length]);
 
   const startDuel = useCallback((arena: ArenaId, remoteName: string, remoteLoadout: Loadout, host: boolean) => {
     const mission: MissionDef = {
@@ -65,7 +68,7 @@ export default function App() {
     // settle once, from the profile as it is now, so the result screen and the save agree
     const settled = settleBattle(profileRef.current, mission, result);
     const settlement = settled.settlement;
-    const next = mission.expedition && result.victory ? { ...settled.profile, expeditionClears: settled.profile.expeditionClears + 1 } : settled.profile;
+    const next = settled.profile;
     profileRef.current = next;
     setProfile(next);
     setScreen({ id: 'result', mission, result, settlement });
@@ -79,8 +82,8 @@ export default function App() {
         key={screen.run}
         duel={duel}
         expedition={mission.expedition ? {
-          state: profile.expedition,
-          save: (st) => setProfile((p) => ({ ...p, expedition: st })),
+          state: profile.expedition[mission.region ?? ''] ?? EMPTY_EXPEDITION,
+          save: (st) => setProfile((p) => ({ ...p, expedition: { ...p.expedition, [mission.region ?? '']: st } })),
           bank: (c) => setProfile((p) => ({ ...p, credits: p.credits + c })),
         } : undefined}
         mission={mission}
@@ -89,7 +92,7 @@ export default function App() {
         onFinish={(r) => (duel ? finishDuel(r, duel.remoteName) : finish(mission, r))}
         onQuit={() => {
           if (duel) { duel.net.send({ t: 'dead' }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [] }, duel.remoteName); return; }
-          setScreen({ id: 'menu' });
+          setScreen({ id: mission.expedition ? 'expedition' : mission.contract ? 'bounties' : 'menu' });
         }}
         onTutorialSeen={() => setProfile((p) => ({ ...p, settings: { ...p.settings, tutorialSeen: true } }))}
       />
@@ -102,7 +105,7 @@ export default function App() {
         settlement={screen.settlement}
         mission={screen.mission}
         credits={profile.credits}
-        onContinue={() => setScreen({ id: 'menu' })}
+        onContinue={() => setScreen({ id: screen.mission.expedition ? 'expedition' : screen.mission.contract ? 'bounties' : 'menu' })}
         onRetry={() => setScreen({ id: 'battle', mission: screen.mission, run: Date.now() })}
       />
     );
@@ -124,16 +127,29 @@ export default function App() {
   if (screen.id === 'garage') {
     return <Garage profile={profile} onChange={setProfile} onExit={() => setScreen({ id: 'menu' })} />;
   }
+  const deploy = (m: MissionDef) => setScreen({ id: 'battle', mission: m, run: Date.now() });
+  if (screen.id === 'expedition') {
+    return <ExpeditionScreen profile={profile} onDeploy={deploy} onGarage={() => setScreen({ id: 'garage' })} onBack={() => setScreen({ id: 'menu' })} />;
+  }
+  if (screen.id === 'bounties') {
+    return (
+      <BountiesScreen
+        profile={profile}
+        onDeploy={deploy}
+        onBack={() => setScreen({ id: 'menu' })}
+        onRefresh={() => setProfile((p) => p.credits < REFRESH_COST ? p : ({ ...p, credits: p.credits - REFRESH_COST, contracts: generateBoard(boardStage(p), rankIndex(p.xp)) }))}
+      />
+    );
+  }
   return (
     <MainMenu
+      profile={profile}
+      onExpedition={() => setScreen({ id: 'expedition' })}
       onGarage={() => setScreen({ id: 'garage' })}
       onDuel={() => setScreen({ id: 'duel' })}
-      profile={profile}
-      onDeploy={(m) => setScreen({ id: 'battle', mission: m, run: Date.now() })}
+      onBounties={() => setScreen({ id: 'bounties' })}
       onSettings={(s) => setProfile((p) => ({ ...p, settings: s }))}
       onReset={() => setProfile(defaultProfile())}
-      onSelectDesign={(l) => setProfile((p) => ({ ...p, loadout: l }))}
-      onRefreshBoard={() => setProfile((p) => p.credits < REFRESH_COST ? p : ({ ...p, credits: p.credits - REFRESH_COST, contracts: generateBoard(p.completed.length, rankIndex(p.xp)) }))}
     />
   );
 }

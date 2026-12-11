@@ -2,6 +2,9 @@ import type { BattleResult } from '../game/Battle';
 import { HANDLER, type MissionDef } from '../data/missions';
 import type { Settlement } from '../game/economy';
 import { RANKS } from '../data/progression';
+import { REGIONS } from '../expedition/regions';
+
+const nextRegion = (id?: string) => REGIONS[REGIONS.findIndex((r) => r.id === id) + 1]?.name;
 
 interface Props {
   result: BattleResult;
@@ -44,7 +47,7 @@ export function ResultScreen({ result, settlement: st, mission, credits, onConti
             <span>+{st.xp} XP</span>
             {rankedUp && <b>PROMOTED: {RANKS[st.rankAfter].title.toUpperCase()}</b>}
           </div>
-          {st.firstClear && <div className="unlock-line">Operation cleared. The next operation is unlocked{mission.id === 'm_proving' ? ', and so is the bounty board' : ''}.</div>}
+          {st.firstClear && <div className="unlock-line">{mission.expedition ? `${mission.name} cleared. ${nextRegion(mission.region) ? `${nextRegion(mission.region)} is now open, and you gained 6 renown.` : 'The expedition is complete. The war is over.'}` : 'Operation cleared.'}</div>}
           {st.bossReward && (
             <div className="salvage rare">
               <span>BOSS REWARD</span>
