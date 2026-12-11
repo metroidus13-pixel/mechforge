@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { MISSIONS, ARENA_NAMES, MODIFIER_INFO, HANDLER, type MissionDef } from '../data/missions';
+import { MISSIONS, ARENA_NAMES, MODIFIER_INFO, HANDLER, EXPEDITION, type MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { REFRESH_COST } from '../data/contracts';
 import { itemName } from '../game/economy';
@@ -65,6 +65,7 @@ export function MainMenu({ profile, onDeploy, onSettings, onReset, onGarage, onR
           <div><span>CREDITS</span><b className="mono credits">₵ {profile.credits.toLocaleString()}</b></div>
           <div><span>RECORD</span><b className="mono">{profile.wins}W · {profile.losses}L</b></div>
           <div><span>KILLS</span><b className="mono">{profile.kills}</b></div>
+          <button className="btn small exp-btn" title={EXPEDITION.briefing} onClick={() => { audio.resume(); audio.play('ui'); onDeploy(EXPEDITION); }}>🜂 EXPEDITION{profile.expedition.beacon ? ' · CONTINUE' : ''}</button>
           <button className="btn small duel-btn" onClick={() => { audio.resume(); audio.play('ui'); onDuel(); }}>⚔ 1V1 DUEL</button>
           <button className="btn small" onClick={() => setShowSettings((v) => !v)}>SETTINGS</button>
         </div>

@@ -63,7 +63,9 @@ export default function App() {
 
   const finish = useCallback((mission: MissionDef, result: BattleResult) => {
     // settle once, from the profile as it is now, so the result screen and the save agree
-    const { profile: next, settlement } = settleBattle(profileRef.current, mission, result);
+    const settled = settleBattle(profileRef.current, mission, result);
+    const settlement = settled.settlement;
+    const next = mission.expedition && result.victory ? { ...settled.profile, expeditionClears: settled.profile.expeditionClears + 1 } : settled.profile;
     profileRef.current = next;
     setProfile(next);
     setScreen({ id: 'result', mission, result, settlement });
@@ -76,6 +78,11 @@ export default function App() {
       <BattleView
         key={screen.run}
         duel={duel}
+        expedition={mission.expedition ? {
+          state: profile.expedition,
+          save: (st) => setProfile((p) => ({ ...p, expedition: st })),
+          bank: (c) => setProfile((p) => ({ ...p, credits: p.credits + c })),
+        } : undefined}
         mission={mission}
         loadout={duel ? duelLoadout(profile) : battleLoadout(profile)}
         settings={profile.settings}

@@ -19,6 +19,8 @@ const STOMP_RADIUS_BASE = 13;
 export type BossAnnounce = (text: string) => void;
 
 export class BossController {
+  /** Expedition bosses sleep until the pilot steps into their arena. */
+  engaged = true;
   private cd: Record<BossAbility, number> = { barrage: 7, stomp: 4, shield: 0, blink: 6 };
   private strikes: Strike[] = [];
   private stompT = -1;

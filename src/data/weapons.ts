@@ -82,6 +82,12 @@ export const WEAPONS: WeaponDef[] = [
     color: '#ffd04a', description: 'Pried off the Colossus. The best shoulder weapon: fast-cycling siege mortar with a huge blast. With a Tab lock, its shells steer down onto the target.',
   },
   {
+    id: 'ml_ashbrand', category: 'melee', name: 'AB-0 Ashbrand Greatblade', maker: 'Ashfall Crucible', tier: 4, price: 15000, rare: true,
+    mount: 'arm', size: 2, weight: 7, damage: 320, fireRate: 0.75, range: 11, accuracy: 1, projectileSpeed: 0,
+    magazine: 0, reloadTime: 0, heat: 5, energy: 5, projectile: 'melee', color: '#ff6a1a',
+    description: 'Taken from the Ashen Warden. A white-hot greatblade with long reach and crushing hits.',
+  },
+  {
     id: 'ml_cleaver', category: 'melee', name: 'MB-2 Cleaver', maker: 'Kessler Heavy Industries', tier: 1, price: 2400,
     mount: 'arm', size: 2, weight: 6, damage: 150, fireRate: 0.9, range: 8, accuracy: 1, projectileSpeed: 0,
     magazine: 0, reloadTime: 0, heat: 4, energy: 4, projectile: 'melee', color: '#ff7a3a',

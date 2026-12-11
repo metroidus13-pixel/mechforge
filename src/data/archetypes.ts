@@ -20,7 +20,7 @@ export const DEFAULT_PLAYER_LOADOUT: Loadout = {
   paint: { primary: '#5d6a63', secondary: '#2a2f33', glow: '#ff8a2a' },
 };
 
-export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus';
+export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus' | 'boss_warden';
 
 export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink';
 
@@ -382,6 +382,28 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
       preferredRange: [25, 90], aimError: 0.05, aimSettle: 0.8, reaction: 0.5, strafe: 0.15, strafeSwitch: 4,
       dodgeChance: 0, boostUse: 0.15, retreatHealth: 0, heatLimit: 90, aggression: 0.75, flanker: false,
       repositionAfter: 0, meleeHunter: false, fov: 1.5,
+    },
+  },
+  boss_warden: {
+    id: 'boss_warden',
+    label: 'ASHEN WARDEN',
+    callsign: ['Ashen Warden'],
+    description: 'Keeper of the Ashfall Crucible. Stomps, blinks behind you and calls down artillery. Strikes in patterns you can learn.',
+    threat: 4,
+    boss: { title: 'Keeper of the Crucible', scale: 2.0, structureMult: 3.0, abilities: ['stomp', 'blink', 'barrage'], reward: 'ml_ashbrand' },
+    loadout: {
+      name: 'Ashen Warden',
+      parts: {
+        head: 'head_raptor', torso: 'torso_bastille', armL: 'arm_crusher', armR: 'arm_crusher', shoulderL: 'sh_heavy', shoulderR: 'sh_halo',
+        legs: 'legs_pillar', feet: 'feet_anchor', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_coolant',
+      },
+      weapons: { armL: 'ml_lance', armR: 'ac_hammer', shoulderL: 'ha_quake', shoulderR: 'rp_hail' },
+      paint: { primary: '#2a2624', secondary: '#6b5a4a', glow: '#ff6a1a' },
+    },
+    ai: {
+      preferredRange: [10, 50], aimError: 0.06, aimSettle: 0.85, reaction: 0.55, strafe: 0.3, strafeSwitch: 3,
+      dodgeChance: 0.15, boostUse: 0.4, retreatHealth: 0, heatLimit: 88, aggression: 0.85, flanker: false,
+      repositionAfter: 0, meleeHunter: true, fov: 1.5,
     },
   },
 };

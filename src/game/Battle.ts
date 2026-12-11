@@ -20,6 +20,8 @@ import { AIController } from '../ai/AIController';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
+import { ExpeditionDirector, type ExpeditionHooks, type ExpeditionHost } from '../expedition/Director';
+import type { ExpeditionArena } from '../arena/ExpeditionArena';
 
 export interface BattleResult {
   victory: boolean;
@@ -34,7 +36,7 @@ export interface BattleResult {
 }
 
 export interface DuelSetup { net: DuelNet; host: boolean; remoteName: string; remoteLoadout: Loadout }
-export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; duel?: DuelSetup }
+export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; duel?: DuelSetup; expedition?: ExpeditionHooks }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
@@ -57,6 +59,10 @@ export class Battle {
   private mechs: Mech[] = [];
   private ais: AIController[] = [];
   private bosses: BossController[] = [];
+  /** Souls-like expedition run, when the mission is one. */
+  private exp: ExpeditionDirector | null = null;
+  private nextId = 1;
+  private archOf = new Map<Mech, ArchetypeId>();
   // duel state
   private opponent: Mech | null = null;
   private opCmd = emptyCommand();
@@ -159,17 +165,11 @@ export class Battle {
     // player
     const duel = this.opts.duel;
     const ps = duel && !duel.host ? this.arena.enemySpawns[0] : this.arena.playerSpawn;
-    this.player = new Mech(0, 0, this.loadout, this.loadout.name || 'Player', true, this.physics, ps.pos, ps.heading);
-    this.addMech(this.player);
+    this.makePlayer(ps.pos, ps.heading);
     this.playerCtl = new PlayerController(this.input, this.rig);
     // touch screens always get the lock-on button (aiming by finger is hard)
     this.playerCtl.babyMode = !!this.opts.babyMode || this.input.touch;
     this.playerCtl.keyFire = !!this.opts.keyFire;
-    this.player.model.onFootstep = () => {
-      const heavy = this.player.stats.totalWeight > 75;
-      audio.play(heavy ? 'heavyStep' : 'step', this.player.position, 0.7);
-      if (heavy) this.effects.addShake(0.08);
-    };
 
     // duel opponent: a puppet driven by the other player's game
     if (duel) {
@@ -187,7 +187,12 @@ export class Battle {
 
     // enemies (missions with maxActive keep the rest in reserve until one goes down)
     const maxActive = this.mission.maxActive ?? this.mission.enemies.length;
-    this.mission.enemies.forEach((arch, i) => {
+    if (this.mission.expedition && this.opts.expedition) {
+      this.exp = new ExpeditionDirector(this.expeditionHost(), this.arena as ExpeditionArena, this.opts.expedition);
+      const sp = this.exp.init();
+      this.respawnPlayer(sp.pos, sp.heading);
+    }
+    if (!this.exp) this.mission.enemies.forEach((arch, i) => {
       if (i >= maxActive) this.reserve.push(() => this.spawnEnemy(arch, i, true));
       else this.spawnEnemy(arch, i, false);
     });
@@ -197,6 +202,7 @@ export class Battle {
     this.countdown = 3;
     this.pushMessage(`Mission: ${this.mission.name}`, 'info');
     if (duel) this.pushMessage(`Duel against ${duel.remoteName}. First frame down loses.`, 'warn');
+    else if (this.exp) this.pushMessage('Rest at beacons (E). Repair kits: H. Dying drops your scrap.', 'info');
     else if (this.reserve.length) this.pushMessage(`${maxActive} hostile frame${maxActive > 1 ? 's' : ''} detected, ${this.reserve.length} more in reserve`, 'warn');
     else this.pushMessage(`${this.mission.enemies.length} hostile frame${this.mission.enemies.length > 1 ? 's' : ''} detected`, 'warn');
     this.last = performance.now();
@@ -207,9 +213,9 @@ export class Battle {
   private reserve: Array<() => void> = [];
   private reserveTimer = -1;
 
-  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean): void {
+  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean }): Mech {
       const def = ARCHETYPES[arch];
-      let sp = this.arena.enemySpawns[i % this.arena.enemySpawns.length];
+      let sp = at ?? this.arena.enemySpawns[i % this.arena.enemySpawns.length];
       if (late) {
         // reinforcements arrive at the spawn point farthest from the player
         let best = -1;
@@ -223,7 +229,9 @@ export class Battle {
       const lvl = this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
       const levels = Object.fromEntries(Object.values(def.loadout.weapons).filter((w): w is string => !!w).map((w) => [w, lvl]));
       const bossInfo = def.boss;
-      const m = new Mech(i + 1, 1, { ...def.loadout, levels }, bossInfo ? def.label : `${def.label} "${name}"`, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? 1);
+      const m = new Mech(this.nextId++, 1, { ...def.loadout, levels }, bossInfo ? def.label : `${cfg?.elite ? 'Elite ' : ''}${def.label} "${name}"`, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? 1);
+      this.archOf.set(m, arch);
+      if (cfg?.elite) m.reinforce(1.8);
       if (bossInfo) {
         m.reinforce(bossInfo.structureMult * DIFFICULTY.bossStructure);
         this.bosses.push(new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn')));
@@ -231,8 +239,67 @@ export class Battle {
       if (this.mission.modifier === 'armoured') m.reinforce(1.25);
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
-      this.ais.push(new AIController(m, { ...def.ai, aimError: def.ai.aimError * DIFFICULTY.aimError, reaction: def.ai.reaction + DIFFICULTY.reactionDelay }, def.id, this.arena.navPoints, this.arena.half));
+      // expedition enemies keep to their own patch of the route and only notice you up close
+      const nav = cfg ? this.arena.navPoints.filter((p) => p.distanceTo(sp.pos) < cfg.leash) : this.arena.navPoints;
+      const ai = new AIController(m, { ...def.ai, aimError: def.ai.aimError * DIFFICULTY.aimError, reaction: def.ai.reaction + DIFFICULTY.reactionDelay }, def.id, nav.length ? nav : [sp.pos.clone()], this.arena.half);
+      if (cfg) { ai.home = sp.pos.clone(); ai.leash = cfg.leash * 1.8; ai.aggroRange = cfg.aggro; }
+      this.ais.push(ai);
       if (late) { this.addMarker(m); this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn'); }
+      if (at) this.addMarker(m);
+      return m;
+  }
+
+  /** Take a mech out of the world entirely (expedition resets). */
+  private removeMech(m: Mech): void {
+    const i = this.mechs.indexOf(m);
+    if (i >= 0) this.mechs.splice(i, 1);
+    this.ais = this.ais.filter((a) => a.mech !== m);
+    const b = this.bosses.find((x) => x.mech === m);
+    if (b) { b.dispose(); this.bosses = this.bosses.filter((x) => x !== b); }
+    this.markers.get(m.id)?.remove();
+    this.markers.delete(m.id);
+    this.archOf.delete(m);
+    if (this.player && this.player.lockTarget === m) this.player.lockTarget = null;
+    m.model.root.removeFromParent();
+    m.dispose(this.physics);
+  }
+
+  private makePlayer(pos: THREE.Vector3, heading: number): void {
+    this.player = new Mech(0, 0, this.loadout, this.loadout.name || 'Player', true, this.physics, pos, heading);
+    this.addMech(this.player);
+    this.player.model.onFootstep = () => {
+      const heavy = this.player.stats.totalWeight > 75;
+      audio.play(heavy ? 'heavyStep' : 'step', this.player.position, 0.7);
+      if (heavy) this.effects.addShake(0.08);
+    };
+  }
+
+  private respawnPlayer(pos: THREE.Vector3, heading: number): void {
+    const old = this.player;
+    const i = this.mechs.indexOf(old);
+    if (i >= 0) this.mechs.splice(i, 1);
+    old.model.root.removeFromParent();
+    old.dispose(this.physics);
+    this.makePlayer(pos, heading);
+    for (const m of this.mechs) if (m.lockTarget === old) m.lockTarget = null;
+    for (const a of this.ais) if (a.target === old) a.target = null;
+    this.playerCtl.lockOn = false;
+  }
+
+  private expeditionHost(): ExpeditionHost {
+    const self = this;
+    return {
+      get scene() { return self.renderer.scene; },
+      get input() { return self.input; },
+      player: () => self.player,
+      spawn: (arch, pos, heading, o) => self.spawnEnemy(arch, 0, false, { pos, heading }, o),
+      remove: (m) => self.removeMech(m),
+      respawnPlayer: (pos, heading) => self.respawnPlayer(pos, heading),
+      setBossEngaged: (m, on) => { const b = self.bosses.find((x) => x.mech === m); if (b) b.engaged = on; },
+      message: (t, k) => self.pushMessage(t, k),
+      explosion: (pos, size) => self.effects.explosion(pos, size),
+      win: () => self.endBattle(true),
+    };
   }
 
   private addMech(m: Mech): void {
@@ -300,7 +367,7 @@ export class Battle {
       const top = m.position.clone().setY(m.position.y + m.model.height + 1.2);
       this.project(top, pr);
       const d = m.position.distanceTo(this.player.position);
-      if (pr.behind || d > this.player.stats.sensorRange) { el.style.display = 'none'; continue; }
+      if (pr.behind || d > this.player.stats.sensorRange || (this.exp && d > 70 && m.lockTarget !== this.player && this.player.lockTarget !== m)) { el.style.display = 'none'; continue; }
       el.style.display = 'block';
       el.style.transform = `translate(${pr.x}px, ${pr.y}px)`;
       (el.querySelector('.em-armor') as HTMLDivElement).style.width = `${(m.armor / m.stats.armor) * 100}%`;
@@ -381,6 +448,13 @@ export class Battle {
   }
 
   private onDestroyed(target: Mech, attacker: Mech | null): void {
+    if (this.exp) {
+      if (target === this.player) { this.pushMessage('FRAME LOST', 'warn'); this.exp.onPlayerDeath(); return; }
+      this.pushMessage(`${target.callsign} destroyed`, 'kill');
+      if (this.player.lockTarget === target) this.player.lockTarget = null;
+      this.exp.onKill(target);
+      return;
+    }
     if (target === this.player) {
       this.opts.duel?.net.send({ t: 'dead' });
       this.pushMessage('CRITICAL: Frame destroyed', 'warn');
@@ -406,16 +480,24 @@ export class Battle {
   private computeResult(victory: boolean): BattleResult {
     const p = this.player;
     const breakdown: { label: string; amount: number }[] = [];
+    if (this.exp) {
+      // expedition: scrap still carried pays out, plus the crucible bounty
+      if (victory) breakdown.push({ label: 'Crucible bounty', amount: this.mission.reward });
+      if (this.exp.scrap) breakdown.push({ label: 'Scrap carried out', amount: this.exp.scrap });
+      const credits = breakdown.reduce((a, b) => a + b.amount, 0);
+      const killed = victory ? (['boss_warden'] as ArchetypeId[]) : [];
+      return { victory, killed, kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: 0, time: this.time, credits, breakdown };
+    }
     if (victory) breakdown.push({ label: 'Mission contract', amount: this.mission.reward });
     const killValue = this.mechs
       .filter((m) => m.team === 1 && !m.alive)
-      .reduce((a, m) => a + Math.round(600 * (ARCHETYPES[this.mission.enemies[m.id - 1]]?.threat ?? 1)), 0);
+      .reduce((a, m) => a + Math.round(600 * (ARCHETYPES[this.archOf.get(m) ?? 'scout']?.threat ?? 1)), 0);
     if (killValue) breakdown.push({ label: `Confirmed kills (${p.kills})`, amount: victory ? killValue : Math.round(killValue * 0.5) });
     breakdown.push({ label: 'Damage dealt bonus', amount: Math.round(p.damageDealt * (victory ? 0.5 : 0.3)) });
     if (victory) breakdown.push({ label: 'Frame integrity bonus', amount: Math.round(1500 * p.healthFraction) });
     if (victory && this.time < 120) breakdown.push({ label: 'Rapid response bonus', amount: Math.round((120 - this.time) * 15) });
     const credits = breakdown.reduce((a, b) => a + b.amount, 0);
-    const killed = this.mechs.filter((m) => m.team === 1 && !m.alive).map((m) => this.mission.enemies[m.id - 1]);
+    const killed = this.mechs.filter((m) => m.team === 1 && !m.alive).map((m) => this.archOf.get(m)).filter((a): a is ArchetypeId => !!a);
     return { victory, killed, kills: p.kills, damageDealt: Math.round(p.damageDealt), damageTaken: Math.round(this.damageTaken), time: this.time, credits, breakdown };
   }
 
@@ -583,8 +665,11 @@ export class Battle {
       }
     }
 
+    this.exp?.update(dt, combatLive);
+
     // boss special attacks
     for (const b of this.bosses) {
+      if (!b.engaged) continue;
       const ai = this.ais.find((a) => a.mech === b.mech);
       b.update(combatLive ? dt : 0, ctx, combatLive ? (ai?.target ?? null) : null, !!ai?.canSee);
     }
@@ -592,6 +677,11 @@ export class Battle {
     // AI
     for (const ai of this.ais) {
       if (!ai.mech.alive) continue;
+      if (this.exp) {
+        const sleep = this.exp.dormant(ai.mech);
+        ai.mech.model.root.visible = !sleep || ai.mech.position.distanceTo(this.player.position) < 280;
+        if (sleep) continue;
+      }
       if (combatLive) {
         const cmd = ai.update(dt, ctx);
         ai.mech.update(dt, cmd, ctx);
@@ -667,7 +757,7 @@ export class Battle {
       keyFire: this.playerCtl.keyFire,
       lockOn: this.playerCtl.lockOn && !!t,
       boss: (() => {
-        const b = this.bosses.find((x) => x.mech.alive);
+        const b = this.bosses.find((x) => x.mech.alive && x.engaged);
         if (!b) return null;
         const m = b.mech;
         return { name: m.callsign, title: b.info.title, structure: m.structure, structureMax: m.stats.structure, armor: m.armor, armorMax: m.stats.armor, shielded: b.shielded };
@@ -675,7 +765,7 @@ export class Battle {
       target: t
         ? {
             name: t.callsign,
-            archetype: ARCHETYPES[this.mission.enemies[t.id - 1]]?.label ?? '',
+            archetype: ARCHETYPES[this.archOf.get(t) ?? 'scout']?.label ?? '',
             structure: t.structure,
             structureMax: t.stats.structure,
             armor: t.armor,
@@ -692,12 +782,13 @@ export class Battle {
       messages: this.messages.filter((m) => this.time - m.t < 6 || this.phase === 'intro'),
       aimDistance: this.rig.aimDistance,
       fps: this.fps,
+      expedition: this.exp ? this.exp.hud() : null,
     });
   }
 
   /** Debug/test hook: exposes internals for automated testing. */
   debug() {
-    return { player: this.player, mechs: this.mechs, ais: this.ais, phase: this.phase, time: this.time };
+    return { player: this.player, mechs: this.mechs, ais: this.ais, phase: this.phase, time: this.time, exp: this.exp, arena: this.arena };
   }
 
   dispose(): void {

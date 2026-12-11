@@ -80,7 +80,7 @@ export function settleBattle(p: Profile, mission: MissionDef, result: BattleResu
   const salvage = rollSalvage(result, mission, new Set(p.owned));
   const prevBest = p.bestTimes[mission.id];
   const newBest = result.victory && !mission.contract && (prevBest === undefined || result.time < prevBest);
-  const firstClear = result.victory && !mission.contract && !p.completed.includes(mission.id);
+  const firstClear = result.victory && !mission.contract && !mission.expedition && !p.completed.includes(mission.id);
   const completed = firstClear ? [...p.completed, mission.id] : p.completed;
   const newXp = p.xp + xp;
 

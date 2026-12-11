@@ -65,12 +65,19 @@ export function HUD({ s }: { s: HudState }) {
           <span className="ht-label">OPERATION</span>
           <span className="ht-value">{s.missionName}</span>
         </div>
-        <div className="ht-block center">
-          <span className="ht-label">HOSTILES</span>
-          <span className="ht-value big">{s.enemiesLeft}<small>/{s.enemiesTotal}</small></span>
-        </div>
+        {s.expedition ? (
+          <div className="ht-block center">
+            <span className="ht-label">SCRAP · KITS</span>
+            <span className="ht-value big">{s.expedition.scrap}<small> · {'◆'.repeat(s.expedition.kits)}{'◇'.repeat(s.expedition.kitsMax - s.expedition.kits)}</small></span>
+          </div>
+        ) : (
+          <div className="ht-block center">
+            <span className="ht-label">HOSTILES</span>
+            <span className="ht-value big">{s.enemiesLeft}<small>/{s.enemiesTotal}</small></span>
+          </div>
+        )}
         <div className="ht-block right">
-          <span className="ht-label">MISSION TIME</span>
+          <span className="ht-label">{s.expedition ? "RUN TIME" : "MISSION TIME"}</span>
           <span className="ht-value mono">{mm}:{ss}</span>
         </div>
       </div>
@@ -83,6 +90,16 @@ export function HUD({ s }: { s: HudState }) {
             <div className="hb-fill" style={{ width: `${(s.boss.structure / Math.max(1, s.boss.structureMax)) * 100}%` }} />
           </div>
         </div>
+      )}
+
+      {s.expedition && (
+        <>
+          {s.expedition.banner && <div className="exp-banner" key={s.expedition.banner}>{s.expedition.banner}</div>}
+          {s.expedition.prompt && <div className="exp-prompt">{s.expedition.prompt}</div>}
+          {s.expedition.dropDist !== null && !s.expedition.dead && <div className="exp-drop">◈ Dropped scrap · {s.expedition.dropDist} m</div>}
+          <div className="exp-kits">H · Repair kit ({s.expedition.kits})<br />Respawn: {s.expedition.beacon}</div>
+          {s.expedition.dead && <div className="exp-dead"><b>FRAME LOST</b><span>Returning to {s.expedition.beacon}…</span></div>}
+        </>
       )}
 
       {/* messages */}

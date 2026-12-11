@@ -83,6 +83,8 @@ export function TouchControls({ battle, s }: { battle: Battle; s: HudState }) {
         {tap('BOOST', 'ShiftLeft', 'boost')}
         {tap(s.mobility === 'jump' ? 'JUMP' : 'DASH', 'Space', 'jump')}
         {tap('RELOAD', 'KeyR', 'small reload')}
+        {s.expedition && tap('USE', 'KeyE', 'small use')}
+        {s.expedition && tap('KIT', 'KeyH', 'small kit')}
         {tap('TARGET', 'Tab', 'small target')}
         {tap(s.lockOn ? 'UNLOCK' : 'LOCK ON', 'KeyQ', `small lock ${s.lockOn ? 'on' : ''}`)}
       </div>

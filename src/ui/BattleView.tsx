@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Battle, type BattleResult, type DuelSetup } from '../game/Battle';
 import type { Settings } from '../save/storage';
+import type { ExpeditionHooks } from '../expedition/Director';
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { HUD } from './HUD';
@@ -18,11 +19,12 @@ interface Props {
   settings: Settings;
   onTutorialSeen: () => void;
   duel?: DuelSetup;
+  expedition?: ExpeditionHooks;
   onFinish: (r: BattleResult) => void;
   onQuit: () => void;
 }
 
-export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel }: Props) {
+export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTutorialSeen, duel, expedition }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [battle, setBattle] = useState<Battle | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
   const s = useSyncExternalStore(store.subscribe, store.get);
 
   useEffect(() => {
-    const b = new Battle(ref.current!, mission, loadout, { ...settings, duel }, onFinish);
+    const b = new Battle(ref.current!, mission, loadout, { ...settings, duel, expedition }, onFinish);
     let alive = true;
     b.start()
       .then(() => {

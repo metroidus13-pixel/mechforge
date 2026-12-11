@@ -46,6 +46,10 @@ export class AIController {
   private spotT = 0;
   private flankSide = Math.random() < 0.5 ? -1 : 1;
   private wanderT = 0;
+  /** Expedition: only notice enemies this close (unless shot), and forget them past `leash` from `home`. */
+  aggroRange = Infinity;
+  home: THREE.Vector3 | null = null;
+  leash = Infinity;
 
   constructor(readonly mech: Mech, readonly profile: AIProfile, readonly archetype: ArchetypeId, private navPoints: THREE.Vector3[], private arenaHalf: number) {
     this.lastPos.copy(mech.position);
@@ -88,9 +92,9 @@ export class AIController {
     for (const e of this.enemiesOf(ctx)) {
       const c = e.center;
       const d = c.distanceTo(m.position);
-      if (d > m.stats.sensorRange) continue;
-      const ang = Math.abs(wrap(Math.atan2(c.x - m.position.x, c.z - m.position.z) - m.torsoYaw));
       const attackedByIt = m.lastAttacker === e && ctx.time - m.lastDamageTime < 3;
+      if (d > Math.min(m.stats.sensorRange, this.aggroRange) && !(attackedByIt && d < m.stats.sensorRange)) continue;
+      const ang = Math.abs(wrap(Math.atan2(c.x - m.position.x, c.z - m.position.z) - m.torsoYaw));
       const los = this.hasLOS(ctx, eye, c);
       const sees = los && (ang < this.profile.fov || d < 45 || attackedByIt || e.boosting && d < 120);
       if (!sees && !attackedByIt) continue;
@@ -110,6 +114,10 @@ export class AIController {
     }
     this.visible = !!this.target && this.target.alive && seenAny && this.hasLOS(ctx, eye, this.target.center);
     if (this.target && !this.target.alive) { this.target = null; this.visible = false; }
+    // leashed (expedition) enemies give up once you leave their patch and walk back home
+    if (this.home && this.target && this.target.position.distanceTo(this.home) > this.leash) {
+      this.target = null; this.visible = false; this.lastSeenTime = -100;
+    }
     m.lockTarget = this.target;
   }
 

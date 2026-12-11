@@ -1,3 +1,5 @@
+import { EMPTY_EXPEDITION, type ExpeditionSave } from '../expedition/Director';
+import { BEACONS, GATES } from '../expedition/layout';
 import type { Loadout } from '../mech/types';
 import { DEFAULT_PLAYER_LOADOUT } from '../data/archetypes';
 import { hasPart, PARTS } from '../data/parts';
@@ -39,6 +41,9 @@ export interface Profile {
   /** Duel-only build, made in the duel garage with every non-boss item unlocked. Separate from the campaign frame. */
   duelLoadout: Loadout | null;
   duelDesigns: Loadout[];
+  /** Souls-like expedition progress: last beacon, lit beacons, opened gates, dropped scrap. */
+  expedition: ExpeditionSave;
+  expeditionClears: number;
   settings: Settings;
 }
 
@@ -99,6 +104,8 @@ export function defaultProfile(): Profile {
     duelLosses: 0,
     duelLoadout: null,
     duelDesigns: [],
+    expedition: structuredClone(EMPTY_EXPEDITION),
+    expeditionClears: 0,
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -129,6 +136,20 @@ export function battleLoadout(p: Profile, l: Loadout = p.loadout): Loadout {
 }
 
 /** Load and validate the saved profile, falling back to defaults for anything missing or invalid. */
+function validExpedition(e: unknown): ExpeditionSave {
+  const out = structuredClone(EMPTY_EXPEDITION);
+  if (!e || typeof e !== 'object') return out;
+  const x = e as ExpeditionSave;
+  const ids = (a: unknown, ok: string[]) => (Array.isArray(a) ? a.filter((s): s is string => typeof s === 'string' && ok.includes(s)) : []);
+  const beaconIds = BEACONS.map((b) => b.id), gateIds = GATES.map((g) => g.id);
+  out.beacon = typeof x.beacon === 'string' && beaconIds.includes(x.beacon) ? x.beacon : null;
+  out.lit = ids(x.lit, beaconIds);
+  out.gates = ids(x.gates, gateIds).filter((g) => g !== 'boss' || out.lit.includes('lastlamp'));
+  const d = x.drop;
+  out.drop = d && typeof d === 'object' && isFinite(d.x) && isFinite(d.z) && isFinite(d.amount) && d.amount > 0 ? { x: d.x, z: d.z, amount: Math.floor(d.amount) } : null;
+  return out;
+}
+
 export function loadProfile(): Profile {
   const def = defaultProfile();
   try {
@@ -155,6 +176,8 @@ export function loadProfile(): Profile {
       duelLosses: Number(data.duelLosses) || 0,
       duelLoadout: validLoadout(data.duelLoadout) ? stripRare(data.duelLoadout) : null,
       duelDesigns: Array.isArray(data.duelDesigns) ? data.duelDesigns.filter(validLoadout).map(stripRare).slice(0, MAX_DESIGNS) : [],
+      expedition: validExpedition(data.expedition),
+      expeditionClears: Number(data.expeditionClears) || 0,
       settings: validSettings(data.settings),
     };
   } catch {

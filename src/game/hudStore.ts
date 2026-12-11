@@ -1,3 +1,4 @@
+import type { ExpeditionHud } from '../expedition/Director';
 import type { WeaponCategory, WeaponSlot, MobilityMode } from '../mech/types';
 
 export interface HudWeapon {
@@ -65,6 +66,7 @@ export interface HudState {
   messages: HudMessage[];
   aimDistance: number;
   fps: number;
+  expedition: ExpeditionHud | null;
   boss: HudBoss | null;
   babyMode: boolean;
   keyFire: boolean;
@@ -78,7 +80,7 @@ export function initialHud(): HudState {
     phase: 'loading', countdown: 0, paused: false, started: false, locked: false, mechName: '',
     structure: 1, structureMax: 1, armor: 1, armorMax: 1, energy: 1, energyMax: 1, heat: 0, heatMax: 100,
     overheated: false, boosting: false, speed: 0, mobility: 'jump', airborne: false, weapons: [], target: null,
-    enemiesLeft: 0, enemiesTotal: 0, missionName: '', time: 0, messages: [], aimDistance: 0, fps: 0, boss: null, babyMode: false, keyFire: false, lockOn: false,
+    enemiesLeft: 0, enemiesTotal: 0, missionName: '', time: 0, messages: [], aimDistance: 0, fps: 0, expedition: null, boss: null, babyMode: false, keyFire: false, lockOn: false,
   };
 }
 

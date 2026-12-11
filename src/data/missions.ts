@@ -1,11 +1,12 @@
 import type { ArchetypeId } from './archetypes';
 
-export type ArenaId = 'industrial' | 'industrial_night' | 'mesa';
+export type ArenaId = 'industrial' | 'industrial_night' | 'mesa' | 'expedition';
 
 export const ARENA_NAMES: Record<ArenaId, string> = {
   industrial: 'Foundry 7',
   industrial_night: 'Foundry 7 · Night shift',
   mesa: 'Red Mesa Quarry',
+  expedition: 'Ashfall Foundry',
 };
 
 export type ContractModifier = 'veteran' | 'armoured' | 'covered' | 'salvage';
@@ -32,6 +33,8 @@ export interface MissionDef {
   contract?: boolean;
   /** Boss operation: a unique giant frame with special attacks and a rare reward. */
   boss?: boolean;
+  /** Souls-like expedition run (linear level, beacons, scrap) instead of a single fight. */
+  expedition?: boolean;
   /** At most this many enemies fight at once; the rest wait in reserve and arrive one at a time as enemies go down. */
   maxActive?: number;
   /** Fixed enemy weapon level (0 = Mk I) instead of the level from difficulty. */
@@ -43,6 +46,19 @@ export interface MissionDef {
 }
 
 export const HANDLER = 'Handler Okafor';
+
+/** Souls-like expedition: one long linear level with beacons, scrap and the Ashen Warden at the end. */
+export const EXPEDITION: MissionDef = {
+  id: 'x_ashfall', name: 'Ashfall Foundry', arena: 'expedition', difficulty: 6, reward: 12000, expedition: true, enemies: [],
+  briefing: 'A long, linear descent through the Ashfall Foundry to the Crucible. Light beacons to rest and save your place. Resting repairs you, refills repair kits and banks your scrap, but every enemy returns. Die and you drop your scrap: get back to it before you fall again.',
+  tips: [
+    'E rests at a beacon (not with enemies close). H uses a repair kit; you get 3, refilled when you rest or respawn.',
+    'Scrap you carry is banked as credits when you rest. If you die, it stays where you fell.',
+    'Enemies only notice you up close and give up if you run far enough. Pull them one at a time.',
+    'In the Furnace Halls, look for a gate on the west wall: opening it is a shortcut back to the Gatehouse.',
+    'The Ashen Warden stomps when you are close and blinks to your side. Back off when the ring appears, punish after.',
+  ],
+};
 
 
 export const MISSIONS: MissionDef[] = [
