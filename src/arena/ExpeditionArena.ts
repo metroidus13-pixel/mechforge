@@ -7,7 +7,8 @@ import { skyDome } from './IndustrialArena';
 import { isDetailed } from '../engine/gfxTier';
 import { buildAtmosphere } from './atmosphere';
 import { mergeStatic } from './merge';
-import { dressRegion, noise3, ruggedBlock } from './expeditionDressing';
+import { dressRegion, noise3, normalFromTexture, ruggedBlock } from './expeditionDressing';
+import { isUltra } from '../engine/gfxTier';
 import { walkable, type BeaconDef, type GateDef, type RegionDef, type RegionTheme } from '../expedition/layout';
 
 export interface ExpeditionArena extends Arena {
@@ -125,6 +126,15 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, regio
   const rockMat = new THREE.MeshStandardMaterial({ map: rockTexture(T.rock), roughness: T.rock.style === 'panels' ? 0.75 : 0.92, metalness: T.rock.style === 'panels' ? 0.25 : 0.05 });
   const emberMat = glowMaterial(T.glow, 3);
   disposables.push(rockMat);
+  // High / Ultra: surface relief from the textures, like the arena upgrade
+  if (detailed) {
+    rockMat.normalMap = normalFromTexture(rockMat.map!, T.rock.style === 'panels' ? 2.5 : 4);
+    rockMat.normalScale.set(1.2, 1.2);
+    ashMat.normalMap = normalFromTexture(ashMat.map!, 2.5);
+    ashMat.normalScale.set(0.9, 0.9);
+    disposables.push(rockMat.normalMap, ashMat.normalMap);
+  }
+  if (isUltra()) { rockMat.envMapIntensity = 0.6; ashMat.envMapIntensity = 0.5; }
   const C = 5;
   // ring: how many cells away the nearest walkable cell is (1 = the cliff face, 2 = behind it, 3 = far backdrop)
   const maxRing = detailed ? 3 : 2;
@@ -258,7 +268,7 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, regio
 
   const dressing = dressRegion(group, physics, region, detailed);
   mergeStatic(group);
-  const atmo = detailed ? buildAtmosphere(group, { kind: T.atmosphere, fogColor: T.fog[0], sunDir }) : null;
+  const atmo = detailed ? buildAtmosphere(group, { kind: T.atmosphere, fogColor: T.fog[0], sunDir, shafts: dressing.shafts }) : null;
 
   // AI navigation: walkable points away from walls and cover
   const navPoints: THREE.Vector3[] = [];

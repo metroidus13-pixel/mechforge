@@ -63,6 +63,35 @@ export function ruggedBlock(w: number, h: number, d: number, cx: number, cz: num
   return flat;
 }
 
+/** Tangent-space normal map from a canvas texture's brightness (dark = low), same tiling as the source. */
+export function normalFromTexture(src: THREE.Texture, strength = 2): THREE.Texture {
+  const img = src.image as HTMLCanvasElement;
+  const w = img.width, h = img.height;
+  const data = img.getContext('2d')!.getImageData(0, 0, w, h).data;
+  const lum = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) lum[i] = (data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11) / 255;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  const out = g.createImageData(w, h);
+  const L = (x: number, y: number) => lum[((y + h) % h) * w + ((x + w) % w)];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = (L(x + 1, y) - L(x - 1, y)) * strength, dy = (L(x, y + 1) - L(x, y - 1)) * strength;
+    const n = 1 / Math.hypot(dx, dy, 1);
+    const o = (y * w + x) * 4;
+    out.data[o] = (-dx * n * 0.5 + 0.5) * 255;
+    out.data[o + 1] = (dy * n * 0.5 + 0.5) * 255;
+    out.data[o + 2] = (n * 0.5 + 0.5) * 255;
+    out.data[o + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.copy(src.repeat);
+  t.anisotropy = 4;
+  return t;
+}
+
 /** Points along the route edges where a wall stands, with the wall normal pointing into the route. */
 export function wallSpots(region: RegionDef, step: number, phase = 0): { x: number; z: number; nx: number; nz: number }[] {
   const out: { x: number; z: number; nx: number; nz: number }[] = [];
@@ -92,7 +121,7 @@ function rng(seed: number) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
-export interface Dressing { update(dt: number, t: number): void; dispose(): void }
+export interface Dressing { update(dt: number, t: number): void; dispose(): void; shafts: { x: number; y: number; z: number }[] }
 
 /** Dress a region: skyline, set pieces, clutter. */
 export function dressRegion(group: THREE.Group, physics: Physics, region: RegionDef, detailed: boolean): Dressing {
@@ -203,7 +232,9 @@ export function dressRegion(group: THREE.Group, physics: Physics, region: Region
     });
     corr.wrapS = corr.wrapT = THREE.RepeatWrapping;
     disposables.push(corr);
-    const cols = ['#8c3a24', '#2f5a7a', '#3e6b44', '#b0812a', '#6b6f73', '#7a2f3f'].map((c) => std({ color: c, map: corr, roughness: 0.7, metalness: 0.45 }));
+    const corrN = detailed ? normalFromTexture(corr, 3) : null;
+    if (corrN) disposables.push(corrN);
+    const cols = ['#8c3a24', '#2f5a7a', '#3e6b44', '#b0812a', '#6b6f73', '#7a2f3f'].map((c) => std({ color: c, map: corr, normalMap: corrN, roughness: 0.7, metalness: 0.45 }));
     for (const s of spots) {
       if (rand() < 0.35 || keepClear(s.x, s.z, 9)) continue;
       const rot = s.nx !== 0 ? Math.PI / 2 : 0;
@@ -268,6 +299,7 @@ export function dressRegion(group: THREE.Group, physics: Physics, region: Region
       const lip = D.ring(x, h, z, 2.7, 0.5, glow, 20, false);
       lip.userData.dynamic = true;
       for (let y = 6; y < h - 2; y += 7) D.ring(x, y, z, 3.15 - (y / h) * 0.5, 0.18, M.frame, 20, false);
+      if (detailed) { D.ladder(x + s.nx * 3.1, z + s.nz * 3.1, 0, h - 1, Math.atan2(s.nx, s.nz), true); D.railRing(x, z, h - 4, 3.6); D.box(x, h - 4, z, 7.6, 0.2, 7.6, M.frame, 0, false); }
     }
     // magma pools along the cliff feet
     const magma = std({ color: '#1a0a05', emissive: '#ff4a10', emissiveIntensity: 2.4, roughness: 0.5 });
@@ -423,8 +455,65 @@ export function dressRegion(group: THREE.Group, physics: Physics, region: Region
     }
   }
 
+  // ── High / Ultra finishing pass shared by every region ──
+  const shafts: { x: number; y: number; z: number }[] = [];
+  if (detailed) {
+    const night = T.atmosphere === 'night';
+    // floodlight masts with light shafts at night, lamps bolted to the walls by day
+    for (const s of wallSpots(region, night ? 52 : 26, 14)) {
+      if (keepClear(s.x, s.z, 6)) continue;
+      const rot = Math.atan2(s.nx, s.nz);
+      if (night) {
+        const x = s.x + s.nx * 1.2, z = s.z + s.nz * 1.2;
+        D.cyl(x, 8.6, z, 0.22, 17.2, M.frame, 8);
+        D.box(x + s.nx * 1.6, 17.2, z + s.nz * 1.6, s.nx ? 3.4 : 1.4, 0.35, s.nx ? 1.4 : 3.4, M.darkMetal, 0, false);
+        D.box(x + s.nx * 1.6, 17, z + s.nz * 1.6, s.nx ? 2.8 : 0.9, 0.18, s.nx ? 0.9 : 2.8, D.lamp, 0, false);
+        D.ladder(x - s.nz * 0.4, z + s.nx * 0.4, 0, 16.5, rot, false);
+        if (region.id === 'citadel') shafts.push({ x: x + s.nx * 3.5, y: 17, z: z + s.nz * 3.5 - 2.5 });
+      } else if (region.id !== 'mirage') {
+        D.wallLamp(s.x + s.nx * 0.6, 6.5, s.z + s.nz * 0.6, rot);
+      }
+    }
+    // loose rubble and chips on the route
+    const chip = std({ color: T.rock.base, roughness: 0.95, flatShading: true });
+    const chipGeo = new THREE.IcosahedronGeometry(1, 0);
+    disposables.push(chipGeo);
+    for (let i = 0; i < 520; i++) {
+      const x = B.x0 + rand() * (B.x1 - B.x0), z = B.z0 + rand() * (B.z1 - B.z0);
+      if (!walkable(region, x, z) || keepClear(x, z, 3)) continue;
+      const r = 0.12 + rand() * rand() * 0.6;
+      const m = new THREE.Mesh(chipGeo, chip);
+      m.scale.set(r * (0.7 + rand() * 0.6), r * 0.6, r * (0.7 + rand() * 0.6));
+      m.position.set(x, r * 0.25, z);
+      m.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+      m.receiveShadow = true;
+      group.add(m);
+    }
+    // puddles and stains (sand instead takes wind ripples)
+    for (let i = 0; i < 90; i++) {
+      const x = B.x0 + rand() * (B.x1 - B.x0), z = B.z0 + rand() * (B.z1 - B.z0);
+      if (!walkable(region, x, z, 3) || keepClear(x, z, 4)) continue;
+      if (region.id === 'mirage') D.decal(x, z, 5 + rand() * 8, D.stain, 0.03);
+      else D.decal(x, z, 2.5 + rand() * 6, rand() < 0.55 ? D.puddle : D.stain, 0.035);
+    }
+    // ladders and rails on the big set pieces
+    if (region.id === 'rustgate') {
+      for (const sp of spans(85)) {
+        const half = sp.half + 2;
+        const lx = sp.alongX ? sp.x : sp.x - half, lz = sp.alongX ? sp.z - half : sp.z;
+        D.ladder(lx + (sp.alongX ? 0 : 0.9), lz + (sp.alongX ? 0.9 : 0), 0, 21, sp.alongX ? 0 : Math.PI / 2, true);
+        for (const side of [-1.8, 1.8]) {
+          const a = sp.alongX ? new THREE.Vector2(sp.x + 1.2 + side, sp.z - half) : new THREE.Vector2(sp.x - half, sp.z + 1.2 + side);
+          const b = sp.alongX ? new THREE.Vector2(sp.x + 1.2 + side, sp.z + half) : new THREE.Vector2(sp.x + half, sp.z + 1.2 + side);
+          D.railing(a, b, 21.1);
+        }
+      }
+    }
+  }
+
   let t0 = 0;
   return {
+    shafts,
     update(dt) { t0 += dt; for (const f of animated) f(t0); },
     dispose() { disposables.forEach((d) => d.dispose()); },
   };
