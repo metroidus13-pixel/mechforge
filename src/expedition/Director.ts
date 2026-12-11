@@ -8,6 +8,7 @@ import type { EnemyDef } from './layout';
 import { REGIONS } from './regions';
 import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, WORLD_START, regionAt, worldWalkable, zoneAtWorld, type Placed, type WorldBeacon } from './world';
 import { MechModel } from '../mech/MechModel';
+import { softParticleTexture } from '../engine/materials';
 import type { SceneDef } from '../game/Scene';
 import { ECHO_LOGS, RADIO, SCENES, SPEAKERS, WREN_RUMOURS, WREN_TALK, lineTime, type Line } from './story';
 import { CACHE_REWARDS, type ChampionDef } from './champions';
@@ -188,8 +189,9 @@ export class ExpeditionDirector {
   /** Named elites off the main route (one per open region until felled). */
   private champs: { def: ChampionDef; mech: Mech; x: number; z: number }[] = [];
   private felled: string[];
-  private cacheObjs: { spot: CacheSpot; obj: THREE.Group; lid: THREE.Object3D; lamp: THREE.MeshStandardMaterial; light: THREE.PointLight | null; open: boolean }[] = [];
+  private cacheObjs: { spot: CacheSpot; obj: THREE.Group; lid: THREE.Object3D; lamp: THREE.MeshStandardMaterial; light: THREE.Sprite | null; open: boolean }[] = [];
   private cacheGroup = new THREE.Group();
+  private haloMat = new THREE.SpriteMaterial({ map: softParticleTexture(), color: '#ffb347', transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
   /** Caches whose chime you have heard this session. */
   private chimed = new Set<string>();
 
@@ -536,10 +538,12 @@ export class ExpeditionDirector {
       bulb.position.set(1.4, 2.3, -0.1);
       bulb.scale.y = 1.4;
       g.add(box, bandA, bandB, hinge, post, bulb);
-      let light: THREE.PointLight | null = null;
+      // a soft additive halo instead of a real light: dozens of point lights would slow every frame down
+      let light: THREE.Sprite | null = null;
       if (!open) {
-        light = new THREE.PointLight('#ffb347', 2.5, 9, 2);
-        light.position.set(1.4, 2.2, 0);
+        light = new THREE.Sprite(this.haloMat);
+        light.position.set(1.4, 2.3, -0.1);
+        light.scale.setScalar(2.2);
         g.add(light);
       }
       this.cacheGroup.add(g);
@@ -957,7 +961,7 @@ export class ExpeditionDirector {
       if (dd > 60) continue;
       const fl = 2.4 + Math.sin(performance.now() * 0.004 + c.spot.x) * 0.6 + (Math.random() < 0.03 ? -1.5 : 0);
       c.lamp.emissiveIntensity = fl;
-      if (c.light) c.light.intensity = fl;
+      if (c.light) c.light.scale.setScalar(1.6 + fl * 0.25);
       if (dd < 28 && !this.chimed.has(c.spot.id)) {
         this.chimed.add(c.spot.id);
         audio.play('ui', pos, 0.7);
