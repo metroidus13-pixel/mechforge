@@ -3,7 +3,7 @@
  * consumable items at a beacon. Items are used in the field with keys 1 to 5.
  */
 
-export type MaterialId = 'alloy' | 'cinder' | 'glass' | 'core';
+export type MaterialId = 'alloy' | 'cinder' | 'glass' | 'core' | 'frost' | 'volt' | 'pearl' | 'slag';
 export type ItemId = 'gel' | 'coolant' | 'overcharge' | 'aegis' | 'phase';
 
 export const MATERIALS: Record<MaterialId, { name: string; color: string; region: string; text: string }> = {
@@ -11,6 +11,10 @@ export const MATERIALS: Record<MaterialId, { name: string; color: string; region
   cinder: { name: 'Cinder Ore', color: '#ff7a2a', region: 'ashfall', text: 'Still warm. Found in the foundry halls.' },
   glass: { name: 'Mirage Glass', color: '#ffc870', region: 'mirage', text: 'Fused sand from the canyon floor.' },
   core: { name: 'Iron Core', color: '#5ad0ff', region: 'citadel', text: 'Reactor slugs from the Citadel.' },
+  frost: { name: 'Cryo Shard', color: '#bfefff', region: 'frostline', text: 'Coolant ice from the reservoir pipes.' },
+  volt: { name: 'Storm Coil', color: '#c58bff', region: 'tempest', text: 'Charged windings from the relay spires.' },
+  pearl: { name: 'Pressure Pearl', color: '#4fe0c0', region: 'sunken', text: 'Dense alloy beads from the flooded works.' },
+  slag: { name: 'Anvil Slag', color: '#ff3d6e', region: 'anvil', text: 'Still glowing. It hums when you hold it.' },
 };
 
 export interface ItemDef {

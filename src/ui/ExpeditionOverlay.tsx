@@ -64,7 +64,7 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('map'); refresh(); }}><span>TRAVEL</span><small>{x.lit.length} beacon{x.lit.length === 1 ? '' : 's'} lit</small></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('craft'); refresh(); }}><span>CRAFT</span><small>Items from materials</small></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('archive'); refresh(); }}><span>ARCHIVE</span><small>{x.logs.length} of {ECHO_LOGS.length} echo logs found</small></button>
-            <button className="title-btn small" onClick={() => { click(); leave(onGarage); }}><span>EDIT AT GARAGE</span><small>You return to this beacon</small></button>
+            <button className="title-btn small" onClick={() => { click(); leave(onGarage); }}><span>EDIT AT GARAGE</span><small>Refit parts, spend Frame Cores · you return here</small></button>
             <button className="title-btn small" onClick={() => { click(); leave(onMenu); }}><span>RETURN TO MENU</span><small>Progress is saved here</small></button>
           </div>
         </div>

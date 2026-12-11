@@ -1,4 +1,5 @@
 import { getPart } from '../data/parts';
+import { coreRank, refitPart } from '../data/garageProgress';
 import { getWeapon, weaponDps, weaponFitsMount } from '../data/weapons';
 import { effectiveWeapon } from '../data/weaponMods';
 import type { Loadout, MobilityMode, PartDef, SlotId, UtilityEffect, WeaponDef, WeaponSlot } from './types';
@@ -33,6 +34,12 @@ export interface MechStats {
   reloadMul: number;
   repairRate: number;
   shieldFactor: number;
+  /** Frame Core bonuses (all 1 / 0 without cores). */
+  damageMul: number;
+  kitBonus: number;
+  lastStand: number;
+  itemPower: number;
+  scavenge: number;
   /** Chance that a guided missile aimed at this frame loses its lock (ECM jammer). */
   jammerChance: number;
   utility: UtilityEffect;
@@ -44,7 +51,7 @@ export interface MechStats {
 
 export function resolveParts(l: Loadout): Record<SlotId, PartDef> {
   const out = {} as Record<SlotId, PartDef>;
-  (Object.keys(l.parts) as SlotId[]).forEach((s) => (out[s] = getPart(l.parts[s])));
+  (Object.keys(l.parts) as SlotId[]).forEach((s) => (out[s] = refitPart(getPart(l.parts[s]), l.partLevels?.[l.parts[s]] ?? 0)));
   return out;
 }
 
@@ -120,37 +127,44 @@ export function computeMechStats(l: Loadout): MechStats {
   const firepower = weapons.reduce((a, x) => a + weaponDps(x), 0);
   const cost = parts.reduce((a, x) => a + x.price, 0) + weapons.reduce((a, x) => a + x.price, 0);
 
+  const C = (id: Parameters<typeof coreRank>[1]) => coreRank(l.cores, id);
+  const regenBase = (p.power.stats.energyRegen ?? 20) * (1 + 0.08 * C('reactor'));
   return {
     totalWeight,
     maxWeight,
-    structure,
-    armor,
+    structure: Math.round(structure * (1 + 0.05 * C('hull'))),
+    armor: Math.round(armor * (1 + 0.06 * C('plating'))),
     armorResist,
     enginePower,
     powerToWeight,
-    speed,
-    boostSpeed,
-    boostCost,
+    speed: speed * (1 + 0.03 * C('servos')),
+    boostSpeed: boostSpeed * (1 + 0.03 * C('servos')),
+    boostCost: boostCost * (1 - 0.08 * C('thrusters')),
     acceleration,
     turnRate,
     twistLimit,
     mobility: p.legs.stats.mobility ?? 'jump',
     jumpPower: (p.legs.stats.jumpPower ?? 10) * Math.min(1.1, Math.max(0.6, pwFactor)),
     energyCapacity,
-    energyRegen,
+    energyRegen: regenBase - energyDraw,
     energyDraw,
-    cooling,
+    cooling: cooling * (1 + 0.08 * C('radiators')),
     heatCapacity: 100,
     stability: p.feet.stats.stability ?? 0.3,
     sensorRange: p.head.stats.sensorRange ?? 250,
     lockTime,
     spreadMul,
-    reloadMul: utility === 'ammo' ? 1 - uv : 1,
+    reloadMul: (utility === 'ammo' ? 1 - uv : 1) * (1 - 0.06 * C('autoload')),
+    damageMul: 1 + 0.04 * C('calibrate'),
+    kitBonus: C('kits'),
+    lastStand: 0.06 * C('resolve'),
+    itemPower: 1 + 0.2 * C('alchemy'),
+    scavenge: 0.12 * C('scavenger'),
     repairRate: utility === 'repair' ? uv : 0,
     shieldFactor: utility === 'shield' ? uv : 0,
     jammerChance: utility === 'jammer' ? uv : 0,
     utility,
-    firepower,
+    firepower: firepower * (1 + 0.04 * C('calibrate')),
     cost,
     issues,
     overweight,

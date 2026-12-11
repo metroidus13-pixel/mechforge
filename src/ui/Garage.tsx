@@ -14,8 +14,11 @@ import { isTouchDevice } from '../engine/Input';
 
 const TOUCH = isTouchDevice();
 import { audio } from '../engine/AudioEngine';
+import { CoresPanel, RefitPanel } from './GarageProgress';
+import { REFIT_NAMES } from '../data/garageProgress';
+import { coresAvailable } from '../save/storage';
 
-type Sel = { kind: 'part'; slot: SlotId } | { kind: 'weapon'; slot: WeaponSlot } | { kind: 'paint' } | { kind: 'designs' };
+type Sel = { kind: 'part'; slot: SlotId } | { kind: 'weapon'; slot: WeaponSlot } | { kind: 'paint' } | { kind: 'designs' } | { kind: 'refit' } | { kind: 'cores' };
 
 const SLOT_NAMES: Record<SlotId, string> = {
   head: 'Head', torso: 'Torso', armL: 'Left Arm', armR: 'Right Arm', shoulderL: 'Left Shoulder', shoulderR: 'Right Shoulder',
@@ -203,7 +206,7 @@ function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
               {g.slots.map((s) => (
                 <button key={s} className={`slot-btn ${sel.kind === 'part' && sel.slot === s ? 'sel' : ''}`} onClick={() => { click(); setSel({ kind: 'part', slot: s }); }}>
                   <span className="slot-name">{SLOT_NAMES[s]}</span>
-                  <span className="slot-part">{getPart(loadout.parts[s]).name}</span>
+                  <span className="slot-part">{getPart(loadout.parts[s]).name}{!sandbox && (profile.partLevels[loadout.parts[s]] ?? 0) > 0 && <em className="mk-badge">{REFIT_NAMES[profile.partLevels[loadout.parts[s]]]}</em>}</span>
                 </button>
               ))}
             </div>
@@ -227,6 +230,18 @@ function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
               <span className="slot-name">Paint Scheme</span>
               <span className="slot-part"><i className="swatch" style={{ background: loadout.paint.primary }} /><i className="swatch" style={{ background: loadout.paint.glow }} /></span>
             </button>
+            {!sandbox && (
+              <button className={`slot-btn ${sel.kind === 'refit' ? 'sel' : ''}`} data-bay="refit" onClick={() => { click(); setSel({ kind: 'refit' }); }}>
+                <span className="slot-name">Refit Bay</span>
+                <span className="slot-part">Upgrade parts to Mk V</span>
+              </button>
+            )}
+            {!sandbox && (
+              <button className={`slot-btn ${sel.kind === 'cores' ? 'sel' : ''}`} data-bay="cores" onClick={() => { click(); setSel({ kind: 'cores' }); }}>
+                <span className="slot-name">Frame Cores</span>
+                <span className="slot-part">{coresAvailable(profile) > 0 ? <b className="core-free">{coresAvailable(profile)} to spend</b> : 'Skill tree'}</span>
+              </button>
+            )}
             <button className={`slot-btn ${sel.kind === 'designs' ? 'sel' : ''}`} onClick={() => { click(); setSel({ kind: 'designs' }); }}>
               <span className="slot-name">Saved Designs</span>
               <span className="slot-part">{profile.designs.length} / {MAX_DESIGNS}</span>
@@ -346,6 +361,8 @@ function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
               </div>
             </>
           )}
+          {sel.kind === 'refit' && <RefitPanel profile={profile} onChange={onChange} click={click} />}
+          {sel.kind === 'cores' && <CoresPanel profile={profile} onChange={onChange} click={click} />}
           {sel.kind === 'designs' && (
             <>
               <div className="panel-head"><span>SAVED DESIGNS</span><span className="dim">{profile.designs.length}/{MAX_DESIGNS}</span></div>

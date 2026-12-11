@@ -143,5 +143,5 @@ export function settleBoss(p: Profile, regionId: string, region: { name: string;
     regionsCleared: first ? [...p.regionsCleared, regionId] : p.regionsCleared,
     expeditionClears: p.expeditionClears + 1,
   };
-  return { profile, line: `${region.name} cleared: ₵ ${credits.toLocaleString()}${part ? ` and ${part}` : ''}${first ? ' · +6 renown' : ''}` };
+  return { profile, line: `${region.name} cleared: ₵ ${credits.toLocaleString()}${part ? ` and ${part}` : ''}${first ? ' · +6 renown · +2 Frame Cores' : ''}` };
 }

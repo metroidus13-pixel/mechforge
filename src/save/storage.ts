@@ -1,6 +1,14 @@
 import { EMPTY_EXPEDITION, type ExpeditionSave } from '../expedition/Director';
 import { REGIONS } from '../expedition/regions';
 import { ECHO_LOGS } from '../expedition/story';
+import { CORE_NODES, REFIT_MAX, coresEarned, coresSpent, type CoreRanks } from '../data/garageProgress';
+
+/** Echo-log sets completed (all logs of a region found): each is worth a Frame Core. */
+export function logSets(p: Profile): number {
+  return REGIONS.filter((r) => { const ids = ECHO_LOGS.filter((l) => l.region === r.id).map((l) => l.id); return ids.length > 0 && ids.every((id) => p.expedition.logs.includes(id)); }).length;
+}
+/** Frame Cores earned and not yet spent. */
+export function coresAvailable(p: Profile): number { return coresEarned(p, logSets(p)) - coresSpent(p.cores); }
 import { WORLD_BEACONS, WORLD_GATES } from '../expedition/world';
 import { ITEMS, MATERIALS, type Inventory } from '../expedition/crafting';
 import type { Loadout } from '../mech/types';
@@ -33,6 +41,12 @@ export interface Profile {
   owned: string[];
   designs: Loadout[];
   weaponLevels: Record<string, number>;
+  /** Part refit levels by part id (garage progression). */
+  partLevels: Record<string, number>;
+  /** Frame Core skill ranks. */
+  cores: CoreRanks;
+  /** Champions defeated (optional expedition elites). */
+  champions: string[];
   /** Pilot experience; rank is derived from it. */
   xp: number;
   /** Bounty board contracts (generated, repeatable). */
@@ -104,6 +118,9 @@ export function defaultProfile(): Profile {
     owned: starterItems(),
     designs: [],
     weaponLevels: {},
+    partLevels: {},
+    cores: {},
+    champions: [],
     xp: 0,
     contracts: [],
     bestTimes: {},
@@ -141,7 +158,7 @@ export function validLoadout(l: unknown): l is Loadout {
 
 /** The loadout with the pilot's weapon upgrade levels attached, as used for stats, preview and combat. */
 export function battleLoadout(p: Profile, l: Loadout = p.loadout): Loadout {
-  return { ...l, levels: p.weaponLevels };
+  return { ...l, levels: p.weaponLevels, partLevels: p.partLevels, cores: p.cores };
 }
 
 /**
@@ -217,6 +234,9 @@ export function loadProfile(): Profile {
       // v1 saves had no inventory: start them with the starter set
       owned: Array.from(new Set([...starterItems(), ...(Array.isArray(data.owned) ? data.owned.filter((id) => typeof id === 'string' && (hasPart(id) || hasWeapon(id) || hasMod(id))) : [])])),
       weaponLevels: Object.fromEntries(Object.entries(data.weaponLevels ?? {}).filter(([k, v]) => hasWeapon(k) && typeof v === 'number').map(([k, v]) => [k, Math.max(0, Math.min(MAX_LEVEL, Math.floor(v as number)))])),
+      partLevels: Object.fromEntries(Object.entries((data.partLevels ?? {}) as Record<string, unknown>).filter(([k, v]) => hasPart(k) && typeof v === 'number').map(([k, v]) => [k, Math.max(0, Math.min(REFIT_MAX, Math.floor(v as number)))])),
+      cores: Object.fromEntries(Object.entries((data.cores ?? {}) as Record<string, unknown>).filter(([k, v]) => CORE_NODES.some((n) => n.id === k) && typeof v === 'number').map(([k, v]) => [k, Math.max(0, Math.min(CORE_NODES.find((n) => n.id === k)!.max, Math.floor(v as number)))])),
+      champions: Array.isArray(data.champions) ? data.champions.filter((c: unknown): c is string => typeof c === 'string') : [],
       designs: Array.isArray(data.designs) ? data.designs.filter(validLoadout).slice(0, MAX_DESIGNS) : [],
       xp: typeof data.xp === 'number' && isFinite(data.xp) ? Math.max(0, Math.floor(data.xp)) : 0,
       contracts: Array.isArray(data.contracts) ? data.contracts.filter(validContract).slice(0, 3) : [],
@@ -259,7 +279,7 @@ export const DUEL_LEVELS: Record<string, number> = Object.fromEntries(WEAPONS.ma
 
 /** The build used in duels: the duel garage's frame, or a copy of the campaign frame until one is made. */
 export function duelLoadout(p: Profile): Loadout {
-  return { ...(p.duelLoadout ?? stripRare(p.loadout)), levels: DUEL_LEVELS };
+  return { ...(p.duelLoadout ?? stripRare(p.loadout)), levels: DUEL_LEVELS, partLevels: {}, cores: {} };
 }
 
 /**
@@ -273,6 +293,8 @@ export function duelSandbox(p: Profile): Profile {
     completed: MISSIONS.map((m) => m.id),
     owned: [...PARTS.filter((x) => !x.rare).map((x) => x.id), ...WEAPONS.filter((x) => !x.rare).map((x) => x.id), ...WEAPON_MODS.map((m) => m.id)],
     weaponLevels: DUEL_LEVELS,
+    partLevels: {},
+    cores: {},
     loadout: p.duelLoadout ?? stripRare(p.loadout),
     designs: p.duelDesigns,
   };

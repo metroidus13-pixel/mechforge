@@ -168,6 +168,10 @@ export interface Loadout {
   tuning?: Partial<Record<'armL' | 'armR' | 'shoulderL' | 'shoulderR', WeaponTuning>>;
   /** Weapon upgrade levels (Mk I = 0 … Mk IV = 3) by weapon id, copied from the pilot profile. */
   levels?: Record<string, number>;
+  /** Part refit levels (Mk I = 0 … Mk V = 4) by part id. Not used in duels. */
+  partLevels?: Record<string, number>;
+  /** Frame Core skill ranks. Not used in duels. */
+  cores?: import('../data/garageProgress').CoreRanks;
 }
 
 export type ModSlot = 'barrel' | 'core' | 'cooling';

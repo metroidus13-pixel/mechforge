@@ -369,6 +369,9 @@ export class ExpeditionDirector {
   }
 
 
+  /** Repair kits per rest: 3, plus Field Medic cores. */
+  private maxKits(): number { return KITS + (this.host.player()?.stats.kitBonus ?? 0); }
+
   /** Regions you can enter: the first, and each one after a cleared region. */
   private isOpen(id: string): boolean {
     const i = REGIONS.findIndex((r) => r.id === id);
@@ -489,11 +492,12 @@ export class ExpeditionDirector {
       return;
     }
     const e = this.enemies.find((x) => x.mech === m);
-    const gain = Math.round(260 * (ARCHETYPES[e?.def.arch ?? 'scout']?.threat ?? 1) * (e?.def.elite ? 2 : 1));
+    const scav = this.host.player().stats.scavenge;
+    const gain = Math.round(260 * (ARCHETYPES[e?.def.arch ?? 'scout']?.threat ?? 1) * (e?.def.elite ? 2 : 1) * (1 + scav));
     this.scrap += gain;
     this.host.message(`+${gain} scrap`, 'good');
     // kills sometimes leave materials
-    if (e && Math.random() < (e.def.elite ? 1 : 0.4)) {
+    if (e && Math.random() < (e.def.elite ? 1 : 0.4 + scav)) {
       const mat = (Object.keys(MATERIALS) as MaterialId[]).find((k) => MATERIALS[k].region === e.region) ?? 'alloy';
       const n = e.def.elite ? 2 : 1;
       this.addMaterial(mat, n);
@@ -562,7 +566,7 @@ export class ExpeditionDirector {
     this.state.beacon = b.gid;
     this.arena.beacons.find((x) => x.def.gid === b.gid)?.setLit(true);
     if (this.scrap > 0) { this.hooks.bank(this.scrap); this.host.message(`${this.scrap} scrap banked as credits`, 'good'); this.scrap = 0; }
-    this.kits = KITS;
+    this.kits = this.maxKits();
     this.buffs.clear();
     this.host.respawnPlayer(this.beaconSpot(b), b.heading);
     this.spawnAll();
@@ -616,11 +620,12 @@ export class ExpeditionDirector {
     const p = this.host.player();
     this.state.inv.items[id] = n - 1;
     if (id === 'gel') {
-      p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * 0.35);
-      p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * 0.35);
+      const k = 0.35 * p.stats.itemPower;
+      p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * k);
+      p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * k);
     }
     if (id === 'coolant') { p.heat = 0; p.overheated = false; }
-    if (def.duration > 0) this.buffs.set(id, def.duration);
+    if (def.duration > 0) this.buffs.set(id, def.duration * p.stats.itemPower);
     this.host.explosion(p.center.clone(), 0.5);
     audio.play('reload', p.position, 1);
     this.host.message(`${def.name} used`, 'good');
@@ -653,7 +658,7 @@ export class ExpeditionDirector {
       this.prompt = null;
       if (this.deadT <= 0) {
         const b = WORLD_BEACONS.find((x) => x.gid === this.state.beacon);
-        this.kits = KITS;
+        this.kits = this.maxKits();
         this.host.respawnPlayer(b ? this.beaconSpot(b) : new THREE.Vector3(WORLD_START.x, 0, WORLD_START.z), b ? b.heading : WORLD_START.heading);
         this.spawnAll();
         this.state.taken = [];
@@ -668,9 +673,10 @@ export class ExpeditionDirector {
 
     // buffs: tick down and apply to the frame every step (a respawn makes a fresh frame)
     for (const [id, left] of this.buffs) { if (left - dt <= 0) { this.buffs.delete(id); this.host.message(`${itemDef(id).name} wore off`, 'info'); } else this.buffs.set(id, left - dt); }
-    p.outMult = this.buffs.has('overcharge') ? 1.3 : 1;
-    p.takenMult = this.buffs.has('aegis') ? 0.65 : 1;
-    p.speedMult = this.buffs.has('phase') ? 1.25 : 1;
+    const ip = p.stats.itemPower;
+    p.outMult = this.buffs.has('overcharge') ? 1 + 0.3 * ip : 1;
+    p.takenMult = this.buffs.has('aegis') ? Math.max(0.4, 1 - 0.35 * ip) : 1;
+    p.speedMult = this.buffs.has('phase') ? 1 + 0.25 * ip : 1;
     p.coolMult = this.buffs.has('coolant') ? 2 : 1;
 
     if (!this.seen('scene:intro')) { this.introScene(); return; }
@@ -685,7 +691,9 @@ export class ExpeditionDirector {
       if (!this.state.logs.includes(log.id)) this.state.logs.push(log.id);
       this.saveNow();
       audio.play('ui', pos, 1);
-      this.host.message(`Echo log found: ${log.title} (${this.state.logs.length}/${ECHO_LOGS.length})`, 'info');
+      const set = ECHO_LOGS.filter((x) => x.region === log.region);
+      const full = set.every((x) => this.state.logs.includes(x.id));
+      this.host.message(`Echo log found: ${log.title} (${this.state.logs.length}/${ECHO_LOGS.length})${full ? ' · set complete: +1 Frame Core' : ''}`, full ? 'good' : 'info');
       this.radioQ.unshift({ who: 'log', text: `${log.title}. ${log.text}` });
       this.radioCur = null;
       this.say('firstLog');
@@ -808,7 +816,7 @@ export class ExpeditionDirector {
     return {
       scrap: this.scrap,
       kits: this.kits,
-      kitsMax: KITS,
+      kitsMax: this.maxKits(),
       prompt: this.menu ? null : this.prompt,
       banner: this.banner,
       dropDist: d ? Math.round(Math.hypot(p.position.x - d.x, p.position.z - d.z)) : null,

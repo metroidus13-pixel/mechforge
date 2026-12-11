@@ -168,7 +168,8 @@ export class Mech {
       return;
     }
     amount *= this.damageMult * this.takenMult;
-    if (attacker) amount *= attacker.outMult;
+    if (attacker) amount *= attacker.outMult * attacker.stats.damageMul;
+    if (this.stats.lastStand > 0 && this.structure < this.stats.structure * 0.35) amount *= 1 - this.stats.lastStand;
     // AI opponents hit a little softer (difficulty tuning); duel opponents are unaffected
     if (this.isPlayer && attacker && !attacker.isPlayer && !attacker.remote) amount *= DIFFICULTY.enemyDamage;
     amount = Math.min(amount, (this.armor + this.structure) / Math.max(0.5, 1 - this.stats.armorResist) + 1);
