@@ -1,3 +1,4 @@
+import { duelPart, isDuelRules } from './duelBalance';
 import type { PartCategory, PartDef } from '../mech/types';
 
 // Balance data for every mech component. All gameplay-relevant numbers live here.
@@ -365,7 +366,7 @@ const PART_MAP = new Map(PARTS.map((p) => [p.id, p]));
 export function getPart(id: string): PartDef {
   const p = PART_MAP.get(id);
   if (!p) throw new Error(`Unknown part: ${id}`);
-  return p;
+  return isDuelRules() ? duelPart(p) : p;
 }
 
 export function hasPart(id: string): boolean {
@@ -373,5 +374,5 @@ export function hasPart(id: string): boolean {
 }
 
 export function partsByCategory(cat: PartCategory): PartDef[] {
-  return PARTS.filter((p) => p.category === cat);
+  return PARTS.filter((p) => p.category === cat).map((p) => getPart(p.id));
 }

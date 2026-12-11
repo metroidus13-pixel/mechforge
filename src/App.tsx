@@ -9,6 +9,7 @@ import type { BattleResult } from './game/Battle';
 import { audio } from './engine/AudioEngine';
 import { DuelNet } from './net/DuelNet';
 import { setUltra } from './engine/gfxTier';
+import { setDuelRules } from './data/duelBalance';
 import { DuelLobby } from './ui/DuelLobby';
 import { DuelResult } from './ui/DuelResult';
 import type { DuelSetup } from './game/Battle';
@@ -30,6 +31,8 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>({ id: 'menu' });
   // garage and menu previews follow the chosen graphics tier too
   setUltra(profile.settings.quality === 'ultra');
+  // duels play on their own balance table (every part a sidegrade); the expedition keeps the normal one
+  setDuelRules(screen.id === 'duel' || screen.id === 'duelResult' || (screen.id === 'battle' && !!screen.duel));
   const profileRef = useRef(profile);
   const netRef = useRef<DuelNet | null>(null);
   const duelNet = () => (netRef.current ??= new DuelNet());

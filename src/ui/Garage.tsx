@@ -438,7 +438,7 @@ function PartCatalog({ slot, current, profile, completed, filter, setFilter, onH
   usedBy: (id: string) => string | null; onSell: (id: string) => void;
 }) {
   const cat = SLOT_CATEGORY[slot];
-  const all = PARTS.filter((p) => p.category === cat);
+  const all = PARTS.filter((p) => p.category === cat).map((p) => getPart(p.id));
   const items = all.filter((p) => p.id === current || passes(filter, p.id, p.price, tierUnlocked(p.tier, completed) && !p.rare, profile));
   return (
     <>
