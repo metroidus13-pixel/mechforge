@@ -9,6 +9,7 @@ import { computeMechStats } from '../mech/stats';
 import { battleLoadout, regionOpen, type Profile } from '../save/storage';
 import { MenuBackdrop } from './MenuBackdrop';
 import { WorldMap } from './WorldMap';
+import { playTime } from './ExpeditionOverlay';
 import { audio } from '../engine/AudioEngine';
 
 const NUM = ['I', 'II', 'III', 'IV'];
@@ -54,7 +55,7 @@ export function ExpeditionScreen({ profile, onDeploy, onGarage, onBack }: Props)
           })}
         </div>
         <div className="xp-detail">
-          <div className="xp-num big">ONE WORLD · {open.length} OF {REGIONS.length} REGIONS REACHED</div>
+          <div className="xp-num big">ONE WORLD · {open.length} OF {REGIONS.length} REGIONS REACHED{save.time > 60 ? ` · ${playTime(save.time).toUpperCase()} PLAYED` : ''}</div>
           <h3>{beacon ? beacon.name : 'Rustgate Yards'}</h3>
           <div className="xp-tagline">{beacon ? `Your last beacon, in ${REGIONS.find((r) => r.id === beacon.region)!.name}` : 'The way in'}</div>
           <div className="xp-mapbox"><WorldMap save={save} visited={save.visited} cleared={profile.regionsCleared} player={null} /></div>

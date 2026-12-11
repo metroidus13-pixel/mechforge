@@ -15,7 +15,7 @@ const REFIT_MATS: Partial<Record<MaterialId, number>>[] = [
   { alloy: 4 },
   { alloy: 3, cinder: 3 },
   { cinder: 2, glass: 3, core: 2 },
-  { core: 3, frost: 3, volt: 2 },
+  { frost: 2, volt: 2, pearl: 2 },
 ];
 
 export function refitCost(p: PartDef, level: number): { credits: number; materials: Partial<Record<MaterialId, number>> } {

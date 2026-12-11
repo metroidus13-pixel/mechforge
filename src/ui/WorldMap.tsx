@@ -1,4 +1,4 @@
-import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES } from '../expedition/world';
+import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, regionAt } from '../expedition/world';
 import type { ExpeditionSave } from '../expedition/Director';
 
 interface Props {
@@ -16,19 +16,28 @@ interface Props {
   champions?: { id: string; name: string; x: number; z: number }[];
   /** Lamplighter caches you have opened. */
   caches?: { id: string; x: number; z: number }[];
+  /** 'region' frames the region you stand in (and its neighbours' edges); 'world' shows everything. */
+  zoom?: 'region' | 'world';
 }
 
 const PAD = 40;
 
 /** Top-down map of the regions you have reached. North is up (svg y = -z). */
-export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon, travelBlocked, champions = [], caches = [] }: Props) {
+export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon, travelBlocked, champions = [], caches = [], zoom = 'world' }: Props) {
   const shown = PLACED;
   const links = LINKS;
   const known = (id: string) => visited.includes(id);
   const fogged = PLACED.filter((p) => !known(p.region.id));
   const xs = [...shown.flatMap((p) => [p.bounds.x0, p.bounds.x1]), ...links.flatMap((l) => l.rects.flatMap((r) => [r.x0, r.x1]))];
   const zs = [...shown.flatMap((p) => [p.bounds.z0, p.bounds.z1]), ...links.flatMap((l) => l.rects.flatMap((r) => [r.z0, r.z1]))];
-  const x0 = Math.min(...xs) - PAD, x1 = Math.max(...xs) + PAD, z0 = Math.min(...zs) - PAD, z1 = Math.max(...zs) + PAD;
+  let x0 = Math.min(...xs) - PAD, x1 = Math.max(...xs) + PAD, z0 = Math.min(...zs) - PAD, z1 = Math.max(...zs) + PAD;
+  if (zoom === 'region' && player) {
+    // frame the region you are in, square, centred between it and you
+    const b = regionAt(player.x, player.z).bounds;
+    const size = Math.max(b.x1 - b.x0, b.z1 - b.z0) + 160;
+    const cx = ((b.x0 + b.x1) / 2) * 0.7 + player.x * 0.3, cz = ((b.z0 + b.z1) / 2) * 0.7 + player.z * 0.3;
+    x0 = cx - size / 2; x1 = cx + size / 2; z0 = cz - size / 2; z1 = cz + size / 2;
+  }
   const k = Math.max(x1 - x0, z1 - z0) / 600; // label/marker scale in metres per "pixel"
   return (
     <svg className="world-map" viewBox={`${-x1} ${-z1} ${x1 - x0} ${z1 - z0}`} preserveAspectRatio="xMidYMid meet">

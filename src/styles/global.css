@@ -810,3 +810,6 @@ input { -webkit-user-select: text; user-select: text; }
 .xo-extras { float: right; display: flex; gap: 12px; letter-spacing: 0.08em; text-transform: none; }
 .xo-extras em { font-style: normal; color: var(--dim, #8a857c); }
 .xo-extras em.got { color: #ffcf3a; }
+.xo-x.xo-zoom { margin-left: 6px; font-size: 11px; padding: 5px 9px; color: #9a8f84; }
+.xo-x.xo-zoom.first { margin-left: 24px; }
+.xo-x.xo-zoom.on { color: #1a1410; background: var(--accent, #ff8a2a); border-color: transparent; }

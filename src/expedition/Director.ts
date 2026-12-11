@@ -37,8 +37,10 @@ export interface ExpeditionSave {
   talks: number;
   /** Lamplighter caches opened (ids "region:0|1"). */
   caches: string[];
+  /** Seconds spent in the world (menus and cutscenes excluded). */
+  time: number;
 }
-export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'], seen: [], logs: [], gifts: [], talks: 0, caches: [] };
+export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'], seen: [], logs: [], gifts: [], talks: 0, caches: [], time: 0 };
 
 export interface ExpeditionHooks {
   state: ExpeditionSave;
@@ -109,6 +111,8 @@ export interface ExpeditionHud {
   champions: { felled: string[]; seen: { id: string; name: string; x: number; z: number }[] };
   /** Lamplighter caches opened, with their map position. */
   caches: { id: string; x: number; z: number }[];
+  /** Seconds in the world so far. */
+  time: number;
 }
 
 const KITS = 3;
@@ -140,6 +144,11 @@ function makeLabel(name: string, role: string): THREE.Sprite {
 }
 
 const IDLE = { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 40 };
+
+/** Act II and III frames are sturdier (+4% structure per region after the Citadel), to keep pace with refits and cores. */
+function lateHp(region: string): number {
+  return 1 + 0.04 * Math.max(0, REGIONS.findIndex((r) => r.id === region) - 3);
+}
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -457,7 +466,7 @@ export class ExpeditionDirector {
       if (!this.isOpen(p.region.id)) continue;
       const lvl = Math.min(3, Math.floor((p.region.difficulty - 2) / 2));
       for (const def of p.region.enemies) {
-        const w = { ...def, x: def.x + p.ox, z: def.z + p.oz, level: lvl };
+        const w = { ...def, x: def.x + p.ox, z: def.z + p.oz, level: lvl, power: lateHp(p.region.id) * (def.power ?? 1) };
         this.enemies.push({ def: w, region: p.region.id, mech: this.host.spawn(def.arch, new THREE.Vector3(w.x, 0, w.z), def.heading, w) });
       }
       if (!this.cleared.includes(p.region.id)) {
@@ -470,7 +479,7 @@ export class ExpeditionDirector {
     for (const l of LINKS) {
       if (!this.cleared.includes(l.from)) continue;
       const lvl = Math.min(3, Math.floor((REGIONS.find((r) => r.id === l.to)!.difficulty - 2) / 2));
-      for (const def of l.enemies) this.enemies.push({ def, region: l.to, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl }) });
+      for (const def of l.enemies) this.enemies.push({ def, region: l.to, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl, power: lateHp(l.to) }) });
     }
     for (const p of PLACED) if (this.isOpen(p.region.id)) this.spawnChampion(p.region.id);
   }
@@ -685,9 +694,9 @@ export class ExpeditionDirector {
   private spawnNew(region: string, link: (typeof LINKS)[number]): void {
     const p = PLACED.find((x) => x.region.id === region)!;
     const lvl = Math.min(3, Math.floor((p.region.difficulty - 2) / 2));
-    for (const def of [...link.enemies]) this.enemies.push({ def, region, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl }) });
+    for (const def of [...link.enemies]) this.enemies.push({ def, region, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl, power: lateHp(region) }) });
     for (const def of p.region.enemies) {
-      const w = { ...def, x: def.x + p.ox, z: def.z + p.oz, level: lvl };
+      const w = { ...def, x: def.x + p.ox, z: def.z + p.oz, level: lvl, power: lateHp(p.region.id) * (def.power ?? 1) };
       this.enemies.push({ def: w, region, mech: this.host.spawn(def.arch, new THREE.Vector3(w.x, 0, w.z), def.heading, w) });
     }
     const B = p.region.boss;
@@ -872,6 +881,7 @@ export class ExpeditionDirector {
     }
     const p = this.host.player();
     if (!p.alive || !live) { this.prompt = null; return; }
+    this.state.time += dt;
     const pos = p.position;
 
     // buffs: tick down and apply to the frame every step (a respawn makes a fresh frame)
@@ -1105,6 +1115,7 @@ export class ExpeditionDirector {
         seen: this.champs.filter((c) => c.mech.alive && this.seen(`champ:seen:${c.def.id}`)).map((c) => ({ id: c.def.id, name: c.def.name, x: c.x, z: c.z })),
       },
       caches: this.cacheObjs.filter((c) => c.open).map((c) => ({ id: c.spot.id, x: c.spot.x, z: c.spot.z })),
+      time: this.state.time,
     };
   }
 

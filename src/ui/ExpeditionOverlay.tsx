@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { Battle } from '../game/Battle';
 import type { ExpeditionHud } from '../expedition/Director';
 import { WORLD_BEACONS } from '../expedition/world';
@@ -17,9 +17,16 @@ interface Props {
   onGarage: () => void;
 }
 
+/** Play time as "1 h 05 min" (or "12 min"). */
+export function playTime(sec: number): string {
+  const m = Math.floor(sec / 60), h = Math.floor(m / 60);
+  return h > 0 ? `${h} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
+}
+
 /** Expedition menus over the frozen world: the map (M), the beacon rest menu and crafting. */
 export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
   const exp = battle.exp!;
+  const [mapZoom, setMapZoom] = useState<'region' | 'world'>('region');
   const click = () => { audio.resume(); audio.play('ui'); };
   const resting = x.restingAt ? WORLD_BEACONS.find((b) => b.gid === x.restingAt) : null;
   const refresh = () => battle.publishHud(true);
@@ -43,11 +50,13 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
         <div className="xo-panel map">
           <div className="xo-head">
             <span>MAP</span><b>{x.region}</b>
+            <button className={`xo-x xo-zoom first ${mapZoom === 'region' ? 'on' : ''}`} onClick={() => { click(); setMapZoom('region'); }}>REGION</button>
+            <button className={`xo-x xo-zoom ${mapZoom === 'world' ? 'on' : ''}`} onClick={() => { click(); setMapZoom('world'); }}>WORLD</button>
             <button className="xo-x" onClick={() => { click(); back(); }}>{resting ? '◂ BEACON' : 'CLOSE · M'}</button>
           </div>
           <div className="xo-mapwrap">
             <WorldMap save={{ lit: x.lit, beacon: x.beaconId, drop: x.drop ? { ...x.drop, amount: 0 } : null }} visited={x.visited} cleared={x.cleared} gates={x.gates} player={x.player}
-              travelBlocked={x.inCombat} champions={x.champions.seen} caches={x.caches}
+              travelBlocked={x.inCombat} champions={x.champions.seen} caches={x.caches} zoom={mapZoom}
               onBeacon={(gid) => { click(); if (exp.travel(gid)) battle.requestLock(); else refresh(); }} />
           </div>
           <div className="xo-foot">
@@ -58,7 +67,7 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
       )}
       {x.menu === 'beacon' && (
         <div className="xo-panel beacon">
-          <div className="xo-kicker">BEACON</div>
+          <div className="xo-kicker">BEACON{x.time >= 60 ? ` · ${playTime(x.time)} in the Belt` : ""}</div>
           <h2>{resting?.name ?? x.beacon}</h2>
           <div className="xo-sub">Frame restored. Kits refilled. Scrap banked. Enemies have returned.</div>
           <div className="xo-buttons">
