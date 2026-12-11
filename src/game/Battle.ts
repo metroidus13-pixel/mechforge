@@ -17,6 +17,7 @@ import type { DuelNet, NetMsg } from '../net/DuelNet';
 import { CameraRig } from './CameraRig';
 import { PlayerController } from './PlayerController';
 import { PROVOKE_TIME, AIController } from '../ai/AIController';
+import { worldWalkable } from '../expedition/world';
 import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
@@ -238,6 +239,13 @@ export class Battle {
         this.bosses.push(new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn')));
       }
       if (this.mission.modifier === 'armoured') m.reinforce(1.25);
+      if (this.opts.expedition && !bossInfo) {
+        // the expedition fields many frames at once, so each one is softer than a mission enemy
+        m.reinforce(DIFFICULTY.expeditionHealth);
+        m.armor *= DIFFICULTY.expeditionHealth;
+        (m.stats as { armor: number }).armor = m.armor;
+        m.outMult = DIFFICULTY.expeditionDamage;
+      }
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
       // expedition enemies keep to their own patch of the route and only notice you up close
@@ -304,6 +312,8 @@ export class Battle {
   }
 
   private addMech(m: Mech): void {
+    // expedition: invisible walls keep every frame inside the world, even over the cliffs with jump jets
+    if (this.opts.expedition) m.confine = (x, z) => worldWalkable(x, z, 0);
     this.mechs.push(m);
     this.renderer.scene.add(m.model.root);
   }

@@ -55,6 +55,8 @@ export class Mech {
 
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
+  /** Invisible walls: when set, the frame can't move to a point where this returns false. */
+  confine: ((x: number, z: number) => boolean) | null = null;
   private impulse = new THREE.Vector3();
   heading = 0; // legs yaw
   torsoYaw = 0; // world yaw of torso
@@ -369,6 +371,13 @@ export class Mech {
       const mvd = this.controller.computedMovement();
       const t = this.body.translation();
       const next = { x: t.x + mvd.x, y: t.y + mvd.y, z: t.z + mvd.z };
+      const ok = this.confine;
+      if (ok && ok(t.x, t.z) && !ok(next.x, next.z)) {
+        // slide along the invisible wall where possible
+        if (ok(next.x, t.z)) { next.z = t.z; this.velocity.z = 0; }
+        else if (ok(t.x, next.z)) { next.x = t.x; this.velocity.x = 0; }
+        else { next.x = t.x; next.z = t.z; this.velocity.x = this.velocity.z = 0; }
+      }
       this.body.setNextKinematicTranslation(next);
       this.grounded = this.controller.computedGrounded();
       if (dt > 0) {

@@ -30,7 +30,8 @@ export class PlayerController {
     if (this.babyMode) {
       if (inp.wasPressed('KeyQ')) {
         this.lockOn = !this.lockOn;
-        if (this.lockOn && !(mech.lockTarget && mech.lockTarget.alive)) this.cycleTarget(mech, enemies);
+        // lock on: always start from the nearest enemy the camera is facing
+        if (this.lockOn) { mech.lockTarget = null; this.cycleList = []; this.cycleTarget(mech, enemies); }
         if (this.lockOn && !mech.lockTarget) this.lockOn = false; // nothing to lock onto
         audio.play('ui');
       }
@@ -83,21 +84,35 @@ export class PlayerController {
     return c;
   }
 
-  /** Tab: cycle targets ordered by angle from the crosshair. */
+  private cycleList: Mech[] = [];
+  private cycleAt = -1e9;
+
+  /**
+   * Lock / Tab: the nearest enemy in front of the camera first, then each press moves to the next nearest.
+   * The order is kept for a few seconds of presses, so the camera turning toward a target can't reshuffle it
+   * (that made it bounce between the two nearest and never reach the third).
+   */
   private cycleTarget(mech: Mech, enemies: Mech[]): void {
     const alive = enemies.filter((e) => e.alive);
     if (!alive.length) return;
-    const yaw = this.rig.yaw;
-    const scored = alive
-      .map((e) => {
-        const a = Math.atan2(e.position.x - mech.position.x, e.position.z - mech.position.z);
-        return { e, s: Math.abs(Math.atan2(Math.sin(a - yaw), Math.cos(a - yaw))) };
-      })
-      .sort((a, b) => a.s - b.s)
-      .map((x) => x.e);
-    const idx = mech.lockTarget ? scored.indexOf(mech.lockTarget) : -1;
-    mech.lockTarget = scored[(idx + 1) % scored.length];
+    const now = performance.now();
+    const stale = now - this.cycleAt > 4000 || this.cycleList.some((e) => !e.alive) || (mech.lockTarget && !this.cycleList.includes(mech.lockTarget));
+    if (stale || !this.cycleList.length) {
+      const yaw = this.rig.yaw;
+      const cam = this.rig.cameraPosition;
+      const range = Math.max(250, mech.stats.sensorRange * 1.2);
+      const byDist = (list: Mech[]) => list.map((e) => ({ e, d: e.position.distanceTo(mech.position) })).sort((a, b) => a.d - b.d).map((x) => x.e);
+      const inView = alive.filter((e) => {
+        const a = Math.atan2(e.position.x - cam.x, e.position.z - cam.z);
+        const off = Math.abs(Math.atan2(Math.sin(a - yaw), Math.cos(a - yaw)));
+        return off < 0.85 && e.position.distanceTo(mech.position) < range;
+      });
+      this.cycleList = byDist(inView.length ? inView : alive);
+    }
+    const idx = mech.lockTarget ? this.cycleList.indexOf(mech.lockTarget) : -1;
+    mech.lockTarget = this.cycleList[(idx + 1) % this.cycleList.length];
     mech.lockProgress = 0;
+    this.cycleAt = now;
     audio.play('ui');
   }
 }

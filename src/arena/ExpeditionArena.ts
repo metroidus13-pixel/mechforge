@@ -418,7 +418,7 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
       for (const r of R) {
         const b = r.p.bounds;
         const d = Math.hypot(Math.max(b.x0 - focus.x, 0, focus.x - b.x1), Math.max(b.z0 - focus.z, 0, focus.z - b.z1));
-        r.g.visible = d < 420;
+        r.g.visible = d < 560;
       }
       for (const b of beacons) b.tick(dt);
       for (const r of R) (r as unknown as { dressing: { update(dt: number, t: number): void } }).dressing.update(dt, t);

@@ -10,4 +10,7 @@ export const DIFFICULTY = {
   bossStructure: 0.8,
   /** Boss special-attack damage multiplier. */
   bossAbilityDamage: 0.8,
+  /** Expedition regular enemies (there are many of them): structure and armour, and the damage they deal. */
+  expeditionHealth: 0.7,
+  expeditionDamage: 0.75,
 };

@@ -344,6 +344,7 @@ export class ExpeditionDirector {
     if (!canCraft(this.state.inv, def)) return false;
     this.state.inv = craft(this.state.inv, def);
     this.saveNow();
+    this.host.message(`${def.name} crafted: press ${def.key} to use it`, 'good');
     return true;
   }
 

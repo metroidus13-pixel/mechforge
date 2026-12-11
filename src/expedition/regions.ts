@@ -1,4 +1,4 @@
-import type { CoverDef, RegionDef } from './layout';
+import type { CoverDef, EnemyDef, GateDef, Rect, RegionDef } from './layout';
 
 /**
  * The expedition: four linear regions played in order, each ending in a boss.
@@ -380,7 +380,43 @@ const CITADEL: RegionDef = {
   ],
 };
 
-export const REGIONS: RegionDef[] = [RUSTGATE, ASHFALL, MIRAGE, CITADEL];
+/** The whole world is laid out larger than the hand-drawn data, so enemies stand further apart (mete). */
+export const WORLD_SCALE = 1.35;
+/** An enemy never notices you from a beacon: its aggro range stops this far short of every beacon. */
+export const BEACON_CALM = 30;
+
+const sc = (v: number) => v * WORLD_SCALE;
+export const scaleRect = (r: Rect): Rect => ({ x0: sc(r.x0), z0: sc(r.z0), x1: sc(r.x1), z1: sc(r.z1) });
+/** Thin gate slabs keep their thickness; their span grows with the corridor. */
+export const scaleGate = <G extends GateDef>(g: G): G => ({ ...g, x: sc(g.x), z: sc(g.z), w: g.w > 4 ? sc(g.w) : g.w, d: g.d > 4 ? sc(g.d) : g.d });
+export const scaleEnemy = (e: EnemyDef): EnemyDef => ({ ...e, x: sc(e.x), z: sc(e.z), leash: sc(e.leash) });
+export const scaleCover = (c: CoverDef): CoverDef => ({ ...c, x: sc(c.x), z: sc(c.z) });
+
+/** Keep enemies from spotting you while you stand at a beacon. */
+export function calmNear(e: EnemyDef, beacons: { x: number; z: number }[]): EnemyDef {
+  const d = Math.min(...beacons.map((b) => Math.hypot(b.x - e.x, b.z - e.z)));
+  return d - BEACON_CALM < e.aggro ? { ...e, aggro: Math.max(22, d - BEACON_CALM) } : e;
+}
+
+function scaleRegion(r: RegionDef): RegionDef {
+  const beacons = r.beacons.map((b) => ({ ...b, x: sc(b.x), z: sc(b.z) }));
+  const spots = [...beacons, { x: sc(r.start.x), z: sc(r.start.z) }];
+  return {
+    ...r,
+    rects: r.rects.map(scaleRect),
+    zones: r.zones.map((z) => ({ ...z, rect: scaleRect(z.rect) })),
+    arena: { ...r.arena, x: sc(r.arena.x), z: sc(r.arena.z), r: sc(r.arena.r) },
+    start: { ...r.start, x: sc(r.start.x), z: sc(r.start.z) },
+    beacons,
+    gates: r.gates.map(scaleGate),
+    enemies: r.enemies.map((e) => calmNear(scaleEnemy(e), spots)),
+    boss: scaleEnemy(r.boss),
+    cover: r.cover.map(scaleCover),
+    bounds: scaleRect(r.bounds),
+  };
+}
+
+export const REGIONS: RegionDef[] = [RUSTGATE, ASHFALL, MIRAGE, CITADEL].map(scaleRegion);
 
 export function getRegion(id: string | undefined): RegionDef {
   return REGIONS.find((r) => r.id === id) ?? ASHFALL;

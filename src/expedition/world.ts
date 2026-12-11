@@ -1,6 +1,6 @@
 import type { BeaconDef, CoverDef, EnemyDef, GateDef, Rect, RegionDef } from './layout';
 import { walkable as regionWalkable } from './layout';
-import { REGIONS } from './regions';
+import { REGIONS, WORLD_SCALE, calmNear, scaleCover, scaleEnemy, scaleGate, scaleRect } from './regions';
 
 /**
  * The expedition as one connected world: every region placed at an offset, joined by passages.
@@ -36,13 +36,13 @@ const OFFSETS: Record<string, [number, number]> = {
 };
 
 export const PLACED: Placed[] = REGIONS.map((region, index) => {
-  const [ox, oz] = OFFSETS[region.id];
+  const [ox, oz] = OFFSETS[region.id].map((v) => v * WORLD_SCALE);
   const b = region.bounds;
   return { region, index, ox, oz, bounds: { x0: b.x0 + ox, z0: b.z0 + oz, x1: b.x1 + ox, z1: b.z1 + oz } };
 });
 
 const P = Math.PI;
-export const LINKS: LinkDef[] = [
+const RAW_LINKS: LinkDef[] = [
   {
     from: 'rustgate', to: 'ashfall', name: 'Ash Stair',
     rects: [{ x0: 50, z0: 580, x1: 74, z1: 702 }],
@@ -72,6 +72,15 @@ export const LINKS: LinkDef[] = [
     ],
   },
 ];
+
+/** Passages, scaled with the world. */
+export const LINKS: LinkDef[] = RAW_LINKS.map((l) => ({
+  ...l,
+  rects: l.rects.map(scaleRect),
+  gate: scaleGate(l.gate),
+  enemies: l.enemies.map((e) => calmNear(scaleEnemy(e), PLACED.flatMap((p) => p.region.beacons.map((b) => ({ x: b.x + p.ox, z: b.z + p.oz }))))),
+  cover: l.cover.map(scaleCover),
+}));
 
 export const WORLD_BOUNDS: Rect = {
   x0: Math.min(...PLACED.map((p) => p.bounds.x0)) - 20,
