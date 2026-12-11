@@ -46,7 +46,7 @@ export function SwarmScreen({ profile, onDeploy, onBack }: Props) {
         <div className="xp-detail">
           <div className="xp-num big">ENDLESS WAVES</div>
           <h3>{SWARM_ARENAS.find((a) => a.id === arena)?.name}</h3>
-          <p>Hold the arena for as long as you can. Every wave brings more frames, tougher plating, harder hits and better weapons. Every fifth wave is led by an Alpha. Clearing a wave regenerates 70% of your structure and all your armour, and pays a bonus. The run ends when your frame does. There is no repair bill.</p>
+          <p>Hold the arena for as long as you can. Every wave brings more frames, tougher plating, harder hits and better weapons. Every fifth wave is led by an Alpha. Swarm Rush pays no credits: it is the best place to farm materials. Every kill drops some, and every cleared wave drops a bigger crate, much bigger after an Alpha. Clearing a wave also regenerates 70% of your structure and all your armour. The run ends when your frame does, and there is no repair bill.</p>
           <div className="xp-facts">
             <div><span>WAVE 1</span><b>{waveSpec(1, () => 0.5).enemies.length} frames</b><small>Scouts, brawlers and raiders</small></div>
             <div><span>WAVE 5</span><b>{w5.enemies.length} frames + Alpha</b><small>+{Math.round((w5.hp - 1) * 100)}% structure, Mk {['I', 'II', 'III', 'IV'][w5.level]} weapons</small></div>

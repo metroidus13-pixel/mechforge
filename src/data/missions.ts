@@ -1,12 +1,13 @@
 import type { ArchetypeId } from './archetypes';
 
-export type ArenaId = 'industrial' | 'industrial_night' | 'mesa' | 'expedition';
+export type ArenaId = 'industrial' | 'industrial_night' | 'mesa' | 'expedition' | 'colosseum';
 
 export const ARENA_NAMES: Record<ArenaId, string> = {
   industrial: 'Foundry 7',
   industrial_night: 'Foundry 7 · Night shift',
   mesa: 'Red Mesa Quarry',
   expedition: 'Expedition',
+  colosseum: 'The Colosseum',
 };
 
 export type ContractModifier = 'veteran' | 'armoured' | 'covered' | 'salvage';

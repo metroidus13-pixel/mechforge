@@ -847,3 +847,25 @@ input { -webkit-user-select: text; user-select: text; }
 .swarm-mats { flex-wrap: wrap; justify-content: flex-start !important; gap: 8px !important; padding-top: 4px !important; }
 .swarm-mats i { font-style: normal; font-weight: 700; }
 .swarm-mat { display: inline-block; margin-right: 12px; font-weight: 600; }
+
+/* online lobby */
+.roster { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.roster-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: rgba(255,255,255,0.04); border-left: 2px solid rgba(255,255,255,0.15); font-size: 14px; }
+.roster-row b { flex: 1; font-weight: 600; }
+.roster-row.me { border-left-color: var(--accent); }
+.roster-row.team0 { border-left-color: #4fb0ff; }
+.roster-row.team1 { border-left-color: #ff5a5a; }
+.roster-row.empty { color: rgba(230,220,210,0.4); font-style: italic; }
+.team-tag { font-size: 10px; letter-spacing: 0.2em; padding: 2px 6px; background: rgba(79,176,255,0.2); color: #9fd2ff; }
+.team1 .team-tag { background: rgba(255,90,90,0.2); color: #ffb0b0; }
+.mode-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.mode-btn { all: unset; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 10px; border-left: 2px solid transparent; background: rgba(255,255,255,0.03); }
+.mode-btn:disabled { cursor: default; }
+.mode-btn.on { border-left-color: var(--accent); background: linear-gradient(90deg, rgba(255,138,42,0.18), rgba(255,138,42,0)); }
+.mode-btn b { font-size: 14px; letter-spacing: 0.06em; }
+.mode-btn span { font-size: 11px; color: rgba(230,220,210,0.5); }
+.mode-btn small { grid-column: 1 / -1; font-size: 11px; color: rgba(230,220,210,0.55); line-height: 1.35; }
+.code-box b.small { font-size: 18px; }
+.enemy-marker.ally .em-diamond { border-color: #4fb0ff !important; background: rgba(79,176,255,0.25) !important; }
+.enemy-marker.ally .em-struct { background: #4fb0ff !important; }
+.online-root .duel-side, .online-root .duel-center { overflow-y: auto; }

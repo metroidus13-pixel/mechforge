@@ -108,7 +108,7 @@ export function HUD({ s }: { s: HudState }) {
           )}
           <div className="swarm-panel">
             <div><span>REPAIR KITS (H)</span><b>{'◆'.repeat(s.swarm.kits) || '–'}</b></div>
-            <div><span>EARNED</span><b className="mono">₵ {s.swarm.credits.toLocaleString()}</b></div>
+            <div><span>MATERIALS</span><b className="mono">{s.swarm.credits}</b></div>
             <div><span>BEST</span><b className="mono">{s.swarm.best ? `Wave ${s.swarm.best}` : '–'}</b></div>
             {Object.keys(s.swarm.mats).length > 0 && (
               <div className="swarm-mats">

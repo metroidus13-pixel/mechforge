@@ -37,7 +37,7 @@ export function ResultScreen({ result, settlement: st, mission, credits, onConti
           <div><span>Damage taken</span><b className="mono">{result.damageTaken}</b></div>
           <div><span>Time</span><b className="mono">{mm}:{ss}</b></div>
         </div>
-        <div className="result-breakdown">
+        {!sw && <div className="result-breakdown">
           {result.breakdown.map((b) => (
             <div key={b.label}><span>{b.label}</span><b className="mono">+₵ {b.amount.toLocaleString()}</b></div>
           ))}
@@ -49,7 +49,7 @@ export function ResultScreen({ result, settlement: st, mission, credits, onConti
           </div>
           <div className="total"><span>Net credits</span><b className="mono credits">₵ {st.net.toLocaleString()}</b></div>
           <div className="balance"><span>New balance</span><b className="mono">₵ {credits.toLocaleString()}</b></div>
-        </div>
+        </div>}
         <div className="result-extra">
           <div className={`xp-line ${rankedUp ? 'up' : ''}`}>
             <span>+{st.xp} XP</span>

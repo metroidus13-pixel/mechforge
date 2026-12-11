@@ -88,11 +88,18 @@ export function swarmMaterials(regionsCleared: string[]): MaterialId[] {
 
 /** What one kill drops. Bigger waves and elites drop more. */
 export function rollDrop(mats: MaterialId[], wave: number, elite: boolean, rnd: () => number = Math.random): Partial<Record<MaterialId, number>> {
+  const n = 2 + (wave >= 4 ? 1 : 0) + (wave >= 8 ? 1 : 0) + (wave >= 12 ? 1 : 0) + (elite ? 6 : 0);
+  return pickMats(mats, n, rnd);
+}
+
+/** Clearing a wave drops a crate of materials: bigger every wave, much bigger after an Alpha. */
+export function rollWaveBonus(mats: MaterialId[], wave: number, elite: boolean, rnd: () => number = Math.random): Partial<Record<MaterialId, number>> {
+  return pickMats(mats, 3 + wave + (elite ? 8 : 0), rnd);
+}
+
+function pickMats(mats: MaterialId[], n: number, rnd: () => number): Partial<Record<MaterialId, number>> {
   if (!mats.length) return {};
   const out: Partial<Record<MaterialId, number>> = {};
-  let n = 1 + (wave >= 6 ? 1 : 0) + (wave >= 12 ? 1 : 0) + (elite ? 3 : 0);
-  // not every grunt drops early on
-  if (!elite && wave < 4 && rnd() < 0.3) n -= 1;
   for (let i = 0; i < n; i++) {
     // later regions' materials are rarer
     const w = mats.map((_, k) => 1 / (1 + k * 0.35));

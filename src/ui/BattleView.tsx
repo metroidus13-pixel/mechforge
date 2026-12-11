@@ -1,6 +1,6 @@
 import { audio } from '../engine/AudioEngine';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Battle, type BattleResult, type DuelSetup } from '../game/Battle';
+import { Battle, type BattleResult, type OnlineSetup } from '../game/Battle';
 import type { Settings } from '../save/storage';
 import type { ExpeditionHooks } from '../expedition/Director';
 import type { SwarmHooks } from '../game/swarm';
@@ -21,7 +21,7 @@ interface Props {
   loadout: Loadout;
   settings: Settings;
   onTutorialSeen: () => void;
-  duel?: DuelSetup;
+  duel?: OnlineSetup;
   expedition?: ExpeditionHooks;
   swarm?: SwarmHooks;
   onFinish: (r: BattleResult) => void;
@@ -40,7 +40,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
   const s = useSyncExternalStore(store.subscribe, store.get);
 
   useEffect(() => {
-    const b = new Battle(ref.current!, mission, loadout, { ...settings, duel, expedition, swarm }, onFinish);
+    const b = new Battle(ref.current!, mission, loadout, { ...settings, online: duel, expedition, swarm }, onFinish);
     let alive = true;
     b.start()
       .then(() => {
@@ -149,14 +149,14 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
       {battle && s.paused && !expedition && (
         <div className="overlay-center pause">
           <div className="cs-box">
-            <h2>{duel ? 'DUEL MENU' : 'PAUSED'}</h2>
+            <h2>{duel ? "MATCH MENU" : "PAUSED"}</h2>
             <div className="pause-buttons">
               <button className="btn primary" onClick={() => battle.requestLock()}>RESUME</button>
               {!duel && !swarm && <button className="btn" onClick={() => setRunId((n) => n + 1)}>RESTART MISSION</button>}
               {swarm && <button className="btn danger" onClick={() => battle.endSwarm()}>END RUN (KEEP REWARDS)</button>}
               {swarm && <div className="dim small-note">Materials are already banked. Ending now pays out kills and cleared waves.</div>}
-              {duel && <div className="dim small-note">The duel keeps running while this menu is open.</div>}
-              {!swarm && <button className="btn danger" onClick={onQuit}>{duel ? 'FORFEIT DUEL' : 'ABANDON (NO REWARD)'}</button>}
+              {duel && <div className="dim small-note">The match keeps running while this menu is open.</div>}
+              {!swarm && <button className="btn danger" onClick={onQuit}>{duel ? 'FORFEIT MATCH' : 'ABANDON (NO REWARD)'}</button>}
             </div>
           </div>
         </div>

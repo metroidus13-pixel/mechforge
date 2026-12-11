@@ -47,7 +47,7 @@ export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, 
           </button>
           <button className="title-btn" onClick={go(onSwarm)}><span>SWARM RUSH</span><small>{profile.swarmBest ? `Endless waves · best wave ${profile.swarmBest}` : 'Endless waves, materials on every kill'}</small></button>
           <button className="title-btn" onClick={go(onGarage)}><span>GARAGE</span><small>{profile.loadout.name}</small></button>
-          <button className="title-btn" onClick={go(onDuel)}><span>1V1 DUEL</span><small>Online, with a friend code</small></button>
+          <button className="title-btn" onClick={go(onDuel)}><span>ONLINE</span><small>Duels, 1v1v1, 2v2, Boss vs Boss and co-op</small></button>
           <button className="title-btn" onClick={go(onBounties)}><span>BOUNTIES</span><small>Contracts from ★ to ★★★★★</small></button>
         </nav>
       </div>

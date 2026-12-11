@@ -7,15 +7,15 @@ import { loadProfile, saveProfile, defaultProfile, battleLoadout, duelLoadout, t
 import type { MissionDef } from './data/missions';
 import type { BattleResult } from './game/Battle';
 import { audio } from './engine/AudioEngine';
-import { DuelNet } from './net/DuelNet';
+import { PartyNet, type StartInfo } from './net/PartyNet';
+import { MODES, onlineFrame } from './net/modes';
 import { setUltra } from './engine/gfxTier';
 import { computeMechStats } from './mech/stats';
 import { setDuelRules } from './data/duelBalance';
-import { DuelLobby } from './ui/DuelLobby';
+import { OnlineLobby } from './ui/OnlineLobby';
 import { DuelResult } from './ui/DuelResult';
-import type { DuelSetup } from './game/Battle';
+import type { OnlineSetup } from './game/Battle';
 import type { ArenaId } from './data/missions';
-import type { Loadout } from './mech/types';
 import { boardStage, settleBattle, settleBoss, type Settlement } from './game/economy';
 import { getRegion } from './expedition/regions';
 import { MIMIC_PARTS, getPart, hasPart } from './data/parts';
@@ -35,7 +35,7 @@ const swarmMission = (arena: ArenaId): MissionDef => ({
 });
 import { rankIndex } from './data/progression';
 
-type Screen = { id: 'menu' } | { id: 'swarm' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage'; back?: 'expedition' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: DuelSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
+type Screen = { id: 'menu' } | { id: 'swarm' } | { id: 'expedition' } | { id: 'bounties' } | { id: 'garage'; back?: 'expedition' } | { id: 'duel' } | { id: 'duelResult'; result: BattleResult; opponent: string; mode: string } | { id: 'battle'; mission: MissionDef; run: number; duel?: OnlineSetup } | { id: 'result'; mission: MissionDef; result: BattleResult; settlement: Settlement };
 
 export default function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
@@ -43,10 +43,10 @@ export default function App() {
   // garage and menu previews follow the chosen graphics tier too
   setUltra(profile.settings.quality === 'ultra');
   // duels play on their own balance table (every part a sidegrade); the expedition keeps the normal one
-  setDuelRules(screen.id === 'duel' || screen.id === 'duelResult' || (screen.id === 'battle' && !!screen.duel));
+  setDuelRules(screen.id === 'duel' || screen.id === 'duelResult' || (screen.id === 'battle' && !!screen.duel && MODES[screen.duel.mode].frame === 'duel'));
   const profileRef = useRef(profile);
-  const netRef = useRef<DuelNet | null>(null);
-  const duelNet = () => (netRef.current ??= new DuelNet());
+  const netRef = useRef<PartyNet | null>(null);
+  const duelNet = () => (netRef.current ??= new PartyNet());
   profileRef.current = profile;
 
   useEffect(() => saveProfile(profile), [profile]);
@@ -69,18 +69,21 @@ export default function App() {
       setProfile((p) => ({ ...p, contracts: fillBoard(p.contracts, boardStage(p), rankIndex(p.xp)) }));
   }, [profile.contracts.length]);
 
-  const startDuel = useCallback((arena: ArenaId, remoteName: string, remoteLoadout: Loadout, host: boolean) => {
+  const startOnline = useCallback((info: StartInfo) => {
+    const net = duelNet();
+    const others = info.players.filter((p) => p.slot !== net.mySlot).map((p) => p.name);
     const mission: MissionDef = {
-      id: 'duel', name: `Duel vs ${remoteName}`, arena, difficulty: 1, reward: 0, enemies: [], tips: [],
-      briefing: `1v1 against ${remoteName}. First frame destroyed loses.`,
+      id: 'online', name: MODES[info.mode].name, arena: info.arena, difficulty: 1, reward: 0, enemies: [], tips: [],
+      briefing: MODES[info.mode].text,
     };
-    setScreen({ id: 'battle', mission, run: Date.now(), duel: { net: duelNet(), host, remoteName, remoteLoadout } });
+    void others;
+    setScreen({ id: 'battle', mission, run: Date.now(), duel: { net, mode: info.mode, players: info.players, slot: net.mySlot, seed: info.seed } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const finishDuel = useCallback((result: BattleResult, opponent: string) => {
+  const finishDuel = useCallback((result: BattleResult, opponent: string, mode: string) => {
     setProfile((p) => ({ ...p, duelWins: p.duelWins + (result.victory ? 1 : 0), duelLosses: p.duelLosses + (result.victory ? 0 : 1) }));
-    setScreen({ id: 'duelResult', result, opponent });
+    setScreen({ id: 'duelResult', result, opponent, mode });
   }, []);
 
   const finish = useCallback((mission: MissionDef, result: BattleResult) => {
@@ -144,11 +147,11 @@ export default function App() {
         onMenu={() => setScreen({ id: 'menu' })}
         onGarage={() => setScreen({ id: 'garage', back: 'expedition' })}
         mission={mission}
-        loadout={duel ? duelLoadout(profile) : battleLoadout(profile)}
+        loadout={duel ? onlineFrame(duel.mode, { duel: duelLoadout(profile), main: battleLoadout(profile), boss: duel.players.find((p) => p.slot === duel.slot)?.boss ?? '' }) : battleLoadout(profile)}
         settings={profile.settings}
-        onFinish={(r) => (duel ? finishDuel(r, duel.remoteName) : finish(mission, r))}
+        onFinish={(r) => (duel ? finishDuel(r, 'vs ' + duel.players.filter((p) => p.slot !== duel.slot).map((p) => p.name).join(', '), MODES[duel.mode].name) : finish(mission, r))}
         onQuit={() => {
-          if (duel) { duel.net.send({ t: 'dead' }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [] }, duel.remoteName); return; }
+          if (duel) { duel.net.send({ t: 'dead', by: -1 }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [], online: { victory: false, place: duel.players.length, winners: [] } }, mission.name, MODES[duel.mode].name); return; }
           setScreen({ id: mission.contract ? 'bounties' : mission.swarm ? 'swarm' : 'menu' });
         }}
         onTutorialSeen={() => setProfile((p) => ({ ...p, settings: { ...p.settings, tutorialSeen: true } }))}
@@ -169,17 +172,17 @@ export default function App() {
   }
   if (screen.id === 'duel') {
     return (
-      <DuelLobby
+      <OnlineLobby
         net={duelNet()}
         profile={profile}
-        onStart={startDuel}
+        onStart={startOnline}
         onProfile={setProfile}
         onExit={() => setScreen({ id: 'menu' })}
       />
     );
   }
   if (screen.id === 'duelResult') {
-    return <DuelResult result={screen.result} opponent={screen.opponent} onLobby={() => setScreen({ id: 'duel' })} />;
+    return <DuelResult result={screen.result} opponent={screen.opponent} mode={screen.mode} onLobby={() => setScreen({ id: 'duel' })} />;
   }
   if (screen.id === 'garage') {
     const back = screen.back;
