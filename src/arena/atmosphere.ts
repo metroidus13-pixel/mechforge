@@ -7,7 +7,7 @@ import { isUltra } from '../engine/gfxTier';
  * particles (dust by day, embers at night). Everything is a handful of draw calls.
  */
 export interface AtmosphereOpts {
-  kind: 'day' | 'night' | 'mesa';
+  kind: 'day' | 'night' | 'mesa' | 'snow' | 'storm' | 'deep';
   fogColor: string;
   sunDir: THREE.Vector3;
   /** Light-tower positions: soft light shafts under them at night. */
@@ -21,21 +21,28 @@ const NOISE = `
   float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * n2(p); p = p * 2.03 + 17.1; a *= 0.5; } return v; }
 `;
 
-export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update(dt: number, focus: THREE.Vector3): void; dispose(): void } {
+export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update(dt: number, focus: THREE.Vector3): void; dispose(): void; flash(): number } {
   const disposables: { dispose(): void }[] = [];
   const ultra = isUltra();
   const P = {
     day: { cloud: '#fff0dc', shade: '#8a7c70', cover: 0.47, particle: '#fff1d6', psize: 0.06, rise: 0.15 },
     night: { cloud: '#2a3444', shade: '#0b1018', cover: 0.6, particle: '#ff9a4a', psize: 0.07, rise: 0.8 },
     mesa: { cloud: '#fff0dc', shade: '#b07a5a', cover: 0.5, particle: '#e8b48a', psize: 0.07, rise: 0.25 },
+    // falling snow: big soft flakes drifting down
+    snow: { cloud: '#dfe8f2', shade: '#6a7a8e', cover: 0.42, particle: '#ffffff', psize: 0.13, rise: -1.6 },
+    // storm: heavy dark deck and fast falling rain, lit by lightning
+    storm: { cloud: '#3a3f55', shade: '#0d0f18', cover: 0.3, particle: '#9fb4e8', psize: 0.035, rise: -9 },
+    // underground / flooded: no sky to speak of, slow rising silt
+    deep: { cloud: '#16302e', shade: '#050b0b', cover: 0.75, particle: '#7fffe0', psize: 0.06, rise: 0.35 },
   }[o.kind];
+  const additive = o.kind === 'night' || o.kind === 'deep';
 
   // ── cloud deck: a dome of slowly drifting fbm clouds lit from the sun side ──
   const cloudMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
-    uniforms: { t: { value: 0 }, c: { value: new THREE.Color(P.cloud) }, s: { value: new THREE.Color(P.shade) }, cover: { value: P.cover }, sun: { value: o.sunDir } },
+    uniforms: { t: { value: 0 }, flash: { value: 0 }, c: { value: new THREE.Color(P.cloud) }, s: { value: new THREE.Color(P.shade) }, cover: { value: P.cover }, sun: { value: o.sunDir } },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float t; uniform vec3 c; uniform vec3 s; uniform float cover; uniform vec3 sun; varying vec3 vDir; ${NOISE}
+    fragmentShader: `uniform float t; uniform float flash; uniform vec3 c; uniform vec3 s; uniform float cover; uniform vec3 sun; varying vec3 vDir; ${NOISE}
       void main(){
         if (vDir.y < 0.0) discard;
         vec2 uv = vDir.xz / (vDir.y + 0.12) * 1.6 + vec2(t * 0.012, t * 0.004);
@@ -45,6 +52,7 @@ export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update
         // sun-side rims glow warm
         float rim = pow(max(0.0, dot(normalize(vDir), sun)), 6.0) * (1.0 - smoothstep(cover, cover + 0.3, d));
         vec3 col = mix(s, c, clamp((d - cover) * 2.2 + 0.35, 0.0, 1.0)) * lit + vec3(1.0, 0.75, 0.45) * rim * 0.6;
+        col += vec3(0.75, 0.8, 1.0) * flash * (0.4 + d);
         gl_FragColor = vec4(col, a * 0.92);
       }`,
   });
@@ -80,14 +88,14 @@ export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update
   disposables.push(hazeGeo, hazeMat);
 
   // ── floating particles around the camera (wrapped in a box so they never run out) ──
-  const N = (ultra ? 1800 : 1000) * (o.kind === 'night' ? 0.6 : 1), BOX = 90;
+  const N = (ultra ? 1800 : 1000) * (o.kind === 'night' ? 0.6 : o.kind === 'storm' ? 1.6 : 1), BOX = 90;
   const pos = new Float32Array(N * 3), seed = new Float32Array(N);
   for (let i = 0; i < N; i++) { pos[i * 3] = (Math.random() - 0.5) * BOX; pos[i * 3 + 1] = Math.random() * 30; pos[i * 3 + 2] = (Math.random() - 0.5) * BOX; seed[i] = Math.random(); }
   const pGeo = new THREE.BufferGeometry();
   pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   pGeo.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
   const pMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: o.kind === 'night' ? THREE.AdditiveBlending : THREE.NormalBlending,
+    transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     uniforms: { t: { value: 0 }, focus: { value: new THREE.Vector3() }, map: { value: softParticleTexture() }, color: { value: new THREE.Color(P.particle) }, size: { value: P.psize }, rise: { value: P.rise }, scale: { value: 500 } },
     vertexShader: `uniform float t; uniform vec3 focus; uniform float size; uniform float rise; uniform float scale; attribute float seed; varying float vA;
       void main(){
@@ -134,11 +142,19 @@ export function buildAtmosphere(group: THREE.Group, o: AtmosphereOpts): { update
     disposables.push(shaftGeo, shaftMat);
   }
 
-  let t = 0;
+  let t = 0, nextBolt = 4 + Math.random() * 6, flash = 0;
   return {
+    flash: () => flash,
     update(dt, focus) {
       t += dt;
       cloudMat.uniforms.t.value = t;
+      if (o.kind === 'storm') {
+        // lightning: a double flicker every few seconds
+        nextBolt -= dt;
+        if (nextBolt <= 0) { nextBolt = 5 + Math.random() * 9; flash = 1; }
+        flash = Math.max(0, flash - dt * 2.4);
+        cloudMat.uniforms.flash.value = flash > 0.55 || (flash > 0.2 && flash < 0.35) ? flash : 0;
+      }
       hazeMat.uniforms.t.value = t;
       hazeMat.uniforms.cam.value.copy(focus);
       pMat.uniforms.t.value = t;

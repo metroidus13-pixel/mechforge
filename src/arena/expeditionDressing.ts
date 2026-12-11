@@ -196,6 +196,25 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
         const r = (40 + rand() * 70) * s;
         skyAdd(new THREE.CylinderGeometry(r * 0.8, r, h, 9), x, h / 2, z, mat, rand() * 3);
         if (rand() < 0.4) skyAdd(new THREE.CylinderGeometry(r * 0.3, r * 0.45, h * 0.5, 7), x + r * 0.6, h + h * 0.25, z, mat);
+      } else if (region.id === 'frostline') {
+        // snow-capped peaks: dark rock cones with pale caps
+        const h = (70 + rand() * 110) * s;
+        const r = (45 + rand() * 55) * s;
+        const peak = skyAdd(new THREE.ConeGeometry(r, h, 6), x, h / 2, z, mat, rand() * 3);
+        peak.scale.z = 0.8;
+        const cap = skyAdd(new THREE.ConeGeometry(r * 0.36, h * 0.36, 6), x, h * 0.82, z, skyFar, peak.rotation.y);
+        cap.scale.z = 0.8;
+      } else if (region.id === 'tempest') {
+        // relay spires: thin masts with blinking tips
+        const h = (80 + rand() * 120) * s;
+        const w = (3 + rand() * 4) * s;
+        skyAdd(new THREE.CylinderGeometry(w * 0.4, w, h, 6), x, h / 2, z, mat);
+        skyAdd(new THREE.BoxGeometry(w * 4, w * 0.5, w * 0.5), x, h * 0.7, z, mat, a);
+        if (rand() < 0.7) {
+          const tip = skyAdd(new THREE.BoxGeometry(1.6 * s, 1.6 * s, 1.6 * s), x, h + 1, z, glowMaterial(rand() < 0.5 ? '#ff3a3a' : '#8ab8ff', 5));
+          const ph = rand() * 6;
+          animated.push((t) => { tip.visible = Math.sin(t * 1.8 + ph) > 0; });
+        }
       } else {
         const h = (50 + rand() * 90) * s;
         const w = (10 + rand() * 18) * s;
@@ -404,6 +423,162 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
         }
       }
     }
+  } else if (region.id === 'frostline') {
+    // Frostline Reservoir: concrete dam buttresses with snow caps, frozen coolant mains along the walls,
+    // ice formations, and a frozen lake floor in the boss arena
+    const conc = std({ color: '#9aa4ae', roughness: 0.9 });
+    const snow = std({ color: '#f2f6fa', roughness: 0.85 });
+    const ice = std({ color: '#a8d8f0', emissive: '#3a8ab0', emissiveIntensity: 0.35, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.85, flatShading: true });
+    const pipeMat = std({ color: '#5a6a78', roughness: 0.45, metalness: 0.7 });
+    for (const sp of wallSpots(region, 15, 3)) {
+      if (keepClear(sp.x, sp.z, 5)) continue;
+      const along = sp.nx !== 0;
+      solid(sp.x + sp.nx * 1.0, 7, sp.z + sp.nz * 1.0, along ? 2.0 : 3.2, 14, along ? 3.2 : 2.0, conc, 0, true);
+      D.box(sp.x + sp.nx * 1.0, 14.3, sp.z + sp.nz * 1.0, along ? 2.4 : 3.6, 0.6, along ? 3.6 : 2.4, snow, 0, false);
+    }
+    // frozen coolant mains: huge pipes on cradles along the wall feet
+    for (const sp of wallSpots(region, 44, 12)) {
+      if (keepClear(sp.x, sp.z, 9)) continue;
+      const tx = -sp.nz, tz = sp.nx; // along the wall
+      const a = new THREE.Vector3(sp.x + sp.nx * 2.2 - tx * 14, 2.2, sp.z + sp.nz * 2.2 - tz * 14);
+      const b = new THREE.Vector3(sp.x + sp.nx * 2.2 + tx * 14, 2.2, sp.z + sp.nz * 2.2 + tz * 14);
+      if (!walkable(region, a.x, a.z) || !walkable(region, b.x, b.z)) continue;
+      D.pipe(a, b, 1.4, pipeMat, 6);
+      for (const f of [0.15, 0.5, 0.85]) {
+        const q = a.clone().lerp(b, f);
+        D.box(q.x, 0.6, q.z, Math.abs(tx) > 0.5 ? 0.8 : 3.4, 1.2, Math.abs(tx) > 0.5 ? 3.4 : 0.8, M.darkMetal, 0, false);
+      }
+      // frost crust on top of the pipe
+      D.rod(a.clone().setY(3.55), b.clone().setY(3.55), 0.5, snow, 6, false);
+      physics.addStaticBox(a.clone().lerp(b, 0.5), new THREE.Vector3(Math.abs(tx) * 14 + 1.4, 2.2, Math.abs(tz) * 14 + 1.4));
+    }
+    // ice formations: clusters of crystal shards growing out of the cliff feet
+    for (const sp of wallSpots(region, 13, 6)) {
+      if (keepClear(sp.x, sp.z, 6) || rand() < 0.45) continue;
+      for (let k = 0; k < 4; k++) {
+        const h = 2 + rand() * 6;
+        const c = new THREE.Mesh(new THREE.OctahedronGeometry(1, 0), ice);
+        c.scale.set(0.5 + rand() * 0.8, h, 0.5 + rand() * 0.8);
+        c.position.set(sp.x + sp.nx * (1 + rand() * 2) + (rand() - 0.5) * 3 * Math.abs(sp.nz), h * 0.45, sp.z + sp.nz * (1 + rand() * 2) + (rand() - 0.5) * 3 * Math.abs(sp.nx));
+        c.rotation.set((rand() - 0.5) * 0.6, rand() * 3, (rand() - 0.5) * 0.6);
+        group.add(c);
+      }
+    }
+    // the Frozen Sluice: a cracked ice sheet over the arena floor
+    const A = region.arena;
+    const sheetTex = canvasTexture(512, (g, sz) => {
+      g.fillStyle = '#9fc8e0'; g.fillRect(0, 0, sz, sz);
+      for (let i = 0; i < 60; i++) {
+        g.strokeStyle = `rgba(255,255,255,${0.2 + Math.random() * 0.4})`; g.lineWidth = 1 + Math.random() * 2;
+        g.beginPath(); let x = Math.random() * sz, y = Math.random() * sz; g.moveTo(x, y);
+        for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 90; y += (Math.random() - 0.5) * 90; g.lineTo(x, y); }
+        g.stroke();
+      }
+    });
+    disposables.push(sheetTex);
+    const sheet = new THREE.Mesh(new THREE.CircleGeometry(A.r - 3, 48), std({ map: sheetTex, color: '#cfe8f6', roughness: 0.12, metalness: 0.2, emissive: '#1a4a6a', emissiveIntensity: 0.25 }));
+    sheet.rotation.x = -Math.PI / 2;
+    sheet.position.set(A.x, 0.04, A.z);
+    sheet.receiveShadow = true;
+    group.add(sheet);
+    if (detailed) {
+      // snow drifts against the walls, icicles under the buttress caps, frosted barrels
+      for (const sp of wallSpots(region, 9, 2)) {
+        if (keepClear(sp.x, sp.z, 5) || rand() < 0.3) continue;
+        const r = 1.5 + rand() * 2.5;
+        const d = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), snow);
+        d.scale.set(r * (1.4 + rand()), r * 0.45, r);
+        d.position.set(sp.x + sp.nx * 1.5, 0, sp.z + sp.nz * 1.5);
+        d.rotation.y = sp.nx !== 0 ? Math.PI / 2 : 0;
+        d.receiveShadow = true;
+        group.add(d);
+      }
+      for (const sp of wallSpots(region, 15, 3)) {
+        if (keepClear(sp.x, sp.z, 5)) continue;
+        for (let k = 0; k < 4; k++) {
+          const h = 0.6 + rand() * 1.6;
+          const ic = new THREE.Mesh(new THREE.ConeGeometry(0.12, h, 5), ice);
+          ic.rotation.x = Math.PI;
+          ic.position.set(sp.x + sp.nx * 2.3 + (rand() - 0.5) * 2 * Math.abs(sp.nz), 14 - h / 2, sp.z + sp.nz * 2.3 + (rand() - 0.5) * 2 * Math.abs(sp.nx));
+          group.add(ic);
+        }
+      }
+      for (const s2 of wallSpots(region, 31, 8)) {
+        if (keepClear(s2.x, s2.z, 7) || rand() < 0.5) continue;
+        D.barrelCluster(s2.x + s2.nx * 4, s2.z + s2.nz * 4);
+      }
+      boulders(D, region, rand, std({ color: T.rock.base, roughness: 0.95, flatShading: true }), keepClear, 10, 0.4);
+    }
+  } else if (region.id === 'tempest') {
+    // Tempest Spires: lattice relay pylons behind the walls, tesla coils on the route, cables overhead
+    const steel = std({ color: '#3a3e4a', roughness: 0.5, metalness: 0.7 });
+    const arc = glowMaterial('#a8c4ff', 3.5);
+    for (const sp of wallSpots(region, 13)) {
+      if (keepClear(sp.x, sp.z, 5)) continue;
+      const along = sp.nx !== 0;
+      solid(sp.x + sp.nx * 0.9, 6, sp.z + sp.nz * 0.9, along ? 1.6 : 2.2, 12, along ? 2.2 : 1.6, steel, 0, true);
+    }
+    // lattice pylons standing behind the cliffs
+    for (const sp of wallSpots(region, 60, 18)) {
+      const x = sp.x - sp.nx * 14, z = sp.z - sp.nz * 14;
+      if (walkable(region, x, z, -4)) continue;
+      const H = 38 + rand() * 20, w = 5;
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        D.rod(new THREE.Vector3(x + dx * w, 0, z + dz * w), new THREE.Vector3(x + dx * 1.2, H, z + dz * 1.2), 0.3, steel, 6);
+      }
+      for (let y = 6; y < H - 4; y += 7) {
+        const k = 1 - y / H, r = 1.2 + (w - 1.2) * k;
+        D.box(x, y, z - r, r * 2, 0.25, 0.25, steel, 0, false);
+        D.box(x, y, z + r, r * 2, 0.25, 0.25, steel, 0, false);
+        D.box(x - r, y, z, 0.25, 0.25, r * 2, steel, 0, false);
+        D.box(x + r, y, z, 0.25, 0.25, r * 2, steel, 0, false);
+      }
+      D.box(x, H + 0.8, z, 6, 0.4, 1.2, steel, 0, false);
+      const tip = D.box(x, H + 2.2, z, 0.9, 0.9, 0.9, glowMaterial('#ff3a3a', 5), 0, false);
+      tip.userData.dynamic = true;
+      const ph = rand() * 6;
+      animated.push((t) => { tip.visible = Math.sin(t * 2 + ph) > -0.2; });
+    }
+    // tesla coils against the walls: stacked rings that crackle
+    for (const sp of wallSpots(region, 37, 9)) {
+      if (keepClear(sp.x, sp.z, 8)) continue;
+      const x = sp.x + sp.nx * 2.5, z = sp.z + sp.nz * 2.5;
+      solid(x, 1, z, 2.6, 2, 2.6, M.darkMetal, 0, true);
+      D.cyl(x, 4.5, z, 0.45, 5, steel, 10);
+      for (let i = 0; i < 4; i++) D.ring(x, 3 + i * 1.1, z, 0.9 - i * 0.1, 0.12, M.chrome, 16, false);
+      const top = D.ring(x, 7.4, z, 1.1, 0.35, arc, 20, false);
+      top.userData.dynamic = true;
+      const ph = rand() * 10;
+      animated.push((t) => { const f = Math.sin(t * 13 + ph) * Math.sin(t * 3.1 + ph); top.visible = f > -0.4; });
+    }
+    // cables slung across the corridors
+    for (const sp of spans(70)) {
+      const half = sp.half + 1;
+      const a = sp.alongX ? new THREE.Vector3(sp.x, 13, sp.z - half) : new THREE.Vector3(sp.x - half, 13, sp.z);
+      const b = sp.alongX ? new THREE.Vector3(sp.x, 13, sp.z + half) : new THREE.Vector3(sp.x + half, 13, sp.z);
+      const mid = a.clone().lerp(b, 0.5).setY(9.5);
+      D.rod(a, mid, 0.12, M.rubber, 5, false);
+      D.rod(mid, b, 0.12, M.rubber, 5, false);
+    }
+    // the Crown of Storms: a ring of spires around the arena with arcing tips
+    const A = region.arena;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const x = A.x + Math.cos(a) * (A.r + 3), z = A.z + Math.sin(a) * (A.r + 3);
+      if (region.gates.some((g) => Math.hypot(g.x - x, g.z - z) < 14)) continue;
+      D.cyl(x, 11, z, 1.4, 22, steel, 6, true, 0.4);
+      const orb = D.box(x, 23, z, 1.4, 1.4, 1.4, arc, 0, false);
+      orb.userData.dynamic = true;
+      const ph = rand() * 10;
+      animated.push((t) => { orb.visible = Math.sin(t * 9 + ph) > -0.6; });
+    }
+    if (detailed) {
+      for (const s2 of wallSpots(region, 29, 11)) {
+        if (keepClear(s2.x, s2.z, 7) || rand() < 0.5) continue;
+        D.barrelCluster(s2.x + s2.nx * 4, s2.z + s2.nz * 4);
+      }
+      boulders(D, region, rand, std({ color: T.rock.base, roughness: 0.95, flatShading: true }), keepClear, 9, 0.45);
+    }
   } else {
     // Iron Citadel: buttresses and lit window slits along every wall, red-lit towers behind
     const steel = std({ color: '#3a3f46', roughness: 0.6, metalness: 0.6 });
@@ -471,7 +646,7 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
         D.box(x + s.nx * 1.6, 17, z + s.nz * 1.6, s.nx ? 2.8 : 0.9, 0.18, s.nx ? 0.9 : 2.8, D.lamp, 0, false);
         D.ladder(x - s.nz * 0.4, z + s.nx * 0.4, 0, 16.5, rot, false);
         if (region.id === 'citadel') shafts.push({ x: x + s.nx * 3.5, y: 17, z: z + s.nz * 3.5 - 2.5 });
-      } else if (region.id !== 'mirage') {
+      } else if (region.id !== 'mirage' && region.id !== 'frostline') {
         D.wallLamp(s.x + s.nx * 0.6, 6.5, s.z + s.nz * 0.6, rot);
       }
     }
@@ -494,7 +669,8 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
     for (let i = 0; i < 90; i++) {
       const x = B.x0 + rand() * (B.x1 - B.x0), z = B.z0 + rand() * (B.z1 - B.z0);
       if (!walkable(region, x, z, 3) || keepClear(x, z, 4)) continue;
-      if (region.id === 'mirage') D.decal(x, z, 5 + rand() * 8, D.stain, 0.03);
+      if (region.id === 'mirage' || region.id === 'frostline') D.decal(x, z, 5 + rand() * 8, D.stain, 0.03);
+      else if (region.id === 'tempest') D.decal(x, z, 3 + rand() * 7, D.puddle, 0.035);
       else D.decal(x, z, 2.5 + rand() * 6, rand() < 0.55 ? D.puddle : D.stain, 0.035);
     }
     // ladders and rails on the big set pieces

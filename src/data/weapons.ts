@@ -88,6 +88,12 @@ export const WEAPONS: WeaponDef[] = [
     description: 'Taken from the Ashen Warden. A white-hot greatblade with long reach and crushing hits.',
   },
   {
+    id: 'ml_herald', category: 'melee', name: 'HX-0 Herald\'s Edge', maker: 'Tempest Spires', tier: 4, price: 17000, rare: true,
+    mount: 'arm', size: 2, weight: 6, damage: 190, fireRate: 1.0, range: 10, accuracy: 1, projectileSpeed: 0,
+    magazine: 0, reloadTime: 0, heat: 4, energy: 6, projectile: 'melee', color: '#8ab8ff',
+    description: 'Taken from the Herald. A storm-charged blade: lighter than the Ashbrand and much faster.',
+  },
+  {
     id: 'ml_cleaver', category: 'melee', name: 'MB-2 Cleaver', maker: 'Kessler Heavy Industries', tier: 1, price: 2400,
     mount: 'arm', size: 2, weight: 6, damage: 150, fireRate: 0.9, range: 8, accuracy: 1, projectileSpeed: 0,
     magazine: 0, reloadTime: 0, heat: 4, energy: 4, projectile: 'melee', color: '#ff7a3a',

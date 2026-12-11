@@ -359,7 +359,56 @@ export const PARTS: PartDef[] = [
     description: 'ECM jammer: 40% of guided missiles fired at you lose their lock and fly off.',
     stats: { effect: 'jammer', effectValue: 0.4 },
   },
+
+  // ───────────── MIMIC SALVAGE (humanoid frames printed by the Anvil; only dropped by Mimics) ─────────────
+  {
+    id: 'head_mimic', category: 'head', name: 'MX-1 Mimic Helm', maker: 'The Anvil', tier: 4, price: 9000, rare: true, salvage: true,
+    weight: 2.5, structure: 85, energyDraw: 1.5, style: 'mimic',
+    description: 'A human-shaped helm with a T-visor. Salvaged from Mimic frames. Quick lock and steady aim.',
+    stats: { sensorRange: 430, lockTime: 0.75, accuracy: 0.84 },
+  },
+  {
+    id: 'torso_mimic', category: 'torso', name: 'MX-1 Mimic Chest', maker: 'The Anvil', tier: 4, price: 15000, rare: true, salvage: true,
+    weight: 13, structure: 560, energyDraw: 2, style: 'mimic',
+    description: 'Humanoid chest with a segmented abdomen. Salvaged from Mimic frames. Very wide twist, cool-running.',
+    stats: { twistLimit: 2.7, cooling: 13 },
+  },
+  {
+    id: 'arm_mimic', category: 'arm', name: 'MX-1 Mimic Arm', maker: 'The Anvil', tier: 4, price: 9500, rare: true, salvage: true,
+    weight: 5.5, structure: 190, energyDraw: 1, style: 'mimic',
+    description: 'A jointed arm with a working hand. Salvaged from Mimic frames. Precise, and the best arm for melee.',
+    stats: { hardpoint: 2, accuracy: 0.86, meleeBonus: 1.5 },
+  },
+  {
+    id: 'sh_mimic', category: 'shoulder', name: 'MX-1 Mimic Pauldron', maker: 'The Anvil', tier: 4, price: 5000, rare: true, salvage: true,
+    weight: 3, structure: 130, energyDraw: 0, style: 'mimic',
+    description: 'Layered knightly pauldron. Salvaged from Mimic frames. Medium hardpoint with extra structure.',
+    stats: { hardpoint: 2 },
+  },
+  {
+    id: 'legs_mimic', category: 'legs', name: 'MX-1 Mimic Legs', maker: 'The Anvil', tier: 4, price: 16000, rare: true, salvage: true,
+    weight: 12, structure: 330, energyDraw: 2, style: 'mimic',
+    description: 'Long human legs with forward knees. Salvaged from Mimic frames. Fast, agile, with a quick dash.',
+    stats: { speed: 15, capacity: 118, mobility: 'dash', jumpPower: 12, turnRate: 3.4, legStyle: 'mimic' },
+  },
+  {
+    id: 'feet_mimic', category: 'feet', name: 'MX-1 Mimic Boots', maker: 'The Anvil', tier: 4, price: 5000, rare: true, salvage: true,
+    weight: 2.5, structure: 75, energyDraw: 0, style: 'boot',
+    description: 'Armoured boots with heel spurs. Salvaged from Mimic frames. Strong grip.',
+    stats: { traction: 1.25, stability: 0.45 },
+  },
+
+  // ───────────── ACT II BOSS REWARDS ─────────────
+  {
+    id: 'pwr_cryo', category: 'power', name: 'CR-0 Cryo Heart', maker: 'Frostline Reservoir', tier: 4, price: 16000, rare: true,
+    weight: 5, structure: 0, energyDraw: 0, style: 'capacitor',
+    description: 'Torn from Hoarfrost. A supercooled cell: large capacity and the fastest recharge of any power system.',
+    stats: { energyCapacity: 165, energyRegen: 46 },
+  },
 ];
+
+/** Parts dropped by Mimic frames (humanoid enemies). */
+export const MIMIC_PARTS = PARTS.filter((p) => p.salvage).map((p) => p.id);
 
 const PART_MAP = new Map(PARTS.map((p) => [p.id, p]));
 

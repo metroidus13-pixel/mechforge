@@ -33,6 +33,8 @@ const OFFSETS: Record<string, [number, number]> = {
   ashfall: [62, 725],
   mirage: [600, 760],
   citadel: [1060, 460],
+  frostline: [1080, 1208],
+  tempest: [1062, 2000],
 };
 
 export const PLACED: Placed[] = REGIONS.map((region, index) => {
@@ -70,6 +72,20 @@ const RAW_LINKS: LinkDef[] = [
       { x: 905, z: 394, w: 8, d: 2, h: 4, kind: 'wall' },
       { x: 1000, z: 380, w: 3, d: 3, h: 10, kind: 'pillar' },
     ],
+  },
+  {
+    from: 'citadel', to: 'frostline', name: 'Deep Line',
+    rects: [{ x0: 1068, z0: 1098, x1: 1092, z1: 1190 }],
+    gate: { id: 'link:citadel', x: 1080, z: 1116, w: 24, d: 2, kind: 'link', side: [0, -1], label: 'Sealed until the Colossus falls' },
+    enemies: [{ arch: 'mimic_rifle', x: 1080, z: 1160, heading: P, leash: 25, aggro: 40 }],
+    cover: [{ x: 1074, z: 1145, w: 4, d: 4, h: 3, kind: 'crate' }],
+  },
+  {
+    from: 'frostline', to: 'tempest', name: 'Whiteout Pass',
+    rects: [{ x0: 1050, z0: 1880, x1: 1074, z1: 1985 }],
+    gate: { id: 'link:frostline', x: 1062, z: 1898, w: 24, d: 2, kind: 'link', side: [0, -1], label: 'Sealed until Hoarfrost falls' },
+    enemies: [{ arch: 'mimic_blade', x: 1062, z: 1945, heading: P, leash: 25, aggro: 40 }],
+    cover: [{ x: 1056, z: 1925, w: 4, d: 4, h: 3, kind: 'crate' }],
   },
 ];
 

@@ -37,7 +37,7 @@ export interface RegionTheme {
   glow: string;
   seams: number;
   fire: string;
-  atmosphere: 'day' | 'night' | 'mesa';
+  atmosphere: 'day' | 'night' | 'mesa' | 'snow' | 'storm' | 'deep';
 }
 
 export interface RegionDef {

@@ -20,9 +20,9 @@ export const DEFAULT_PLAYER_LOADOUT: Loadout = {
   paint: { primary: '#5d6a63', secondary: '#2a2f33', glow: '#ff8a2a' },
 };
 
-export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus' | 'boss_warden';
+export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'mimic_blade' | 'mimic_rifle' | 'mimic_templar' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus' | 'boss_warden' | 'boss_glacier' | 'boss_herald';
 
-export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink';
+export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink' | 'lance' | 'lightning';
 
 /** Extra data for unique boss frames. */
 export interface BossInfo {
@@ -318,6 +318,69 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
       repositionAfter: 0, meleeHunter: false, fov: 1.2,
     },
   },
+  mimic_blade: {
+    id: 'mimic_blade',
+    label: 'Mimic Duelist',
+    callsign: ['Echo', 'Copy', 'Likeness', 'Mirror'],
+    description: 'A humanoid frame printed by the Anvil from a pilot\'s pattern. Closes fast and fights with a blade.',
+    threat: 1.2,
+    loadout: {
+      name: 'Mimic Duelist',
+      parts: {
+        head: 'head_mimic', torso: 'torso_mimic', armL: 'arm_mimic', armR: 'arm_mimic', shoulderL: 'sh_mimic', shoulderR: 'sh_mimic',
+        legs: 'legs_mimic', feet: 'feet_mimic', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_light', utility: 'util_none',
+      },
+      weapons: { armL: 'ml_lance', armR: 'sg_thunder', shoulderL: null, shoulderR: null },
+      paint: { primary: '#d9d4c8', secondary: '#25282e', glow: '#5ad0ff' },
+    },
+    ai: {
+      preferredRange: [4, 18], aimError: 0.06, aimSettle: 0.4, reaction: 0.3, strafe: 0.6, strafeSwitch: 1.4,
+      dodgeChance: 0.5, boostUse: 0.9, retreatHealth: 0, heatLimit: 90, aggression: 1.0, flanker: true,
+      repositionAfter: 0, meleeHunter: true, fov: 1.4,
+    },
+  },
+  mimic_rifle: {
+    id: 'mimic_rifle',
+    label: 'Mimic Rifleman',
+    callsign: ['Echo', 'Copy', 'Likeness', 'Mirror'],
+    description: 'A humanoid frame that copies how pilots shoot: keeps its distance, strafes, and leads its shots.',
+    threat: 1.1,
+    loadout: {
+      name: 'Mimic Rifleman',
+      parts: {
+        head: 'head_mimic', torso: 'torso_mimic', armL: 'arm_mimic', armR: 'arm_mimic', shoulderL: 'sh_mimic', shoulderR: 'sh_mimic',
+        legs: 'legs_mimic', feet: 'feet_mimic', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_composite', utility: 'util_targeting',
+      },
+      weapons: { armL: 'er_ion', armR: 'ac_breaker', shoulderL: null, shoulderR: null },
+      paint: { primary: '#c8c3b6', secondary: '#25282e', glow: '#5ad0ff' },
+    },
+    ai: {
+      preferredRange: [35, 75], aimError: 0.05, aimSettle: 0.55, reaction: 0.35, strafe: 0.8, strafeSwitch: 1.8,
+      dodgeChance: 0.45, boostUse: 0.7, retreatHealth: 0.25, heatLimit: 85, aggression: 0.5, flanker: true,
+      repositionAfter: 7, meleeHunter: false, fov: 1.4,
+    },
+  },
+  mimic_templar: {
+    id: 'mimic_templar',
+    label: 'Mimic Templar',
+    callsign: ['Bulwark', 'Vigil', 'Aegis', 'Bastion'],
+    description: 'An armoured humanoid with a deflector: walks through fire to reach you, then cleaves.',
+    threat: 1.5,
+    loadout: {
+      name: 'Mimic Templar',
+      parts: {
+        head: 'head_mimic', torso: 'torso_mimic', armL: 'arm_mimic', armR: 'arm_mimic', shoulderL: 'sh_mimic', shoulderR: 'sh_mimic',
+        legs: 'legs_mimic', feet: 'feet_mimic', engine: 'eng_e400', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_shield',
+      },
+      weapons: { armL: 'ml_cleaver', armR: 'sg_thunder', shoulderL: 'rp_hail', shoulderR: null },
+      paint: { primary: '#b9b2a2', secondary: '#1e2024', glow: '#ffd27a' },
+    },
+    ai: {
+      preferredRange: [6, 25], aimError: 0.06, aimSettle: 0.6, reaction: 0.45, strafe: 0.25, strafeSwitch: 3,
+      dodgeChance: 0.15, boostUse: 0.5, retreatHealth: 0, heatLimit: 90, aggression: 0.9, flanker: false,
+      repositionAfter: 0, meleeHunter: true, fov: 1.3,
+    },
+  },
   boss_goliath: {
     id: 'boss_goliath',
     label: 'GOLIATH',
@@ -403,6 +466,50 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     ai: {
       preferredRange: [10, 50], aimError: 0.06, aimSettle: 0.85, reaction: 0.55, strafe: 0.3, strafeSwitch: 3,
       dodgeChance: 0.15, boostUse: 0.4, retreatHealth: 0, heatLimit: 88, aggression: 0.85, flanker: false,
+      repositionAfter: 0, meleeHunter: true, fov: 1.5,
+    },
+  },
+  boss_glacier: {
+    id: 'boss_glacier',
+    label: 'HOARFROST',
+    callsign: ['Hoarfrost'],
+    description: 'Custodian of the Frostline Reservoir. Sends ice lances racing across the floor, stomps, and shields itself.',
+    threat: 4.5,
+    boss: { title: 'Reservoir Custodian', scale: 2.1, structureMult: 3.8, abilities: ['lance', 'stomp', 'shield'], reward: 'pwr_cryo' },
+    loadout: {
+      name: 'Hoarfrost',
+      parts: {
+        head: 'head_bulwark', torso: 'torso_bastille', armL: 'arm_crusher', armR: 'arm_crusher', shoulderL: 'sh_heavy', shoulderR: 'sh_heavy',
+        legs: 'legs_pillar', feet: 'feet_anchor', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_coolant',
+      },
+      weapons: { armL: 'ac_hammer', armR: 'lz_sunspear', shoulderL: 'ha_quake', shoulderR: 'ms_hornet' },
+      paint: { primary: '#bcd0de', secondary: '#283846', glow: '#7fe8ff' },
+    },
+    ai: {
+      preferredRange: [20, 70], aimError: 0.05, aimSettle: 0.8, reaction: 0.5, strafe: 0.2, strafeSwitch: 4,
+      dodgeChance: 0, boostUse: 0.2, retreatHealth: 0, heatLimit: 92, aggression: 0.7, flanker: false,
+      repositionAfter: 0, meleeHunter: false, fov: 1.5,
+    },
+  },
+  boss_herald: {
+    id: 'boss_herald',
+    label: 'THE HERALD',
+    callsign: ['The Herald'],
+    description: 'The first Mimic the Anvil printed at full size. Blinks, calls lightning that tracks you, and duels with a storm blade.',
+    threat: 5,
+    boss: { title: 'The First Mimic', scale: 2.3, structureMult: 4.2, abilities: ['blink', 'lightning', 'stomp'], reward: 'ml_herald' },
+    loadout: {
+      name: 'The Herald',
+      parts: {
+        head: 'head_mimic', torso: 'torso_mimic', armL: 'arm_mimic', armR: 'arm_mimic', shoulderL: 'sh_mimic', shoulderR: 'sh_mimic',
+        legs: 'legs_mimic', feet: 'feet_mimic', engine: 'eng_ion', power: 'pwr_capacitor', armor: 'arm_ablative', utility: 'util_shield',
+      },
+      weapons: { armL: 'ml_herald', armR: 'er_ion', shoulderL: 'ms_hornet', shoulderR: 'rp_hail' },
+      paint: { primary: '#e6e0d2', secondary: '#1d2027', glow: '#8ab8ff' },
+    },
+    ai: {
+      preferredRange: [8, 40], aimError: 0.045, aimSettle: 0.6, reaction: 0.35, strafe: 0.6, strafeSwitch: 2,
+      dodgeChance: 0.35, boostUse: 0.7, retreatHealth: 0, heatLimit: 90, aggression: 0.85, flanker: true,
       repositionAfter: 0, meleeHunter: true, fov: 1.5,
     },
   },

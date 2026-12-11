@@ -45,6 +45,8 @@ export interface ExpeditionHooks {
   cleared: string[];
   /** A boss fell: pay the region bounty and its rare part. Returns a line for the HUD. */
   bossDefeated(region: string): string;
+  /** Mimic salvage picked up: grant a humanoid part not yet owned. Returns its name, or null when every one is owned. */
+  salvage?(): string | null;
 }
 
 export interface ExpeditionHost {
@@ -156,6 +158,8 @@ export class ExpeditionDirector {
   private pending: { t: number; play: () => void } | null = null;
   private wren: { model: MechModel; label: THREE.Sprite; x: number; z: number } | null = null;
   private logPickups: { id: string; x: number; z: number; obj: THREE.Object3D | null }[] = [];
+  /** Salvage crates dropped by Mimics (humanoid parts). Lost when you rest or leave. */
+  private salvage: { x: number; z: number; region: string; obj: THREE.Object3D; t: number }[] = [];
   private logGroup = new THREE.Group();
   private lowWarned = false;
 
@@ -497,6 +501,15 @@ export class ExpeditionDirector {
     this.scrap += gain;
     this.host.message(`+${gain} scrap`, 'good');
     // kills sometimes leave materials
+    if (e && e.def.arch.startsWith('mimic_') && this.hooks.salvage) {
+      // Mimics carry humanoid parts: the first one always drops, then 45% (elites always)
+      const first = !this.seen('salvage:first');
+      if (first || e.def.elite || Math.random() < 0.45 + scav * 0.5) {
+        if (first) this.state.seen.push('salvage:first');
+        this.dropSalvage(m.position.x, m.position.z, e.region);
+        this.say('firstMimic');
+      }
+    }
     if (e && Math.random() < (e.def.elite ? 1 : 0.4 + scav)) {
       const mat = (Object.keys(MATERIALS) as MaterialId[]).find((k) => MATERIALS[k].region === e.region) ?? 'alloy';
       const n = e.def.elite ? 2 : 1;
@@ -516,6 +529,25 @@ export class ExpeditionDirector {
     const m = this.host.spawn(B.arch, new THREE.Vector3(B.x + p.ox, 0, B.z + p.oz), B.heading, { ...B, level: lvl });
     this.host.setBossEngaged(m, false);
     this.bosses.push({ region: p, mech: m, engaged: false });
+  }
+
+  private dropSalvage(x: number, z: number, region: string): void {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.1, 1.1), new THREE.MeshStandardMaterial({ color: '#d9d4c8', roughness: 0.5, metalness: 0.4 }));
+    crate.position.y = 0.75;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.16, 1.15), new THREE.MeshStandardMaterial({ color: '#111', emissive: '#5ad0ff', emissiveIntensity: 3 }));
+    band.position.y = 0.75;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.8, 10, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#5ad0ff', transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    beam.position.y = 5;
+    g.add(crate, band, beam);
+    this.host.scene.add(g);
+    this.salvage.push({ x, z, region, obj: g, t: 0 });
+  }
+
+  private clearSalvage(): void {
+    for (const c of this.salvage) c.obj.removeFromParent();
+    this.salvage = [];
   }
 
   private addMaterial(mat: MaterialId, n: number): void {
@@ -570,6 +602,8 @@ export class ExpeditionDirector {
     this.buffs.clear();
     this.host.respawnPlayer(this.beaconSpot(b), b.heading);
     this.spawnAll();
+    this.clearSalvage();
+    if (this.cleared.length > 0) this.say('cores');
     this.state.taken = [];
     this.buildPickups();
     this.placeWren();
@@ -683,6 +717,29 @@ export class ExpeditionDirector {
     if (this.pending) { this.pending.t -= dt; if (this.pending.t <= 0) { const f = this.pending.play; this.pending = null; f(); return; } }
     if (!this.lowWarned && p.structure < p.stats.structure * 0.3) { this.lowWarned = true; this.say('lowHealth'); }
     if (p.structure > p.stats.structure * 0.6) this.lowWarned = false;
+    for (let i = this.salvage.length - 1; i >= 0; i--) {
+      const c = this.salvage[i];
+      c.t += dt;
+      c.obj.children[0].rotation.y += dt;
+      c.obj.children[0].position.y = 0.75 + Math.sin(c.t * 2) * 0.12;
+      if (Math.hypot(pos.x - c.x, pos.z - c.z) > 3.5) continue;
+      c.obj.removeFromParent();
+      this.salvage.splice(i, 1);
+      audio.play('reloadDone', pos, 1);
+      const name = this.hooks.salvage?.() ?? null;
+      if (name) {
+        this.host.message(`Mimic salvage: ${name} added to your garage`, 'good');
+        this.showBanner('PART SALVAGED');
+        this.say('firstSalvage');
+      } else {
+        // every humanoid part is already yours: strip it for scrap and material instead
+        const bonus = 700;
+        this.scrap += bonus;
+        this.host.message(`Salvage stripped: +${bonus} scrap`, 'good');
+        const mat = (Object.keys(MATERIALS) as MaterialId[]).find((k) => MATERIALS[k].region === c.region) ?? 'alloy';
+        this.addMaterial(mat, 2);
+      }
+    }
     for (const l of this.logPickups) {
       if (!l.obj || Math.hypot(pos.x - l.x, pos.z - l.z) > 4) continue;
       l.obj.removeFromParent();

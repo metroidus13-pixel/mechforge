@@ -18,6 +18,7 @@ import type { ArenaId } from './data/missions';
 import type { Loadout } from './mech/types';
 import { boardStage, settleBattle, settleBoss, type Settlement } from './game/economy';
 import { getRegion } from './expedition/regions';
+import { MIMIC_PARTS, getPart } from './data/parts';
 import { EXPEDITION } from './data/missions';
 import { EMPTY_EXPEDITION } from './expedition/Director';
 import { ExpeditionScreen } from './ui/ExpeditionScreen';
@@ -97,6 +98,14 @@ export default function App() {
             const line = settleBoss(profileRef.current, id, region).line;
             setProfile((p) => { const n = settleBoss(p, id, region).profile; profileRef.current = n; return n; });
             return line;
+          },
+          salvage: () => {
+            const left = MIMIC_PARTS.filter((id) => !profileRef.current.owned.includes(id));
+            if (!left.length) return null;
+            const id = left[Math.floor(Math.random() * left.length)];
+            setProfile((p) => { const n = { ...p, owned: p.owned.includes(id) ? p.owned : [...p.owned, id] }; profileRef.current = n; return n; });
+            profileRef.current = { ...profileRef.current, owned: [...profileRef.current.owned, id] };
+            return getPart(id).name;
           },
         } : undefined}
         onMenu={() => setScreen({ id: 'menu' })}

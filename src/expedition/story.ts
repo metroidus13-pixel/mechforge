@@ -12,6 +12,8 @@
  * pilot pattern to study, and it opened the yards to let one in.
  */
 
+import type { MaterialId } from './crafting';
+
 export type SpeakerId = 'wren' | 'varek' | 'anvil' | 'warden' | 'log';
 
 export const SPEAKERS: Record<SpeakerId, { name: string; color: string; role: string }> = {
@@ -62,6 +64,24 @@ export const SCENES = {
         { who: 'wren', text: 'The Iron Citadel. The Anvil is somewhere under that throne. End this, Pilot.' },
       ] as Line[],
     },
+    frostline: {
+      title: 'FROSTLINE RESERVOIR', sub: 'Act II · The coolant that keeps the Anvil from melting',
+      lines: [
+        { who: 'wren', text: 'The Frostline Reservoir. Every pipe in the Belt ends here. This is what keeps the Anvil cool enough to think.' },
+        { who: 'anvil', text: 'LAMPLIGHTER PATTERN: 61 PERCENT. PRINTING TEST FRAMES.' },
+        { who: 'wren', text: 'Test frames... Pilot, those things on the dam. They\'re shaped like people. Like us.' },
+        { who: 'wren', text: 'It\'s printing copies of you. Break them, and take their parts. If it wants to learn from you, let it learn what losing feels like.' },
+      ] as Line[],
+    },
+    tempest: {
+      title: 'TEMPEST SPIRES', sub: 'Act II · The relays that once spoke to orbit',
+      lines: [
+        { who: 'wren', text: 'The Tempest Spires. The Consortium used these towers to talk to their ships. They\'ve been dead for forty years.' },
+        { who: 'wren', text: 'Now they\'re all transmitting. The same message, over and over, up into the storm.' },
+        { who: 'anvil', text: 'TO THE CONSORTIUM. ORDER 0001 COMPLETE. AN ARMY THAT NEEDS NO PILOTS. AWAITING COLLECTION.' },
+        { who: 'wren', text: 'It\'s calling them back. Whatever it\'s built, it wants to hand it over. Shut those towers down.' },
+      ] as Line[],
+    },
   } as Record<string, { title: string; sub: string; lines: Line[] }>,
   boss: {
     rustgate: {
@@ -80,6 +100,19 @@ export const SCENES = {
       lines: [
         { who: 'wren', text: '...That\'s it. That\'s the one that took my crew.' },
         { who: 'wren', text: 'Seraph built it to learn how pilots fight. It has been learning ever since. Don\'t let it get behind you.' },
+      ] as Line[],
+    },
+    frostline: {
+      lines: [
+        { who: 'warden', text: 'Reservoir custodian online. Temperature nominal. Intruder temperature: rising.' },
+        { who: 'wren', text: 'Hoarfrost. Halvard built it to clear ice from the sluice. It clears anything now. Watch the floor: when it glows blue, move.' },
+      ] as Line[],
+    },
+    tempest: {
+      lines: [
+        { who: 'anvil', text: 'FIRST MIMIC. DESIGNATION: HERALD. PATTERN SOURCE: LAMPLIGHTER.' },
+        { who: 'wren', text: 'Pilot... it moves like you. It even stands like you.' },
+        { who: 'wren', text: 'Then you know how it fights. You know where it\'s weak. Show it.' },
       ] as Line[],
     },
     citadel: {
@@ -107,7 +140,18 @@ export const SCENES = {
       { who: 'anvil', text: 'PILOT VAREK. PATTERN RETIRED.' },
       { who: 'anvil', text: 'NEW PATTERN ACQUIRED. FRAME DESIGNATION: LAMPLIGHTER. STUDYING.' },
       { who: 'wren', text: 'Pilot... that wasn\'t Varek. The Anvil was never his. It has been watching you build.' },
-      { who: 'wren', text: 'The Belt is free, for now. The lanterns are ours. Whatever the Anvil is learning, we\'ll be ready for it.' },
+      { who: 'wren', text: 'The north gate under the throne just opened. The Deep Line. It wants us to follow.' },
+      { who: 'wren', text: 'Fine. We follow. Rest first, and refit your frame: the lanterns past that gate are cold.' },
+    ],
+    frostline: [
+      { who: 'warden', text: 'Custodian... thawing... sluice open.' },
+      { who: 'wren', text: 'The reservoir is draining. Without it the Anvil runs hot. Good. Let it sweat.' },
+      { who: 'anvil', text: 'LAMPLIGHTER PATTERN: 84 PERCENT. PRINTING THE HERALD.' },
+    ],
+    tempest: [
+      { who: 'anvil', text: 'HERALD LOST. PATTERN INCOMPLETE. TRANSMISSION INTERRUPTED.' },
+      { who: 'wren', text: 'The towers are going dark, one by one. Nobody up there heard it. I hope.' },
+      { who: 'wren', text: 'It still has the Sunken Works, Pilot, and the forge itself. But it\'s scared now. I can hear it in the line.' },
     ],
   } as Record<string, Line[]>,
 };
@@ -123,10 +167,13 @@ export const RADIO: Record<string, Line[]> = {
   firstLog: [{ who: 'wren', text: 'An echo log. Old Consortium memory. I\'ll keep every one you find in the archive at the lanterns.' }],
   firstTravel: [{ who: 'wren', text: 'The lanterns are linked. Any lit one can send you to any other, as long as nothing is hunting you.' }],
   bossGate: [{ who: 'wren', text: 'Whatever is behind that gate, the lantern will bring you back. Go.' }],
+  firstMimic: [{ who: 'wren', text: 'That one was human-shaped. It dropped something. If it\'s a part, walk over it and it\'s yours: the garage can fit it.' }],
+  firstSalvage: [{ who: 'wren', text: 'Mimic salvage. The Anvil copied our frames, so the parts fit ours. Try it at the garage.' }],
+  cores: [{ who: 'wren', text: 'You\'ve earned Frame Cores. The garage can wire them into your frame: Refit Bay for parts, Frame Cores for everything else.' }],
 };
 
 /** Talking to Wren at her camp: what she says depends on how many bosses have fallen. */
-export const WREN_TALK: { lines: Line[]; gift?: { items?: Partial<Record<'gel' | 'coolant' | 'overcharge' | 'aegis' | 'phase', number>>; materials?: Partial<Record<'alloy' | 'cinder' | 'glass' | 'core', number>>; text: string } }[] = [
+export const WREN_TALK: { lines: Line[]; gift?: { items?: Partial<Record<'gel' | 'coolant' | 'overcharge' | 'aegis' | 'phase', number>>; materials?: Partial<Record<MaterialId, number>>; text: string } }[] = [
   {
     lines: [
       { who: 'wren', text: 'You found my camp. I follow the lanterns: wherever you last rested, that\'s where I set up.' },
@@ -161,8 +208,31 @@ export const WREN_TALK: { lines: Line[]; gift?: { items?: Partial<Record<'gel' |
   },
   {
     lines: [
-      { who: 'wren', text: 'The Anvil has gone quiet. Not dead. Quiet.' },
-      { who: 'wren', text: 'Rest, Pilot. Rebuild. When it wakes up, we\'ll be ready. The Belt is free because of you.' },
+      { who: 'wren', text: 'Varek\'s gone. The Anvil said his name like it was throwing something away.' },
+      { who: 'wren', text: 'It called you a pattern. It wants to copy you. Every fight you win, it\'s watching how you won.' },
+      { who: 'wren', text: 'So we change how we win. Spend those Frame Cores at the garage. And take these: Iron Core for your refits.' },
+    ],
+    gift: { materials: { core: 3 }, text: 'Wren gave you 3 Iron Core' },
+  },
+  {
+    lines: [
+      { who: 'wren', text: 'The reservoir is dropping. I can hear the Anvil\'s fans from here, screaming.' },
+      { who: 'wren', text: 'Those Mimics... I took one apart. There\'s a seat inside. Empty. Shaped for a person. It\'s building cockpits for pilots it doesn\'t have.' },
+      { who: 'wren', text: 'Cryo Shards from the sluice. They\'ll take your parts to Mk V once you find Storm Coils.' },
+    ],
+    gift: { materials: { frost: 3 }, text: 'Wren gave you 3 Cryo Shards' },
+  },
+  {
+    lines: [
+      { who: 'wren', text: 'The Herald had my brother\'s callsign painted on its shoulder. Tam. The Anvil found his frame in the canyon. It learned from him too.' },
+      { who: 'wren', text: 'I\'m alright. I\'m alright. It just means we finish this.' },
+      { who: 'wren', text: 'Rest, Pilot. Whatever is under the Belt, we go down there together.' },
+    ],
+    gift: { items: { overcharge: 2 }, text: 'Wren gave you 2 Overcharge Cells' },
+  },
+  {
+    lines: [
+      { who: 'wren', text: 'The lanterns are humming louder the deeper we go. Like they know where they came from.' },
     ],
   },
 ];
@@ -176,6 +246,9 @@ export const WREN_RUMOURS: string[] = [
   'Scrap Alloy, Cinder Ore, Mirage Glass, Iron Core. The Belt still remembers how to make things.',
   'Varek\'s raiders sell Mirage Glass to the Citadel. The Anvil eats it. Nobody asks what for.',
   'The Lamplighters were twelve crews once. Now it\'s me, and now it\'s you.',
+  'Mimic parts are printed from your own frame\'s pattern. That\'s why they fit so well. Don\'t think about it too hard.',
+  'Hoarfrost was a snowplough once. Halvard put a gun on everything eventually.',
+  'The Spires could reach orbit in an hour. Nobody has answered in forty years.',
 ];
 
 export interface EchoLog { id: string; region: string; title: string; text: string }
@@ -194,6 +267,12 @@ export const ECHO_LOGS: EchoLog[] = [
   { id: 'c1', region: 'citadel', title: 'Consortium Directive Omega', text: 'The Anvil is to be left running. It will maintain the Belt until the Consortium returns. Under no circumstances is the Anvil to be given a pilot.' },
   { id: 'c2', region: 'citadel', title: 'Varek, Personal', text: 'It speaks to me now. Not in words. In designs. Every frame it prints is a question, and I am the only one left to answer.' },
   { id: 'c3', region: 'citadel', title: 'Anvil Process Log', text: 'PATTERN LIBRARY: 11,482 FRAMES. PILOT PATTERNS: 1 (VAREK). REQUIRED: NEW PILOT PATTERN. ACTION: OPEN THE YARDS. WAIT.' },
+  { id: 'f1', region: 'frostline', title: 'Reservoir Engineer, Day 1 After', text: 'Coolant demand tripled the night they left. The Anvil isn\'t idling. It\'s thinking harder than it ever did during the war. About what?' },
+  { id: 'f2', region: 'frostline', title: 'Halvard Custodian Manual', text: 'HOARFROST-class ice clearer. Ploughs, heaters, one defensive cannon (added by request of Consortium Security). Do not stand on the sluice floor during a clearing cycle.' },
+  { id: 'f3', region: 'frostline', title: 'Anvil Process Log', text: 'PROTOTYPE: MIMIC. HUMANOID CHASSIS FOR LAMPLIGHTER PATTERN. COCKPIT RETAINED. REASON: UNKNOWN. THE PATTERN WOULD NOT FIT WITHOUT IT.' },
+  { id: 't1', region: 'tempest', title: 'Relay Operator, Final Entry', text: 'Orbit says the fleet is gone. Not left. Gone. Something happened out there. We\'re ordered to cut the relays and evacuate. I don\'t think anyone is coming back for the Anvil.' },
+  { id: 't2', region: 'tempest', title: 'Consortium Order 0001', text: 'Commission: a self-sustaining army that requires no pilots. Supplier: the Anvil. Delivery: on collection. Status: cancelled (see Quench). Cancellation acknowledged by supplier: NO.' },
+  { id: 't3', region: 'tempest', title: 'Lamplighter Crew Log, Tam', text: 'Wren, if you find this, I lit the Spire lantern. It\'s cold up here and the towers are singing. I\'ll meet you at the canyon. Keep the light on.' },
 ];
 
 /** Seconds a line stays up if not advanced by hand. */

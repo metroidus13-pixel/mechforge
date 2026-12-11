@@ -10,7 +10,10 @@ import { DIFFICULTY } from '../data/difficulty';
  * Every attack is telegraphed on the ground first, so the player can see it coming and dodge.
  */
 
-interface Strike { pos: THREE.Vector3; t: number; ring: THREE.Mesh; fill: THREE.Mesh; radius: number; damage: number }
+type StrikeKind = 'fire' | 'ice' | 'bolt';
+interface Strike { pos: THREE.Vector3; t: number; ring: THREE.Mesh; fill: THREE.Mesh; radius: number; damage: number; kind: StrikeKind; tele: number }
+/** Short-lived impact visuals: ice spikes, lightning columns. */
+interface Fx { obj: THREE.Object3D; t: number; life: number; grow?: boolean }
 
 const BARRAGE_TELEGRAPH = 2.2;
 const STOMP_WINDUP = 1.0;
@@ -21,7 +24,10 @@ export type BossAnnounce = (text: string) => void;
 export class BossController {
   /** Expedition bosses sleep until the pilot steps into their arena. */
   engaged = true;
-  private cd: Record<BossAbility, number> = { barrage: 7, stomp: 4, shield: 0, blink: 6 };
+  private cd: Record<BossAbility, number> = { barrage: 7, stomp: 4, shield: 0, blink: 6, lance: 5, lightning: 6 };
+  private fx: Fx[] = [];
+  private boltsLeft = 0;
+  private boltT = 0;
   private strikes: Strike[] = [];
   private stompT = -1;
   private stompRing: THREE.Mesh | null = null;
@@ -33,6 +39,14 @@ export class BossController {
   private ringMat = new THREE.MeshBasicMaterial({ color: '#ff3a1a', transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
   private fillMat = new THREE.MeshBasicMaterial({ color: '#ff3a1a', transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
   private stompMat = new THREE.MeshBasicMaterial({ color: '#ffb02a', transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide });
+  private iceRingMat = new THREE.MeshBasicMaterial({ color: '#7fe8ff', transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+  private iceFillMat = new THREE.MeshBasicMaterial({ color: '#7fe8ff', transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+  private boltRingMat = new THREE.MeshBasicMaterial({ color: '#a8c4ff', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+  private boltFillMat = new THREE.MeshBasicMaterial({ color: '#a8c4ff', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+  private spikeGeo = new THREE.ConeGeometry(0.7, 1, 5);
+  private spikeMat = new THREE.MeshStandardMaterial({ color: '#cfefff', emissive: '#5ad0ff', emissiveIntensity: 0.8, roughness: 0.15, metalness: 0.1, flatShading: true, transparent: true });
+  private boltGeo = new THREE.CylinderGeometry(0.5, 0.9, 1, 8, 1, true);
+  private boltMat = new THREE.MeshBasicMaterial({ color: '#dfe8ff', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
   constructor(readonly mech: Mech, readonly info: BossInfo, private scene: THREE.Scene, private announce: BossAnnounce) {
     const r = mech.model.radius * 1.9;
@@ -57,6 +71,7 @@ export class BossController {
     const m = this.mech;
     for (const k of Object.keys(this.cd) as BossAbility[]) this.cd[k] -= dt;
     this.updateStrikes(dt, ctx);
+    this.updateFx(dt);
     this.updateStomp(dt, ctx);
     this.updateShield(dt);
     if (!m.alive || !target || !target.alive) return;
@@ -103,6 +118,40 @@ export class BossController {
       audio.play('lock', target.center, 1.2);
     }
 
+    // ice lances: lines of frost spikes racing out from the boss toward the target (fan of three when hurt)
+    if (this.has('lance') && this.cd.lance <= 0 && visible && dist < 130) {
+      this.cd.lance = hf < 0.5 ? 6.5 : 9;
+      const base = Math.atan2(target.position.x - m.position.x, target.position.z - m.position.z);
+      const fan = hf < 0.5 ? [-0.32, 0, 0.32] : [0];
+      for (const off of fan) {
+        const a = base + off;
+        for (let i = 0; i < 11; i++) {
+          const d = 7 + i * 6.5;
+          const p = m.position.clone().add(new THREE.Vector3(Math.sin(a) * d, 0, Math.cos(a) * d));
+          this.addStrike(p, 4, 120, 1.1 + i * 0.1, 'ice');
+        }
+      }
+      this.announce('Ice lances racing across the floor: step out of the line!');
+      audio.play('lock', m.center, 1.2);
+    }
+
+    // lightning: bolts that keep landing where the target is standing, a beat behind
+    if (this.has('lightning') && this.cd.lightning <= 0 && (visible || dist < 40) && dist < 220 && this.boltsLeft <= 0) {
+      this.cd.lightning = hf < 0.5 ? 8 : 11;
+      this.boltsLeft = hf < 0.5 ? 6 : 4;
+      this.boltT = 0;
+      this.announce('Lightning is tracking you: keep moving!');
+    }
+    if (this.boltsLeft > 0) {
+      this.boltT -= dt;
+      if (this.boltT <= 0) {
+        this.boltT = 0.75;
+        this.boltsLeft--;
+        const lead = target.velocity.clone().setY(0).multiplyScalar(0.35);
+        this.addStrike(target.position.clone().add(lead).setY(0), 5, 130, 1.0, 'bolt');
+      }
+    }
+
     // blink: short-range teleport dash to a flank
     if (this.has('blink') && this.cd.blink <= 0 && visible) {
       this.cd.blink = 8 + Math.random() * 4;
@@ -114,17 +163,17 @@ export class BossController {
     }
   }
 
-  private addStrike(pos: THREE.Vector3, radius: number, damage: number, delay: number): void {
-    const ring = new THREE.Mesh(this.ringGeo, this.ringMat);
+  private addStrike(pos: THREE.Vector3, radius: number, damage: number, delay: number, kind: StrikeKind = 'fire'): void {
+    const ring = new THREE.Mesh(this.ringGeo, kind === 'ice' ? this.iceRingMat : kind === 'bolt' ? this.boltRingMat : this.ringMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.copy(pos).setY(0.08);
     ring.scale.setScalar(radius);
-    const fill = new THREE.Mesh(this.discGeo, this.fillMat);
+    const fill = new THREE.Mesh(this.discGeo, kind === 'ice' ? this.iceFillMat : kind === 'bolt' ? this.boltFillMat : this.fillMat);
     fill.rotation.x = -Math.PI / 2;
     fill.position.copy(pos).setY(0.06);
     fill.scale.setScalar(0.01);
     this.scene.add(ring, fill);
-    this.strikes.push({ pos, t: delay, ring, fill, radius, damage });
+    this.strikes.push({ pos, t: delay, ring, fill, radius, damage, kind, tele: kind === 'fire' ? BARRAGE_TELEGRAPH : delay });
   }
 
   private updateStrikes(dt: number, ctx: CombatContext): void {
@@ -132,17 +181,65 @@ export class BossController {
       const s = this.strikes[i];
       s.t -= dt;
       // the inner disc grows to fill the ring as the impact nears
-      const k = THREE.MathUtils.clamp(1 - s.t / BARRAGE_TELEGRAPH, 0.01, 1);
+      const k = THREE.MathUtils.clamp(1 - s.t / s.tele, 0.01, 1);
       s.fill.scale.setScalar(s.radius * k);
       if (s.t > 0) continue;
       const p = s.pos.clone().setY(1);
-      ctx.effects.explosion(p, s.radius * 0.7);
-      ctx.effects.decal(s.pos, s.radius * 0.6);
-      audio.play('explosionLarge', p, 1.1);
-      this.blast(ctx, s.pos, s.radius, s.damage, 6);
+      if (s.kind === 'ice') {
+        // a cluster of frost spikes bursts out of the floor and melts away
+        const g = new THREE.Group();
+        g.position.copy(s.pos).setY(0);
+        for (let i = 0; i < 5; i++) {
+          const sp = new THREE.Mesh(this.spikeGeo, this.spikeMat);
+          const a = Math.random() * Math.PI * 2, r = i === 0 ? 0 : 1 + Math.random() * s.radius * 0.6;
+          const h = (i === 0 ? 5 : 2.5 + Math.random() * 2.5);
+          sp.scale.set(1 + Math.random() * 0.5, h, 1 + Math.random() * 0.5);
+          sp.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r);
+          sp.rotation.set((Math.random() - 0.5) * 0.5, Math.random() * 3, (Math.random() - 0.5) * 0.5);
+          g.add(sp);
+        }
+        this.scene.add(g);
+        this.fx.push({ obj: g, t: 0, life: 1.6, grow: true });
+        ctx.effects.dust(p, 3, 4);
+        audio.play('reloadDone', p, 0.9);
+        this.blast(ctx, s.pos, s.radius, s.damage, 3);
+      } else if (s.kind === 'bolt') {
+        const b = new THREE.Mesh(this.boltGeo, this.boltMat);
+        b.scale.set(1, 120, 1);
+        b.position.copy(s.pos).setY(60);
+        this.scene.add(b);
+        this.fx.push({ obj: b, t: 0, life: 0.3 });
+        ctx.effects.explosion(p, s.radius * 0.5);
+        ctx.effects.decal(s.pos, s.radius * 0.5);
+        ctx.effects.addShake(0.4, s.pos);
+        audio.play('artillery', p, 1.0);
+        this.blast(ctx, s.pos, s.radius, s.damage, 4);
+      } else {
+        ctx.effects.explosion(p, s.radius * 0.7);
+        ctx.effects.decal(s.pos, s.radius * 0.6);
+        audio.play('explosionLarge', p, 1.1);
+        this.blast(ctx, s.pos, s.radius, s.damage, 6);
+      }
       s.ring.removeFromParent();
       s.fill.removeFromParent();
       this.strikes.splice(i, 1);
+    }
+  }
+
+  private updateFx(dt: number): void {
+    for (let i = this.fx.length - 1; i >= 0; i--) {
+      const f = this.fx[i];
+      f.t += dt;
+      const k = f.t / f.life;
+      if (f.grow) {
+        // spikes shoot up fast, hold, then sink back into the floor
+        const up = Math.min(1, f.t / 0.12);
+        f.obj.scale.set(1, k > 0.7 ? Math.max(0.01, (1 - k) / 0.3) : up, 1);
+      } else {
+        f.obj.visible = Math.sin(f.t * 60) > -0.5;
+        ((f.obj as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
+      }
+      if (k >= 1) { f.obj.removeFromParent(); this.fx.splice(i, 1); }
     }
   }
 
@@ -203,6 +300,8 @@ export class BossController {
 
   dispose(): void {
     for (const s of this.strikes) { s.ring.removeFromParent(); s.fill.removeFromParent(); }
+    for (const f of this.fx) f.obj.removeFromParent();
+    for (const d of [this.iceRingMat, this.iceFillMat, this.boltRingMat, this.boltFillMat, this.spikeGeo, this.spikeMat, this.boltGeo, this.boltMat]) d.dispose();
     this.stompRing?.removeFromParent();
     this.shieldMesh.removeFromParent();
     this.shieldMesh.geometry.dispose();
