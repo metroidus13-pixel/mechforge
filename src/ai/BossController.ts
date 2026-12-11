@@ -24,7 +24,12 @@ export type BossAnnounce = (text: string) => void;
 export class BossController {
   /** Expedition bosses sleep until the pilot steps into their arena. */
   engaged = true;
-  private cd: Record<BossAbility, number> = { barrage: 7, stomp: 4, shield: 0, blink: 6, lance: 5, lightning: 6 };
+  private cd: Record<BossAbility, number> = { barrage: 7, stomp: 4, shield: 0, blink: 6, lance: 5, lightning: 6, vortex: 6 };
+  private abilities: Set<BossAbility>;
+  private phase = 0;
+  private vortexT = -1;
+  private vortexRing: THREE.Mesh | null = null;
+  private vortexR = 0;
   private fx: Fx[] = [];
   private boltsLeft = 0;
   private boltT = 0;
@@ -48,7 +53,10 @@ export class BossController {
   private boltGeo = new THREE.CylinderGeometry(0.5, 0.9, 1, 8, 1, true);
   private boltMat = new THREE.MeshBasicMaterial({ color: '#dfe8ff', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
+  private vortexMat = new THREE.MeshBasicMaterial({ color: '#4fe0c0', transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+
   constructor(readonly mech: Mech, readonly info: BossInfo, private scene: THREE.Scene, private announce: BossAnnounce) {
+    this.abilities = new Set(info.abilities);
     const r = mech.model.radius * 1.9;
     this.shieldMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1, 32, 20),
@@ -64,7 +72,7 @@ export class BossController {
   }
 
   private has(a: BossAbility): boolean {
-    return this.info.abilities.includes(a);
+    return this.abilities.has(a);
   }
 
   update(dt: number, ctx: CombatContext, target: Mech | null, visible: boolean): void {
@@ -74,10 +82,34 @@ export class BossController {
     this.updateFx(dt);
     this.updateStomp(dt, ctx);
     this.updateShield(dt);
+    this.updateVortex(dt, ctx);
     if (!m.alive || !target || !target.alive) return;
 
     const dist = m.position.distanceTo(target.position);
     const hf = m.healthFraction;
+
+    // phases: new attacks come online as the frame breaks
+    const ph = this.info.phases?.[this.phase];
+    if (ph && hf < ph.at) {
+      this.phase++;
+      for (const a of ph.add) { this.abilities.add(a); this.cd[a] = 2 + Math.random() * 2; }
+      this.announce(ph.line);
+      ctx.effects.explosion(m.center.clone(), 3);
+      ctx.effects.addShake(0.8, m.position);
+      audio.play('overheat', m.center, 1.5);
+    }
+
+    // vortex: a ring drags everything toward the boss, then the centre bursts
+    if (this.has('vortex') && this.cd.vortex <= 0 && this.vortexT < 0 && dist < 48) {
+      this.cd.vortex = hf < 0.5 ? 11 : 15;
+      this.vortexT = 2.6;
+      this.vortexR = 32 * (this.info.scale / 2.3);
+      this.vortexRing = new THREE.Mesh(this.ringGeo, this.vortexMat);
+      this.vortexRing.rotation.x = -Math.PI / 2;
+      this.scene.add(this.vortexRing);
+      this.announce('Vortex! Boost away from the centre before it bursts!');
+      audio.play('lock', m.center, 1.3);
+    }
 
     // energy shield at 60% and 30% structure
     if (this.has('shield') && this.shieldT <= 0) {
@@ -243,6 +275,34 @@ export class BossController {
     }
   }
 
+  private updateVortex(dt: number, ctx: CombatContext): void {
+    if (this.vortexT < 0 || !this.vortexRing) return;
+    const m = this.mech;
+    this.vortexT -= dt;
+    const k = 1 - Math.max(0, this.vortexT) / 2.6;
+    this.vortexRing.position.copy(m.position).setY(0.12);
+    this.vortexRing.scale.setScalar(this.vortexR * (1 - k * 0.8));
+    this.vortexRing.rotation.z += dt * 3;
+    // the pull: everything inside the ring slides toward the boss
+    for (const o of ctx.mechs) {
+      if (!o.alive || o.team === m.team) continue;
+      const dx = m.position.x - o.position.x, dz = m.position.z - o.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d > this.vortexR || d < 4) continue;
+      o.push(new THREE.Vector3(dx / d, 0, dz / d), 34 * dt);
+    }
+    if (this.vortexT > 0) return;
+    this.vortexT = -1;
+    this.vortexRing.removeFromParent();
+    this.vortexRing = null;
+    if (!m.alive) return;
+    const R = 12 * (this.info.scale / 2.3);
+    ctx.effects.explosion(m.position.clone().setY(1), 5);
+    ctx.effects.addShake(1.4, m.position);
+    audio.play('explosionLarge', m.position, 1.5);
+    this.blast(ctx, m.position, R, 260, 24);
+  }
+
   private updateStomp(dt: number, ctx: CombatContext): void {
     if (this.stompT < 0 || !this.stompRing) return;
     const m = this.mech;
@@ -301,6 +361,8 @@ export class BossController {
   dispose(): void {
     for (const s of this.strikes) { s.ring.removeFromParent(); s.fill.removeFromParent(); }
     for (const f of this.fx) f.obj.removeFromParent();
+    this.vortexRing?.removeFromParent();
+    this.vortexMat.dispose();
     for (const d of [this.iceRingMat, this.iceFillMat, this.boltRingMat, this.boltFillMat, this.spikeGeo, this.spikeMat, this.boltGeo, this.boltMat]) d.dispose();
     this.stompRing?.removeFromParent();
     this.shieldMesh.removeFromParent();

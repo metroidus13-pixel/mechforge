@@ -563,6 +563,188 @@ const TEMPEST: RegionDef = {
   ],
 };
 
+// ───────────────────────── VII · The Sunken Works (Act III) ─────────────────────────
+const SUNKEN: RegionDef = {
+  id: 'sunken',
+  name: 'The Sunken Works',
+  tagline: 'Flooded foundry halls under the Belt, lit by pressure pearls.',
+  difficulty: 9,
+  reward: 28000,
+  bossScrap: 8500,
+  theme: {
+    sky: ['#04100f', '#0f3a36', '#030807'], sunColor: '#7fffe0', sunIntensity: 1.3, sunDir: [0.2, 0.7, 0.3],
+    envIntensity: 0.22, background: '#06171a', fog: ['#0b2a2a', 40, 240], hemi: ['#5ad8c8', '#04100f', 0.8],
+    ground: { base: '#2c3a38', dark: '8,16,16', light: '80,110,105', crack: 'rgba(0,0,0,0.5)', plates: true },
+    rock: { base: '#24302e', joint: '8,14,14', fleck: '70,150,135', style: 'panels' },
+    cover: '#36443f', crate: '#203230', glow: '#4fe0c0', seams: 60, fire: '#4fe0c0', atmosphere: 'deep',
+  },
+  rects: [
+    { x0: -25, z0: -25, x1: 25, z1: 140 },
+    { x0: -25, z0: 100, x1: 260, z1: 140 },
+    { x0: 220, z0: 100, x1: 260, z1: 380 },
+    { x0: 100, z0: 140, x1: 124, z1: 340 }, // drain channel (shortcut)
+    { x0: 60, z0: 340, x1: 260, z1: 380 },
+    { x0: 60, z0: 380, x1: 105, z1: 530 },
+    { x0: 70, z0: 525, x1: 95, z1: 550 },
+  ],
+  arena: { x: 82, z: 600, r: 52, name: 'The Drowned Foundry' },
+  zones: [
+    { name: 'Turbine Hall', rect: { x0: -25, z0: 100, x1: 260, z1: 140 } },
+    { name: 'Flooded Intake', rect: { x0: -25, z0: -25, x1: 25, z1: 100 } },
+    { name: 'Pressure Shaft', rect: { x0: 220, z0: 140, x1: 260, z1: 340 } },
+    { name: 'Pearl Beds', rect: { x0: 60, z0: 340, x1: 260, z1: 380 } },
+    { name: 'Sluice Stair', rect: { x0: 60, z0: 380, x1: 105, z1: 550 } },
+    { name: 'Drain Channel', rect: { x0: 100, z0: 140, x1: 124, z1: 340 } },
+  ],
+  start: { x: 0, z: -8, heading: 0 },
+  beacons: [
+    { id: 'intake', name: 'Flooded Intake Beacon', x: 0, z: 2, heading: 0 },
+    { id: 'turbine', name: 'Turbine Hall Beacon', x: 160, z: 120, heading: P / 2 },
+    { id: 'stair', name: 'Sluice Stair Beacon', x: 82, z: 515, heading: 0 },
+  ],
+  gates: [
+    { id: 'sc_drain', x: 112, z: 332, w: 24, d: 2, kind: 'shortcut', side: [0, 1], label: 'Open the drain channel' },
+    { id: 'boss', x: 82, z: 538, w: 26, d: 2, kind: 'boss', side: [0, -1], label: 'Descend into the Drowned Foundry' },
+  ],
+  enemies: [
+    { arch: 'mimic_templar', x: 0, z: 60, heading: P, leash: 35, aggro: 50 },
+    { arch: 'lancer', x: 12, z: 125, heading: P, leash: 30, aggro: 110 },
+    { arch: 'mimic_blade', x: 50, z: 128, heading: -P / 2, leash: 40, aggro: 55 },
+    { arch: 'reaver', x: 85, z: 112, heading: -P / 2, leash: 40, aggro: 60, elite: true },
+    { arch: 'mimic_rifle', x: 205, z: 128, heading: -P / 2, leash: 40, aggro: 75 },
+    { arch: 'rampart', x: 245, z: 150, heading: P, leash: 35, aggro: 70 },
+    { arch: 'mimic_blade', x: 232, z: 215, heading: P, leash: 40, aggro: 60 },
+    { arch: 'sniper', x: 250, z: 290, heading: P, leash: 30, aggro: 110 },
+    { arch: 'mimic_templar', x: 235, z: 350, heading: P, leash: 35, aggro: 60, elite: true },
+    { arch: 'marshal', x: 190, z: 365, heading: P / 2, leash: 35, aggro: 60 },
+    { arch: 'mimic_rifle', x: 150, z: 352, heading: P / 2, leash: 40, aggro: 70 },
+    { arch: 'ravager', x: 95, z: 365, heading: P / 2, leash: 35, aggro: 60, elite: true },
+    { arch: 'mimic_blade', x: 70, z: 420, heading: P, leash: 40, aggro: 60 },
+    { arch: 'spotter', x: 95, z: 450, heading: P, leash: 35, aggro: 80 },
+    { arch: 'mimic_templar', x: 75, z: 480, heading: P, leash: 30, aggro: 40 },
+  ],
+  boss: { arch: 'boss_maelstrom', x: 82, z: 615, heading: P, leash: 999, aggro: 70, power: 1.4 },
+  cover: [
+    { x: -12, z: 40, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: 13, z: 85, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 30, z: 132, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: 70, z: 108, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: 150, z: 132, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 190, z: 110, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: 228, z: 180, w: 4, d: 8, h: 4, kind: 'crate' },
+    { x: 252, z: 250, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 230, z: 310, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: 200, z: 372, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: 170, z: 348, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 130, z: 372, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: 66, z: 400, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: 98, z: 440, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 80, z: 470, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: 55, z: 585, w: 4, d: 4, h: 10, kind: 'pillar' },
+    { x: 109, z: 585, w: 4, d: 4, h: 10, kind: 'pillar' },
+    { x: 55, z: 625, w: 4, d: 4, h: 10, kind: 'pillar' },
+    { x: 109, z: 625, w: 4, d: 4, h: 10, kind: 'pillar' },
+  ],
+  bounds: { x0: -60, z0: -60, x1: 300, z1: 670 },
+  briefing: 'Below the Spires the Belt floods. The Sunken Works cast the Anvil\'s own parts, and the water never stopped them. Something huge circles in the Drowned Foundry.',
+  tips: [
+    ...COMMON_TIPS,
+    'From the Pearl Beds, open the drain channel: it runs straight back to the Turbine Hall.',
+    'Maelstrom drags you in before it bursts. When the ring appears, boost away from the centre.',
+  ],
+};
+
+// ───────────────────────── VIII · The Anvil (finale) ─────────────────────────
+const ANVIL: RegionDef = {
+  id: 'anvil',
+  name: 'The Anvil',
+  tagline: 'The forge-mind\'s own heart. Every frame on Harrow began here.',
+  difficulty: 10,
+  reward: 40000,
+  bossScrap: 12000,
+  theme: {
+    sky: ['#0a0406', '#3a0c14', '#050203'], sunColor: '#ff6a5a', sunIntensity: 1.6, sunDir: [0.3, 0.6, -0.4], stars: 0.2,
+    envIntensity: 0.28, background: '#160608', fog: ['#2a0c10', 45, 260], hemi: ['#d86a5a', '#0a0304', 0.8],
+    ground: { base: '#2a2224', dark: '14,8,9', light: '100,80,82', crack: 'rgba(30,0,5,0.55)', plates: true },
+    rock: { base: '#241c1e', joint: '12,6,8', fleck: '130,60,70', style: 'columns' },
+    cover: '#3a2e30', crate: '#2a1a1e', glow: '#ff3d6e', seams: 90, fire: '#ff5a3a', atmosphere: 'night',
+  },
+  rects: [
+    { x0: -25, z0: -25, x1: 25, z1: 180 },
+    { x0: -200, z0: 140, x1: 25, z1: 180 },
+    { x0: -200, z0: 140, x1: -160, z1: 400 },
+    { x0: -12, z0: 180, x1: 12, z1: 360 }, // coolant spine (shortcut)
+    { x0: -200, z0: 360, x1: 40, z1: 400 },
+    { x0: 0, z0: 400, x1: 45, z1: 560 },
+    { x0: 10, z0: 555, x1: 35, z1: 580 },
+  ],
+  arena: { x: 22, z: 640, r: 60, name: 'The Heart of the Anvil' },
+  zones: [
+    { name: 'Casting Floor', rect: { x0: -200, z0: 140, x1: 25, z1: 180 } },
+    { name: 'Slag Gate', rect: { x0: -25, z0: -25, x1: 25, z1: 140 } },
+    { name: 'Mould Halls', rect: { x0: -200, z0: 180, x1: -160, z1: 360 } },
+    { name: 'Pattern Vault', rect: { x0: -200, z0: 360, x1: 40, z1: 400 } },
+    { name: 'Heart Stair', rect: { x0: 0, z0: 400, x1: 45, z1: 580 } },
+    { name: 'Coolant Spine', rect: { x0: -12, z0: 180, x1: 12, z1: 360 } },
+  ],
+  start: { x: 0, z: -8, heading: 0 },
+  beacons: [
+    { id: 'slag', name: 'Slag Gate Beacon', x: 0, z: 2, heading: 0 },
+    { id: 'casting', name: 'Casting Floor Beacon', x: -100, z: 160, heading: -P / 2 },
+    { id: 'heart', name: 'Heart Stair Beacon', x: 22, z: 545, heading: 0 },
+  ],
+  gates: [
+    { id: 'sc_spine', x: 0, z: 352, w: 24, d: 2, kind: 'shortcut', side: [0, 1], label: 'Vent the coolant spine' },
+    { id: 'boss', x: 22, z: 568, w: 26, d: 2, kind: 'boss', side: [0, -1], label: 'Enter the Heart of the Anvil' },
+  ],
+  enemies: [
+    { arch: 'mimic_rifle', x: 0, z: 60, heading: P, leash: 40, aggro: 50 },
+    { arch: 'heavy', x: 12, z: 115, heading: P, leash: 40, aggro: 60, elite: true },
+    { arch: 'mimic_blade', x: -12, z: 160, heading: P, leash: 40, aggro: 55 },
+    { arch: 'lancer', x: -60, z: 170, heading: P / 2, leash: 30, aggro: 110 },
+    { arch: 'mimic_templar', x: -140, z: 158, heading: P / 2, leash: 35, aggro: 60, elite: true },
+    { arch: 'reaver', x: -185, z: 215, heading: P, leash: 40, aggro: 60 },
+    { arch: 'mimic_rifle', x: -170, z: 260, heading: P, leash: 40, aggro: 70 },
+    { arch: 'marshal', x: -190, z: 310, heading: P, leash: 35, aggro: 60, elite: true },
+    { arch: 'mimic_blade', x: -150, z: 385, heading: -P / 2, leash: 40, aggro: 60 },
+    { arch: 'ravager', x: -100, z: 370, heading: -P / 2, leash: 35, aggro: 60 },
+    { arch: 'mimic_templar', x: -50, z: 390, heading: -P / 2, leash: 35, aggro: 60, elite: true },
+    { arch: 'sniper', x: 30, z: 370, heading: -P / 2, leash: 30, aggro: 110 },
+    { arch: 'mimic_blade', x: 10, z: 430, heading: P, leash: 40, aggro: 60 },
+    { arch: 'mimic_rifle', x: 38, z: 470, heading: P, leash: 40, aggro: 60 },
+    { arch: 'rampart', x: 20, z: 505, heading: P, leash: 30, aggro: 40, elite: true },
+  ],
+  boss: { arch: 'boss_anvil', x: 22, z: 660, heading: P, leash: 999, aggro: 80, power: 1.5 },
+  cover: [
+    { x: 12, z: 35, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: -13, z: 90, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: -40, z: 168, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: -85, z: 148, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: -125, z: 172, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: -168, z: 200, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: -192, z: 250, w: 2, d: 10, h: 5, kind: 'wall' },
+    { x: -170, z: 295, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: -185, z: 345, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: -125, z: 392, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: -75, z: 368, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: -20, z: 385, w: 4, d: 4, h: 3, kind: 'crate' },
+    { x: 8, z: 450, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 38, z: 490, w: 3, d: 3, h: 12, kind: 'pillar' },
+    { x: 20, z: 520, w: 8, d: 2, h: 4, kind: 'wall' },
+    { x: -14, z: 615, w: 5, d: 5, h: 12, kind: 'pillar' },
+    { x: 58, z: 615, w: 5, d: 5, h: 12, kind: 'pillar' },
+    { x: -14, z: 668, w: 5, d: 5, h: 12, kind: 'pillar' },
+    { x: 58, z: 668, w: 5, d: 5, h: 12, kind: 'pillar' },
+  ],
+  bounds: { x0: -240, z0: -60, x1: 100, z1: 720 },
+  briefing: 'The Anvil itself. Below the Sunken Works the forge-mind has built itself a body from the best of everything it ever printed. Whatever it finished learning from you, it is waiting to show you.',
+  tips: [
+    ...COMMON_TIPS,
+    'From the Pattern Vault, vent the coolant spine: it is the short way back to the Slag Gate.',
+    'The Anvil changes as it breaks: artillery first, then lightning and blinks, then ice lances, a vortex and a shield.',
+  ],
+};
+
 /** The whole world is laid out larger than the hand-drawn data, so enemies stand further apart (mete). */
 export const WORLD_SCALE = 1.35;
 /** An enemy never notices you from a beacon: its aggro range stops this far short of every beacon. */
@@ -599,7 +781,7 @@ function scaleRegion(r: RegionDef): RegionDef {
   };
 }
 
-export const REGIONS: RegionDef[] = [RUSTGATE, ASHFALL, MIRAGE, CITADEL, FROSTLINE, TEMPEST].map(scaleRegion);
+export const REGIONS: RegionDef[] = [RUSTGATE, ASHFALL, MIRAGE, CITADEL, FROSTLINE, TEMPEST, SUNKEN, ANVIL].map(scaleRegion);
 
 export function getRegion(id: string | undefined): RegionDef {
   return REGIONS.find((r) => r.id === id) ?? ASHFALL;

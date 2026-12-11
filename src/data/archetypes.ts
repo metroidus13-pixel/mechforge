@@ -20,9 +20,9 @@ export const DEFAULT_PLAYER_LOADOUT: Loadout = {
   paint: { primary: '#5d6a63', secondary: '#2a2f33', glow: '#ff8a2a' },
 };
 
-export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'mimic_blade' | 'mimic_rifle' | 'mimic_templar' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus' | 'boss_warden' | 'boss_glacier' | 'boss_herald';
+export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'mimic_blade' | 'mimic_rifle' | 'mimic_templar' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus' | 'boss_warden' | 'boss_glacier' | 'boss_herald' | 'boss_maelstrom' | 'boss_anvil';
 
-export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink' | 'lance' | 'lightning';
+export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink' | 'lance' | 'lightning' | 'vortex';
 
 /** Extra data for unique boss frames. */
 export interface BossInfo {
@@ -31,6 +31,8 @@ export interface BossInfo {
   structureMult: number;
   abilities: BossAbility[];
   reward: string; // rare part or weapon id, granted on the first kill
+  /** Phases: abilities added when structure falls below a fraction, with a line announced at the change. */
+  phases?: { at: number; add: BossAbility[]; line: string }[];
 }
 
 /** Tunable AI personality. The controller is shared; these numbers make it behave differently. */
@@ -511,6 +513,56 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
       preferredRange: [8, 40], aimError: 0.045, aimSettle: 0.6, reaction: 0.35, strafe: 0.6, strafeSwitch: 2,
       dodgeChance: 0.35, boostUse: 0.7, retreatHealth: 0, heatLimit: 90, aggression: 0.85, flanker: true,
       repositionAfter: 0, meleeHunter: true, fov: 1.5,
+    },
+  },
+  boss_maelstrom: {
+    id: 'boss_maelstrom',
+    label: 'MAELSTROM',
+    callsign: ['Maelstrom'],
+    description: 'A Kessler siege-diver that never surfaced. Drags you into its vortex, then bursts; barrages and shields.',
+    threat: 5,
+    boss: { title: 'The Drowned Siege-Diver', scale: 2.3, structureMult: 4.2, abilities: ['vortex', 'barrage', 'shield'], reward: 'arm_pearl' },
+    loadout: {
+      name: 'Maelstrom',
+      parts: {
+        head: 'head_oracle', torso: 'torso_titan', armL: 'arm_crusher', armR: 'arm_crusher', shoulderL: 'sh_heavy', shoulderR: 'sh_halo',
+        legs: 'legs_pillar', feet: 'feet_anchor', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_coolant',
+      },
+      weapons: { armL: 'sg_thunder', armR: 'ac_hammer', shoulderL: 'rp_hail', shoulderR: 'ha_quake' },
+      paint: { primary: '#2a4a48', secondary: '#141c1c', glow: '#4fe0c0' },
+    },
+    ai: {
+      preferredRange: [15, 60], aimError: 0.05, aimSettle: 0.75, reaction: 0.45, strafe: 0.3, strafeSwitch: 3,
+      dodgeChance: 0.1, boostUse: 0.35, retreatHealth: 0, heatLimit: 92, aggression: 0.8, flanker: false,
+      repositionAfter: 0, meleeHunter: false, fov: 1.5,
+    },
+  },
+  boss_anvil: {
+    id: 'boss_anvil',
+    label: 'THE ANVIL',
+    callsign: ['The Anvil'],
+    description: 'The forge-mind in a body of its own, built from the Vertex patterns. It changes how it fights as it breaks.',
+    threat: 7,
+    boss: {
+      title: 'Forge-Mind of Harrow', scale: 2.7, structureMult: 5.2, abilities: ['barrage', 'stomp'], reward: 'torso_anvil',
+      phases: [
+        { at: 0.7, add: ['lightning', 'blink'], line: 'THE ANVIL: PATTERN ADAPTING. LIGHTNING AND BLINK ONLINE.' },
+        { at: 0.4, add: ['lance', 'vortex', 'shield'], line: 'THE ANVIL: ALL PATTERNS RELEASED. IT IS FIGHTING LIKE EVERY BOSS AT ONCE.' },
+      ],
+    },
+    loadout: {
+      name: 'The Anvil',
+      parts: {
+        head: 'head_vertex', torso: 'torso_apex', armL: 'arm_vertex', armR: 'arm_vertex', shoulderL: 'sh_heavy', shoulderR: 'sh_heavy',
+        legs: 'legs_vertex', feet: 'feet_vertex', engine: 'eng_reactor', power: 'pwr_fusion', armor: 'arm_reactive', utility: 'util_shield',
+      },
+      weapons: { armL: 'lz_sunspear', armR: 'er_ion', shoulderL: 'ha_colossus', shoulderR: 'ms_hornet' },
+      paint: { primary: '#1c1416', secondary: '#3a1018', glow: '#ff3d6e' },
+    },
+    ai: {
+      preferredRange: [20, 80], aimError: 0.045, aimSettle: 0.6, reaction: 0.35, strafe: 0.45, strafeSwitch: 2.5,
+      dodgeChance: 0.2, boostUse: 0.5, retreatHealth: 0, heatLimit: 92, aggression: 0.75, flanker: false,
+      repositionAfter: 0, meleeHunter: false, fov: 1.6,
     },
   },
 };

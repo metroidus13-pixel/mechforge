@@ -405,6 +405,18 @@ export const PARTS: PartDef[] = [
     description: 'Torn from Hoarfrost. A supercooled cell: large capacity and the fastest recharge of any power system.',
     stats: { energyCapacity: 165, energyRegen: 46 },
   },
+  {
+    id: 'arm_pearl', category: 'armor', name: 'PL-0 Pearl Lattice', maker: 'The Sunken Works', tier: 4, price: 17000, rare: true,
+    weight: 8, structure: 0, energyDraw: 1, style: 'ablative',
+    description: 'Torn from Maelstrom. Pressure-pearl armour: the most protection for its weight of any plating.',
+    stats: { armorPoints: 520, resist: 0.26 },
+  },
+  {
+    id: 'torso_anvil', category: 'torso', name: 'AX-0 Anvil Heart', maker: 'The Anvil', tier: 5, price: 30000, rare: true,
+    weight: 17, structure: 760, energyDraw: 3, style: 'prism',
+    description: 'The forge-mind\'s own core, still warm. The strongest torso on Harrow, with superb cooling.',
+    stats: { twistLimit: 2.5, cooling: 17 },
+  },
 ];
 
 /** Parts dropped by Mimic frames (humanoid enemies). */

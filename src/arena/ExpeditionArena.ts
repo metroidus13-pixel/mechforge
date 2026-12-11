@@ -365,6 +365,7 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
     hs: new THREE.Color(T0.hemi[0]), hg: new THREE.Color(T0.hemi[1]), hi: T0.hemi[2],
     sc: new THREE.Color(T0.sunColor), si: T0.sunIntensity, dir: new THREE.Vector3(...T0.sunDir).normalize(),
   };
+  const lastFocus = new THREE.Vector3(1e9, 0, 1e9);
   const tgt = { bg: new THREE.Color(), fog: new THREE.Color(), hs: new THREE.Color(), hg: new THREE.Color(), sc: new THREE.Color(), dir: new THREE.Vector3() };
   const showEnv = (e: Env) => {
     for (const x of envs) {
@@ -400,11 +401,15 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
       const here = envs[regionAt(focus.x, focus.z).index];
       if (here !== active) { active = here; showEnv(active); }
       const T = active.T;
-      const k = 1 - Math.exp(-dt * 1.5);
+      // blend over as you walk across a border; snap straight to the new look after a beacon travel or respawn
+      const jumped = Math.hypot(focus.x - lastFocus.x, focus.z - lastFocus.z) > 40;
+      lastFocus.set(focus.x, focus.y, focus.z);
+      const k = jumped ? 1 : 1 - Math.exp(-dt * 1.5);
       tgt.bg.set(T.background); tgt.fog.set(T.fog[0]); tgt.hs.set(T.hemi[0]); tgt.hg.set(T.hemi[1]); tgt.sc.set(T.sunColor); tgt.dir.set(...T.sunDir).normalize();
       cur.bg.lerp(tgt.bg, k); cur.fog.lerp(tgt.fog, k); cur.hs.lerp(tgt.hs, k); cur.hg.lerp(tgt.hg, k); cur.sc.lerp(tgt.sc, k); cur.dir.lerp(tgt.dir, k).normalize();
       cur.near += (T.fog[1] - cur.near) * k; cur.far += (T.fog[2] - cur.far) * k; cur.hi += (T.hemi[2] - cur.hi) * k; cur.si += (T.sunIntensity - cur.si) * k;
       (scene.background as THREE.Color).copy(cur.bg);
+      scene.environmentIntensity += ((T.envIntensity ?? 0.55) - scene.environmentIntensity) * k;
       const fog = scene.fog as THREE.Fog;
       fog.color.copy(cur.fog); fog.near = cur.near; fog.far = cur.far;
       hemi.color.copy(cur.hs); hemi.groundColor.copy(cur.hg); hemi.intensity = cur.hi;

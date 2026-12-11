@@ -204,6 +204,19 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
         peak.scale.z = 0.8;
         const cap = skyAdd(new THREE.ConeGeometry(r * 0.36, h * 0.36, 6), x, h * 0.82, z, skyFar, peak.rotation.y);
         cap.scale.z = 0.8;
+      } else if (region.id === 'sunken') {
+        // drowned stacks: leaning chimneys and tank domes rising out of the dark water
+        const h = (40 + rand() * 70) * s;
+        const r = (6 + rand() * 9) * s;
+        const st = skyAdd(new THREE.CylinderGeometry(r * 0.8, r, h, 10), x, h / 2, z, mat);
+        st.rotation.z = (rand() - 0.5) * 0.25;
+        if (rand() < 0.5) skyAdd(new THREE.SphereGeometry(r * 2.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), x + r * 3, 0, z, mat);
+      } else if (region.id === 'anvil') {
+        // the forge: monolithic black blocks with molten seams
+        const h = (60 + rand() * 120) * s;
+        const w = (18 + rand() * 30) * s;
+        skyAdd(new THREE.BoxGeometry(w, h, w * 0.7), x, h / 2, z, mat, a);
+        if (rand() < 0.6) skyAdd(new THREE.BoxGeometry(w * 1.02, 1.5 * s, w * 0.72), x, h * (0.3 + rand() * 0.5), z, glowMaterial('#ff3d6e', 3), a);
       } else if (region.id === 'tempest') {
         // relay spires: thin masts with blinking tips
         const h = (80 + rand() * 120) * s;
@@ -428,7 +441,7 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
     // ice formations, and a frozen lake floor in the boss arena
     const conc = std({ color: '#9aa4ae', roughness: 0.9 });
     const snow = std({ color: '#f2f6fa', roughness: 0.85 });
-    const ice = std({ color: '#a8d8f0', emissive: '#3a8ab0', emissiveIntensity: 0.35, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.85, flatShading: true });
+    const ice = std({ color: '#a8d8f0', emissive: '#3a8ab0', emissiveIntensity: 0.35, roughness: 0.35, metalness: 0, transparent: true, opacity: 0.85, flatShading: true });
     const pipeMat = std({ color: '#5a6a78', roughness: 0.45, metalness: 0.7 });
     for (const sp of wallSpots(region, 15, 3)) {
       if (keepClear(sp.x, sp.z, 5)) continue;
@@ -476,7 +489,7 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
       }
     });
     disposables.push(sheetTex);
-    const sheet = new THREE.Mesh(new THREE.CircleGeometry(A.r - 3, 48), std({ map: sheetTex, color: '#cfe8f6', roughness: 0.12, metalness: 0.2, emissive: '#1a4a6a', emissiveIntensity: 0.25 }));
+    const sheet = new THREE.Mesh(new THREE.CircleGeometry(A.r - 3, 48), std({ map: sheetTex, color: '#b8d4e4', roughness: 0.5, metalness: 0, emissive: '#1a4a6a', emissiveIntensity: 0.15 }));
     sheet.rotation.x = -Math.PI / 2;
     sheet.position.set(A.x, 0.04, A.z);
     sheet.receiveShadow = true;
@@ -574,6 +587,166 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
     }
     if (detailed) {
       for (const s2 of wallSpots(region, 29, 11)) {
+        if (keepClear(s2.x, s2.z, 7) || rand() < 0.5) continue;
+        D.barrelCluster(s2.x + s2.nx * 4, s2.z + s2.nz * 4);
+      }
+      boulders(D, region, rand, std({ color: T.rock.base, roughness: 0.95, flatShading: true }), keepClear, 9, 0.45);
+    }
+  } else if (region.id === 'sunken') {
+    // The Sunken Works: dark water over the floor, turbines in the walls, pressure-pearl clusters
+    const steel = std({ color: '#2e3c3a', roughness: 0.5, metalness: 0.7 });
+    const pearl = std({ color: '#0a2a24', emissive: '#4fe0c0', emissiveIntensity: 2.2, roughness: 0.2 });
+    const water = std({ color: '#06201e', roughness: 0.7, metalness: 0, envMapIntensity: 0.15, transparent: true, opacity: 0.6, depthWrite: false, emissive: '#0a3a34', emissiveIntensity: 0.25 });
+    const wp = new THREE.Mesh(new THREE.PlaneGeometry(B.x1 - B.x0 + 40, B.z1 - B.z0 + 40), water);
+    wp.rotation.x = -Math.PI / 2;
+    wp.position.set((B.x0 + B.x1) / 2, 0.3, (B.z0 + B.z1) / 2);
+    wp.renderOrder = 2;
+    wp.userData.dynamic = true;
+    group.add(wp);
+    for (const sp of wallSpots(region, 14)) {
+      if (keepClear(sp.x, sp.z, 5)) continue;
+      const along = sp.nx !== 0;
+      solid(sp.x + sp.nx * 0.9, 6, sp.z + sp.nz * 0.9, along ? 1.8 : 2.4, 12, along ? 2.4 : 1.8, steel, 0, true);
+    }
+    // turbines set into the walls: a housing ring with slowly turning blades
+    for (const sp of wallSpots(region, 48, 14)) {
+      if (keepClear(sp.x, sp.z, 9)) continue;
+      const rot = Math.atan2(sp.nx, sp.nz);
+      const cx2 = sp.x + sp.nx * 0.6, cz2 = sp.z + sp.nz * 0.6;
+      const housing = new THREE.Mesh(new THREE.TorusGeometry(5, 0.7, 8, 28), steel);
+      housing.position.set(cx2, 7, cz2);
+      housing.rotation.y = rot;
+      housing.castShadow = true;
+      group.add(housing);
+      const rotor = new THREE.Group();
+      rotor.position.set(cx2 + sp.nx * 0.3, 7, cz2 + sp.nz * 0.3);
+      rotor.rotation.y = rot;
+      for (let k = 0; k < 6; k++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.9, 4.4, 0.15), M.darkMetal);
+        blade.position.set(Math.sin((k / 6) * Math.PI * 2) * 2.3, Math.cos((k / 6) * Math.PI * 2) * 2.3, 0);
+        blade.rotation.z = -(k / 6) * Math.PI * 2;
+        blade.rotation.y = 0.4;
+        rotor.add(blade);
+      }
+      rotor.add(new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 8), pearl));
+      rotor.userData.dynamic = true;
+      group.add(rotor);
+      animated.push((t) => { rotor.rotation.set(0, rot, 0); rotor.rotateZ(t * 0.6); });
+    }
+    // pearl clusters glowing in the shallows
+    for (const sp of wallSpots(region, 12, 4)) {
+      if (keepClear(sp.x, sp.z, 6) || rand() < 0.5) continue;
+      for (let k = 0; k < 5; k++) {
+        const r = 0.25 + rand() * 0.5;
+        const pm = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), pearl);
+        pm.position.set(sp.x + sp.nx * (1 + rand() * 2.5) + (rand() - 0.5) * 2.5 * Math.abs(sp.nz), r * 0.6, sp.z + sp.nz * (1 + rand() * 2.5) + (rand() - 0.5) * 2.5 * Math.abs(sp.nx));
+        group.add(pm);
+      }
+    }
+    // a drowned frame's ribcage in the Drowned Foundry
+    const A = region.arena;
+    const rust = std({ color: '#3a3430', roughness: 0.9, metalness: 0.4 });
+    for (let i = 0; i < 7; i++) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(9 - Math.abs(i - 3) * 1.2, 0.6, 6, 16, Math.PI * 0.9), rust);
+      rib.position.set(A.x - A.r + 6 + i * 3.2, 0, A.z + A.r * 0.55);
+      rib.rotation.set(0, Math.PI / 2, 0.25);
+      rib.castShadow = true;
+      group.add(rib);
+    }
+    if (detailed) {
+      for (const s2 of wallSpots(region, 33, 8)) {
+        if (keepClear(s2.x, s2.z, 7) || rand() < 0.5) continue;
+        D.barrelCluster(s2.x + s2.nx * 4, s2.z + s2.nz * 4);
+      }
+      // pipes dripping down the walls
+      for (const s2 of wallSpots(region, 41, 13)) {
+        if (keepClear(s2.x, s2.z, 6)) continue;
+        const a2 = new THREE.Vector3(s2.x + s2.nx * 0.9 - s2.nz * 9, 4 + rand() * 4, s2.z + s2.nz * 0.9 + s2.nx * 9);
+        const b2 = new THREE.Vector3(s2.x + s2.nx * 0.9 + s2.nz * 9, a2.y, s2.z + s2.nz * 0.9 - s2.nx * 9);
+        D.pipe(a2, b2, 0.4, steel, 5);
+      }
+      boulders(D, region, rand, std({ color: T.rock.base, roughness: 0.95, flatShading: true }), keepClear, 10, 0.4);
+    }
+  } else if (region.id === 'anvil') {
+    // The Anvil: black forge walls with molten seams, hanging chains, casting moulds and ghost patterns in the vault
+    const forge = std({ color: '#1e1719', roughness: 0.55, metalness: 0.6 });
+    const molten = std({ color: '#200508', emissive: '#ff3d6e', emissiveIntensity: 2.6, roughness: 0.5 });
+    const ghost = new THREE.LineBasicMaterial({ color: '#ff6a8e', transparent: true, opacity: 0.7 });
+    disposables.push(ghost);
+    for (const sp of wallSpots(region, 12)) {
+      if (keepClear(sp.x, sp.z, 5)) continue;
+      const along = sp.nx !== 0;
+      solid(sp.x + sp.nx * 0.9, 8, sp.z + sp.nz * 0.9, along ? 1.8 : 2.6, 16, along ? 2.6 : 1.8, forge, 0, true);
+      D.box(sp.x + sp.nx * 0.2, 0.05, sp.z + sp.nz * 0.2, along ? 0.5 : 3.6, 0.08, along ? 3.6 : 0.5, molten, 0, false);
+    }
+    // molten channels along the wall feet
+    for (const r of region.rects) {
+      const alongX = r.x1 - r.x0 > r.z1 - r.z0;
+      if (Math.min(r.x1 - r.x0, r.z1 - r.z0) < 30) continue;
+      for (const side of [-1, 1]) {
+        const cxr = (r.x0 + r.x1) / 2, czr = (r.z0 + r.z1) / 2;
+        const off = (alongX ? (r.z1 - r.z0) : (r.x1 - r.x0)) / 2 - 2.2;
+        D.box(alongX ? cxr : cxr + side * off, 0.04, alongX ? czr + side * off : czr, alongX ? r.x1 - r.x0 - 8 : 1.2, 0.06, alongX ? 1.2 : r.z1 - r.z0 - 8, molten, 0, false);
+      }
+    }
+    // giant chains hanging from the dark
+    for (const sp of spans(60)) {
+      for (const side of [-0.5, 0.5]) {
+        const x = sp.alongX ? sp.x + 6 : sp.x + side * sp.half, z = sp.alongX ? sp.z + side * sp.half : sp.z + 6;
+        for (let k = 0; k < 8; k++) {
+          const link = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.18, 6, 12), M.darkMetal);
+          link.position.set(x, 30 - k * 1.2, z);
+          link.rotation.y = k % 2 ? Math.PI / 2 : 0;
+          group.add(link);
+        }
+      }
+    }
+    // the Pattern Vault: wireframe ghosts of frames the Anvil remembers, slowly turning
+    const vault = region.zones.find((zn) => zn.name === 'Pattern Vault')!.rect;
+    const ghostGeo = (() => {
+      const parts: THREE.BufferGeometry[] = [];
+      const add = (w: number, h: number, d: number, x: number, y: number, z: number) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); parts.push(new THREE.EdgesGeometry(g)); g.dispose(); };
+      add(2.4, 2, 1.8, 0, 6, 0); add(0.9, 0.8, 0.9, 0, 7.6, 0.2); add(1.6, 0.7, 1.1, 0, 4.6, 0);
+      for (const sx of [-1, 1]) { add(0.6, 2.3, 0.7, sx * 0.6, 3.1, 0); add(0.5, 2.2, 0.6, sx * 0.6, 1.1, 0); add(0.6, 2.4, 0.6, sx * 1.6, 5.8, 0.4); add(1.2, 0.7, 1.4, sx * 1.6, 7.2, 0); }
+      const pos: number[] = [];
+      for (const g of parts) { pos.push(...(g.attributes.position.array as Float32Array)); g.dispose(); }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      return out;
+    })();
+    disposables.push(ghostGeo);
+    for (let x = vault.x0 + 20; x < vault.x1 - 10; x += 26) {
+      for (const side of [-1, 1]) {
+        const z = side < 0 ? vault.z0 + 3 : vault.z1 - 3;
+        if (keepClear(x, z, 6)) continue;
+        const g = new THREE.LineSegments(ghostGeo, ghost);
+        g.position.set(x, 0.2, z);
+        g.scale.setScalar(1.2);
+        g.userData.dynamic = true;
+        group.add(g);
+        D.cyl(x, 0.15, z, 2.4, 0.3, molten, 16, false);
+        const ph = rand() * 6;
+        animated.push((t) => { g.rotation.y = t * 0.4 + ph; });
+      }
+    }
+    // the Heart: forge hammers rising and falling around the arena
+    const A = region.arena;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const x = A.x + Math.cos(a) * (A.r + 5), z = A.z + Math.sin(a) * (A.r + 5);
+      if (region.gates.some((g) => Math.hypot(g.x - x, g.z - z) < 16)) continue;
+      D.box(x, 14, z, 3, 28, 3, forge);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(6, 4, 6), forge);
+      head.castShadow = true;
+      head.userData.dynamic = true;
+      group.add(head);
+      const glowBand = new THREE.Mesh(new THREE.BoxGeometry(6.1, 0.5, 6.1), molten);
+      head.add(glowBand);
+      const ph = i * 0.8;
+      animated.push((t) => { const k = Math.max(0, Math.sin(t * 0.9 + ph)); head.position.set(x, 4 + k * k * 18, z); });
+    }
+    if (detailed) {
+      for (const s2 of wallSpots(region, 31, 9)) {
         if (keepClear(s2.x, s2.z, 7) || rand() < 0.5) continue;
         D.barrelCluster(s2.x + s2.nx * 4, s2.z + s2.nz * 4);
       }

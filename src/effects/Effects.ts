@@ -11,10 +11,13 @@ varying float vAlpha;
 varying vec3 vColor;
 uniform float uScale;
 void main() {
-  vAlpha = aAlpha;
   vColor = aColor;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = aSize * uScale / max(0.1, -mv.z);
+  float dist = -mv.z;
+  // fade out sprites right in front of the lens so a blast at the player's feet never whites out the screen
+  // big sprites need more room: a blast cloud only reaches full strength a few of its own sizes away
+  vAlpha = aAlpha * smoothstep(1.5, 7.0, dist) * mix(0.3, 1.0, smoothstep(aSize * 1.2, aSize * 4.0, dist));
+  gl_PointSize = min(aSize * uScale / max(0.1, dist), uScale * 0.2);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -328,10 +331,12 @@ export class Effects {
 
   explosion(pos: THREE.Vector3, radius: number): void {
     const s = radius;
-    for (let i = 0; i < 18 + s * 5; i++) {
+    // blasts right on top of the camera (rockets raining on the player) get thinner, so stacked fireballs never white out the view
+    const near = Math.min(1, Math.max(0.12, (pos.distanceTo(this.listener) - 4) / 22));
+    for (let i = 0; i < (18 + s * 5) * near; i++) {
       this.v.copy(this.rand(this.p, 1)).normalize().multiplyScalar(s * (1.5 + Math.random() * 3));
       this.v.y = Math.abs(this.v.y) * 0.8 + 1;
-      this.add.emit(pos, this.v, 0.35 + Math.random() * 0.35, s * 1.3, s * 0.5, FIRE0, FIRE1, 1, -2, 2.5);
+      this.add.emit(pos, this.v, 0.35 + Math.random() * 0.35, s * 1.3, s * 0.5, FIRE0, FIRE1, near, -2, 2.5);
     }
     for (let i = 0; i < 8 + s * 3; i++) {
       this.p.copy(pos).add(this.rand(this.v, s * 0.4));
@@ -340,7 +345,7 @@ export class Effects {
       this.alpha.emit(this.p, this.v, 2 + Math.random() * 2, s * 1.0, s * 3.5, SMOKE0, SMOKE1, 0.6, -0.3, 0.9);
     }
     this.sparks(pos, this.v.set(0, 1, 0), 14 + Math.round(s * 4), '#ffa040', 10 + s * 3);
-    this.flashLight(pos, '#ffaa55', 40 * s, 0.35, 10 + s * 8);
+    this.flashLight(pos, '#ffaa55', 40 * s * near, 0.35, 10 + s * 8);
     const ring = this.ringPool.find((x) => !x.visible);
     if (ring && pos.y < s * 1.5 + 1) {
       ring.visible = true;
@@ -386,7 +391,7 @@ export class Effects {
       if (t.kind === 'flash') {
         if (t.obj.quaternion.equals(_IDQ)) t.obj.quaternion.copy(camera.quaternion);
         t.obj.scale.setScalar(t.scale * (0.6 + k * 0.6));
-        mat.opacity = 1 - k;
+        mat.opacity = (1 - k) * Math.min(1, Math.max(0, (t.obj.position.distanceTo(camera.position) - 2) / 6));
       } else if (t.kind === 'ring') {
         t.obj.scale.setScalar(t.scale * (0.2 + k));
         mat.opacity = (1 - k) * 0.8;

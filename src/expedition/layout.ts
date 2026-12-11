@@ -38,6 +38,8 @@ export interface RegionTheme {
   seams: number;
   fire: string;
   atmosphere: 'day' | 'night' | 'mesa' | 'snow' | 'storm' | 'deep';
+  /** image-based light strength (default 0.55); dark underground regions turn it down so floors don't glow grey */
+  envIntensity?: number;
 }
 
 export interface RegionDef {

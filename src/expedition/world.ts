@@ -35,6 +35,8 @@ const OFFSETS: Record<string, [number, number]> = {
   citadel: [1060, 460],
   frostline: [1080, 1208],
   tempest: [1062, 2000],
+  sunken: [1084, 2750],
+  anvil: [1166, 3505],
 };
 
 export const PLACED: Placed[] = REGIONS.map((region, index) => {
@@ -86,6 +88,20 @@ const RAW_LINKS: LinkDef[] = [
     gate: { id: 'link:frostline', x: 1062, z: 1898, w: 24, d: 2, kind: 'link', side: [0, -1], label: 'Sealed until Hoarfrost falls' },
     enemies: [{ arch: 'mimic_blade', x: 1062, z: 1945, heading: P, leash: 25, aggro: 40 }],
     cover: [{ x: 1056, z: 1925, w: 4, d: 4, h: 3, kind: 'crate' }],
+  },
+  {
+    from: 'tempest', to: 'sunken', name: 'Flooded Stair',
+    rects: [{ x0: 1072, z0: 2636, x1: 1096, z1: 2735 }],
+    gate: { id: 'link:tempest', x: 1084, z: 2656, w: 24, d: 2, kind: 'link', side: [0, -1], label: 'Sealed until the Herald falls' },
+    enemies: [{ arch: 'mimic_templar', x: 1084, z: 2700, heading: P, leash: 25, aggro: 40 }],
+    cover: [{ x: 1078, z: 2685, w: 4, d: 4, h: 3, kind: 'crate' }],
+  },
+  {
+    from: 'sunken', to: 'anvil', name: 'Last Descent',
+    rects: [{ x0: 1154, z0: 3394, x1: 1178, z1: 3490 }],
+    gate: { id: 'link:sunken', x: 1166, z: 3414, w: 24, d: 2, kind: 'link', side: [0, -1], label: 'Sealed until Maelstrom falls' },
+    enemies: [{ arch: 'mimic_blade', x: 1166, z: 3455, heading: P, leash: 25, aggro: 40 }],
+    cover: [{ x: 1160, z: 3440, w: 4, d: 4, h: 3, kind: 'crate' }],
   },
 ];
 

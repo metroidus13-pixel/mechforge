@@ -263,14 +263,36 @@ export class ExpeditionDirector {
     if (!lines) return;
     const home = this.camHome();
     const look = at.clone().add(this.v(0, 2, 0));
+    const end = id === 'anvil';
     this.once(`fallen:${id}`, () => ({
-      title: id === 'citadel' ? 'THE ANVIL WAKES' : undefined,
-      sub: id === 'citadel' ? 'Under the Iron Throne' : undefined,
+      title: id === 'citadel' ? 'THE ANVIL WAKES' : end ? 'THE LAMPS STAY LIT' : undefined,
+      sub: id === 'citadel' ? 'Under the Iron Throne' : end ? 'Epilogue' : undefined,
+      onEnd: end ? () => this.creditsScene(home, look) : undefined,
       lines,
       shots: [
         { from: home.clone().add(this.v(0, 6, 0)), to: home.clone().add(this.v(0, 22, 0)).lerp(look, 0.15), lookFrom: look, lookTo: look, dur: 8 },
         { from: home.clone().add(this.v(0, 22, 0)).lerp(look, 0.15), to: home, lookFrom: look, lookTo: this.playerLook(), dur: 6 },
       ],
+    }));
+  }
+
+  /** After the final boss: a closing card over a slow crane shot, then free roam. */
+  private creditsScene(home: THREE.Vector3, look: THREE.Vector3): void {
+    this.once('credits', () => ({
+      title: 'MECHFORGE', sub: 'The Foundry Belt is free. Thank you for playing.',
+      lines: [
+        { who: 'wren', text: 'Every lantern is still yours. Champions and caches are still out there, and your frame can always be better.' },
+        { who: 'wren', text: 'Rest when you need to. I\'ll be at whichever lantern you light.' },
+      ],
+      shots: [
+        { from: home.clone().add(this.v(0, 10, 0)), to: home.clone().add(this.v(0, 60, 0)), lookFrom: look, lookTo: look.clone().add(this.v(0, -10, 0)), dur: 12 },
+      ],
+      onEnd: () => {
+        this.mark('ending');
+        this.showBanner('EXPEDITION COMPLETE');
+        this.say('ending');
+        this.saveNow();
+      },
     }));
   }
 
