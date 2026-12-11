@@ -100,7 +100,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
                   <div><b>R</b><span>Reload. Firing too long overheats your weapons.</span></div>
                   <div><b>ESC</b><span>Pause, restart or abandon the mission.</span></div>
                 </div>
-                <div className="tut-foot">Destroy every hostile frame to win. Damage you take costs credits to repair afterwards. Each mission has a <b>?</b> hint button on the main menu.</div>
+                <div className="tut-foot">{expedition ? <>Expedition: <b>E</b> rests at beacons, <b>H</b> uses a repair kit, <b>M</b> opens the map, <b>1 to 5</b> use crafted items. Dying drops your scrap where you fell.</> : <>Destroy every hostile frame to win. Damage you take costs credits to repair afterwards.</>}</div>
               </div>
             )}
             <button className="btn primary">{TOUCH ? 'TAP TO ENGAGE' : 'CLICK TO ENGAGE'}</button>

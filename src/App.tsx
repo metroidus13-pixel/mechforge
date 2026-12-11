@@ -9,6 +9,7 @@ import type { BattleResult } from './game/Battle';
 import { audio } from './engine/AudioEngine';
 import { DuelNet } from './net/DuelNet';
 import { setUltra } from './engine/gfxTier';
+import { computeMechStats } from './mech/stats';
 import { setDuelRules } from './data/duelBalance';
 import { DuelLobby } from './ui/DuelLobby';
 import { DuelResult } from './ui/DuelResult';
@@ -106,7 +107,7 @@ export default function App() {
         onFinish={(r) => (duel ? finishDuel(r, duel.remoteName) : finish(mission, r))}
         onQuit={() => {
           if (duel) { duel.net.send({ t: 'dead' }); finishDuel({ victory: false, kills: 0, damageDealt: 0, damageTaken: 0, time: 0, credits: 0, breakdown: [], killed: [] }, duel.remoteName); return; }
-          setScreen({ id: mission.expedition ? 'expedition' : mission.contract ? 'bounties' : 'menu' });
+          setScreen({ id: mission.contract ? 'bounties' : 'menu' });
         }}
         onTutorialSeen={() => setProfile((p) => ({ ...p, settings: { ...p.settings, tutorialSeen: true } }))}
       />
@@ -119,7 +120,7 @@ export default function App() {
         settlement={screen.settlement}
         mission={screen.mission}
         credits={profile.credits}
-        onContinue={() => setScreen({ id: screen.mission.expedition ? 'expedition' : screen.mission.contract ? 'bounties' : 'menu' })}
+        onContinue={() => setScreen({ id: screen.mission.contract ? 'bounties' : 'menu' })}
         onRetry={() => setScreen({ id: 'battle', mission: screen.mission, run: Date.now() })}
       />
     );
@@ -159,7 +160,11 @@ export default function App() {
   return (
     <MainMenu
       profile={profile}
-      onExpedition={() => setScreen({ id: 'expedition' })}
+      onExpedition={() => {
+        // straight into the world at your last beacon; the summary screen only shows if the frame can't deploy
+        const ready = computeMechStats(battleLoadout(profileRef.current)).issues.length === 0;
+        setScreen(ready ? { id: 'battle', mission: EXPEDITION, run: Date.now() } : { id: 'expedition' });
+      }}
       onGarage={() => setScreen({ id: 'garage' })}
       onDuel={() => setScreen({ id: 'duel' })}
       onBounties={() => setScreen({ id: 'bounties' })}

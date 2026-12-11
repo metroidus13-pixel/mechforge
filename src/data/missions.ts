@@ -52,7 +52,7 @@ export const HANDLER = 'Handler Okafor';
 /** Souls-like expedition: one connected world of regions. */
 export const EXPEDITION: MissionDef = {
   id: 'x_world', name: 'Expedition', arena: 'expedition', difficulty: 5, reward: 0, expedition: true, enemies: [],
-  briefing: 'One long road through four regions. Light beacons to rest, travel and craft. M opens the map. Keys 1 to 5 use crafted items.',
+  briefing: 'One connected world. Gates between regions open when each boss falls. Light beacons to rest, travel and craft. M opens the map. Keys 1 to 5 use crafted items.',
   tips: [],
 };
 

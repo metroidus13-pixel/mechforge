@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { battleLoadout, regionOpen, renown, type Profile, type Quality } from '../save/storage';
+import { battleLoadout, renown, type Profile, type Quality } from '../save/storage';
 import { rankProgress } from '../data/progression';
 import { REGIONS } from '../expedition/regions';
+import { WORLD_BEACONS } from '../expedition/world';
 import { MenuBackdrop } from './MenuBackdrop';
 import { audio } from '../engine/AudioEngine';
 
@@ -21,7 +22,6 @@ export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, 
   const loadout = useMemo(() => battleLoadout(profile), [profile]);
   const rank = rankProgress(profile.xp);
   // the furthest open region, for the Expedition button's sub-line
-  const current = REGIONS.find((r, i) => regionOpen(profile, i) && !profile.regionsCleared.includes(r.id)) ?? REGIONS[REGIONS.length - 1];
   const all = REGIONS.every((r) => profile.regionsCleared.includes(r.id));
   const go = (f: () => void) => () => { audio.resume(); audio.play('ui'); f(); };
   const resting = profile.expedition.beacon;
@@ -42,7 +42,7 @@ export function MainMenu({ profile, onExpedition, onGarage, onDuel, onBounties, 
         <nav className="title-nav">
           <button className="title-btn main" onClick={go(onExpedition)}>
             <span>EXPEDITION</span>
-            <small>{all ? 'All regions cleared' : `${resting ? 'Continue' : 'Next'}: ${current.name}`}</small>
+            <small>{resting ? `Continue from ${WORLD_BEACONS.find((b) => b.gid === resting)?.name ?? 'your beacon'}` : all ? 'The world is yours' : 'Enter the world'}</small>
           </button>
           <button className="title-btn" onClick={go(onGarage)}><span>GARAGE</span><small>{profile.loadout.name}</small></button>
           <button className="title-btn" onClick={go(onDuel)}><span>1V1 DUEL</span><small>Online, with a friend code</small></button>
