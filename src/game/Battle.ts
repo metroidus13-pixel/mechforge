@@ -24,7 +24,7 @@ import { BossController } from '../ai/BossController';
 import type { CombatContext } from './CombatContext';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
 import { STAR_ENEMY } from '../data/contracts';
-import { waveSpec, rollDrop, SWARM_BREAK, SWARM_KITS, type SwarmHooks, type SwarmHud, type WaveSpec } from './swarm';
+import { waveSpec, rollDrop, SWARM_BREAK, SWARM_KITS, SWARM_REGEN, SWARM_REGEN_TIME, type SwarmHooks, type SwarmHud, type WaveSpec } from './swarm';
 import { MATERIALS, type MaterialId } from '../expedition/crafting';
 import { ExpeditionDirector, type ExpeditionHooks, type ExpeditionHost } from '../expedition/Director';
 import type { ExpeditionArena } from '../arena/ExpeditionArena';
@@ -203,7 +203,7 @@ export class Battle {
       this.respawnPlayer(sp.pos, sp.heading);
     }
     if (this.mission.swarm && this.opts.swarm) {
-      this.swarm = { hooks: this.opts.swarm, wave: 0, state: 'break', breakT: 4, kits: SWARM_KITS, credits: 0, kills: 0, waveBonus: 0, killCredits: 0, mats: {}, spec: waveSpec(1), total: 0, healCd: 0 };
+      this.swarm = { hooks: this.opts.swarm, wave: 0, state: 'break', breakT: 4, kits: SWARM_KITS, credits: 0, kills: 0, waveBonus: 0, killCredits: 0, regenT: 0, mats: {}, spec: waveSpec(1), total: 0, healCd: 0 };
     }
     if (!this.exp && !this.swarm) this.mission.enemies.forEach((arch, i) => {
       if (i >= maxActive) this.reserve.push(() => this.spawnEnemy(arch, i, true));
@@ -892,7 +892,7 @@ export class Battle {
   /** Swarm Rush run state. */
   private swarm: {
     hooks: SwarmHooks; wave: number; state: 'fight' | 'break'; breakT: number; kits: number; credits: number; kills: number;
-    waveBonus: number; killCredits: number; mats: Partial<Record<MaterialId, number>>; spec: WaveSpec; total: number; healCd: number;
+    waveBonus: number; killCredits: number; regenT: number; mats: Partial<Record<MaterialId, number>>; spec: WaveSpec; total: number; healCd: number;
   } | null = null;
 
   private swarmUpdate(dt: number): void {
@@ -913,6 +913,12 @@ export class Battle {
       }
     }
     if (S.state !== 'break') return;
+    if (S.regenT > 0 && this.player.alive) {
+      const p = this.player, k = Math.min(dt, S.regenT) / SWARM_REGEN_TIME;
+      S.regenT -= dt;
+      p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * SWARM_REGEN * k);
+      p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * k);
+    }
     const before = Math.ceil(S.breakT);
     S.breakT -= dt;
     if (Math.ceil(S.breakT) !== before && before <= 3 && before > 0) audio.play('ui');
@@ -999,11 +1005,12 @@ export class Battle {
     S.state = 'break';
     S.breakT = SWARM_BREAK;
     const p = this.player;
-    p.structure = Math.min(p.stats.structure, p.structure + p.stats.structure * 0.3);
-    p.armor = Math.min(p.stats.armor, p.armor + p.stats.armor * 0.3);
+    // a big regen over the first seconds of the break: 70% structure and all armour back
+    S.regenT = SWARM_REGEN_TIME;
+    this.effects.explosion(p.center.clone(), 0.5);
     if (S.spec.elite) S.kits++;
     if (S.wave > S.hooks.best) S.hooks.best = S.wave;
-    this.pushMessage(`WAVE ${S.wave} CLEARED · +₵${bonus}${S.spec.elite ? ' · +1 repair kit' : ''} · frame patched 30%`, 'good');
+    this.pushMessage(`WAVE ${S.wave} CLEARED · +₵${bonus}${S.spec.elite ? ' · +1 repair kit' : ''} · regenerating 70% structure and full armour`, 'good');
     audio.play('ui');
   }
 

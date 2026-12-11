@@ -106,3 +106,6 @@ export function rollDrop(mats: MaterialId[], wave: number, elite: boolean, rnd: 
 
 export const SWARM_BREAK = 8;
 export const SWARM_KITS = 2;
+/** Clearing a wave regenerates this share of max structure (and all armour) over SWARM_REGEN_TIME seconds. */
+export const SWARM_REGEN = 0.7;
+export const SWARM_REGEN_TIME = 2.5;
