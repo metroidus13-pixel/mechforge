@@ -1,3 +1,4 @@
+import { terrainize } from '../engine/terrainShader';
 import * as THREE from 'three';
 import type { Physics } from '../physics/Physics';
 import { canvasTexture, glowMaterial } from '../engine/materials';
@@ -98,6 +99,7 @@ export function buildColosseumArena(scene: THREE.Scene, physics: Physics, opts: 
   outer.position.y = -0.05;
   group.add(outer);
   disposables.push(sandMat, outer.material as THREE.Material);
+  if (isUltra()) terrainize(sandMat, { macro: 0.45, antiTile: 0.35 });
   physics.addStaticBox(new THREE.Vector3(0, -1, 0), new THREE.Vector3(800, 1, 800));
   // a dark ring of bloodied sand marks the centre
   const ringMark = new THREE.Mesh(new THREE.RingGeometry(14, 16, 64), new THREE.MeshBasicMaterial({ color: '#5a2a1a', transparent: true, opacity: 0.45, depthWrite: false }));
@@ -108,6 +110,7 @@ export function buildColosseumArena(scene: THREE.Scene, physics: Physics, opts: 
   const stoneTex = stoneTexture();
   const stone = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.9, metalness: 0.02 });
   const stoneDark = new THREE.MeshStandardMaterial({ color: '#6f6252', roughness: 0.95 });
+  if (isUltra()) terrainize(stone, { macro: 0.35, foot: 0.3, footHeight: 4 });
   const bronze = new THREE.MeshStandardMaterial({ color: '#8a5a2a', roughness: 0.45, metalness: 0.8 });
   const iron = new THREE.MeshStandardMaterial({ color: '#3a3632', roughness: 0.6, metalness: 0.7 });
   disposables.push(stoneTex, stone, stoneDark, bronze, iron);

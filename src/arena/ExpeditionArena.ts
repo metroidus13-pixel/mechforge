@@ -1,3 +1,4 @@
+import { terrainize } from '../engine/terrainShader';
 import * as THREE from 'three';
 import type { Physics } from '../physics/Physics';
 import type RAPIER from '@dimforge/rapier3d-compat';
@@ -156,6 +157,13 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
       disposables.push(rockMat.normalMap, groundMat.normalMap);
     }
     if (isUltra()) { rockMat.envMapIntensity = 0.6; groundMat.envMapIntensity = 0.5; }
+    if (isUltra()) {
+      // Medium and up: world-space rock, settling dust/snow on ledges, damp feet, and anti-tiling ground
+      const snowy = p.region.id === 'frostline';
+      terrainize(rockMat, { triplanar: T.rock.style === 'strata' ? 26 : T.rock.style === 'columns' ? 14 : 12, warp: T.rock.style === 'strata' ? 5 : 0, bump: T.rock.style === 'panels' ? 1.2 : T.rock.style === 'strata' ? 1.6 : 2.4, macro: 0.6, top: snowy ? '#e8eef4' : T.ground.base, topAmount: snowy ? 0.95 : 0.55, foot: 0.35, footHeight: 7 });
+      const wet = ({ tempest: 0.9, sunken: 1, rustgate: 0.35, citadel: 0.5 } as Record<string, number>)[p.region.id] ?? 0;
+      terrainize(groundMat, { macro: 0.55, antiTile: 0.4, wet });
+    }
     const coverMat = new THREE.MeshStandardMaterial({ color: T.cover, roughness: 0.85, metalness: 0.2 });
     const crateMat = new THREE.MeshStandardMaterial({ color: T.crate, roughness: 0.8, metalness: 0.3 });
     disposables.push(groundMat, rockMat, coverMat, crateMat);

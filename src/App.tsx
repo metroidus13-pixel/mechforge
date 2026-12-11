@@ -9,7 +9,7 @@ import type { BattleResult } from './game/Battle';
 import { audio } from './engine/AudioEngine';
 import { PartyNet, type StartInfo } from './net/PartyNet';
 import { MODES, onlineFrame } from './net/modes';
-import { setUltra } from './engine/gfxTier';
+import { applyTier } from './engine/gfxTier';
 import { computeMechStats } from './mech/stats';
 import { setDuelRules } from './data/duelBalance';
 import { OnlineLobby } from './ui/OnlineLobby';
@@ -41,7 +41,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
   const [screen, setScreen] = useState<Screen>({ id: 'menu' });
   // garage and menu previews follow the chosen graphics tier too
-  setUltra(profile.settings.quality === 'ultra');
+  applyTier(profile.settings.quality);
   // duels play on their own balance table (every part a sidegrade); the expedition keeps the normal one
   setDuelRules(screen.id === 'duel' || screen.id === 'duelResult' || (screen.id === 'battle' && !!screen.duel && MODES[screen.duel.mode].frame === 'duel'));
   const profileRef = useRef(profile);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { setUltra, setDetailed } from '../engine/gfxTier';
+import { applyTier, type QualityName } from '../engine/gfxTier';
 import { Renderer } from '../engine/Renderer';
 import { Input } from '../engine/Input';
 import { enemyScale, frameRating } from './powerCurve';
@@ -73,7 +73,7 @@ export function onlineSpawn(arena: Arena, mode: ModeId, players: RosterEntry[], 
   const spots = [P, E[0].pos, E[3]?.pos ?? E[1].pos, E[1].pos];
   return face(spots[i % spots.length].clone());
 }
-export interface BattleOptions { sensitivity: number; bloom: boolean; quality: 'low' | 'medium' | 'high' | 'ultra'; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; online?: OnlineSetup; expedition?: ExpeditionHooks; swarm?: SwarmHooks }
+export interface BattleOptions { sensitivity: number; bloom: boolean; quality: QualityName; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; online?: OnlineSetup; expedition?: ExpeditionHooks; swarm?: SwarmHooks }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
@@ -148,18 +148,16 @@ export class Battle {
     await initPhysics();
     if (this.disposed) return;
     const q = this.opts.quality;
-    setUltra(q === 'ultra');
-    setDetailed(q === 'high' || q === 'ultra');
+    const T = applyTier(q);
     this.renderer = new Renderer(this.container, {
-      bloom: this.opts.bloom && q !== 'low',
-      shadows: q !== 'low',
-      shadowMapSize: q === 'high' || q === 'ultra' ? 2048 : 1024,
-      // Low/Medium/High: the original look and settings. Ultra: AO, MSAA, soft shadows, colour grade.
-      softShadows: q === 'ultra',
-      pixelRatioCap: q === 'ultra' ? 2 : q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1,
-      ao: q === 'ultra',
-      msaa: q === 'ultra' ? 4 : 0,
-      grade: q === 'ultra',
+      bloom: this.opts.bloom && T.bloom,
+      shadows: T.shadows,
+      shadowMapSize: T.shadowMap,
+      softShadows: T.softShadows,
+      pixelRatioCap: T.pixelRatioCap,
+      ao: T.ao,
+      msaa: T.msaa,
+      grade: T.grade,
     });
     const canvas = this.renderer.renderer.domElement;
     this.input = new Input(canvas);

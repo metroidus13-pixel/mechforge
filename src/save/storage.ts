@@ -71,7 +71,7 @@ export interface Profile {
   settings: Settings;
 }
 
-export type Quality = 'low' | 'medium' | 'high' | 'ultra';
+export type Quality = 'performance' | 'low' | 'medium' | 'high' | 'ultra';
 
 export interface Settings {
   sensitivity: number;
@@ -89,7 +89,7 @@ export interface Settings {
   keyFire: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, volume: 0.7, music: 0.5, bloom: true, quality: 'high', invertY: false, shake: true, tutorialSeen: false, babyMode: false, keyFire: false };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, volume: 0.7, music: 0.5, bloom: true, quality: 'low', invertY: false, shake: true, tutorialSeen: false, babyMode: false, keyFire: false };
 
 function validSettings(raw: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -100,7 +100,7 @@ function validSettings(raw: unknown): Settings {
     volume: num(s.volume, d.volume, 0, 1),
     music: num(s.music, d.music, 0, 1),
     bloom: typeof s.bloom === 'boolean' ? s.bloom : d.bloom,
-    quality: s.quality === 'low' || s.quality === 'medium' || s.quality === 'high' || s.quality === 'ultra' ? s.quality : d.quality,
+    quality: s.quality === 'performance' || s.quality === 'low' || s.quality === 'medium' || s.quality === 'high' || s.quality === 'ultra' ? s.quality : d.quality,
     invertY: s.invertY === true,
     shake: s.shake !== false,
     tutorialSeen: s.tutorialSeen === true,
