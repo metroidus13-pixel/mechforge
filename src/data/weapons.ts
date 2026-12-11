@@ -77,9 +77,9 @@ export const WEAPONS: WeaponDef[] = [
   },
   {
     id: 'ha_colossus', category: 'artillery', name: 'CX-300 Colossus Mortar', maker: 'Red Mesa Warlord', tier: 4, price: 18000, rare: true,
-    mount: 'shoulder', size: 3, weight: 13, damage: 150, fireRate: 0.5, range: 440, accuracy: 0.92,
-    projectileSpeed: 85, splash: 11, magazine: 4, reloadTime: 5.0, heat: 10, energy: 0, projectile: 'artillery', lockGuided: true,
-    color: '#ffd04a', description: 'Pried off the Colossus. Faster cycling siege mortar with a wider blast. With a Tab lock, its shells steer down onto the target.',
+    mount: 'shoulder', size: 3, weight: 13, damage: 200, fireRate: 0.6, range: 460, accuracy: 0.92,
+    projectileSpeed: 85, splash: 12, magazine: 5, reloadTime: 4.0, heat: 9, energy: 0, projectile: 'artillery', lockGuided: true,
+    color: '#ffd04a', description: 'Pried off the Colossus. The best shoulder weapon: fast-cycling siege mortar with a huge blast. With a Tab lock, its shells steer down onto the target.',
   },
   {
     id: 'ml_cleaver', category: 'melee', name: 'MB-2 Cleaver', maker: 'Kessler Heavy Industries', tier: 1, price: 2400,
