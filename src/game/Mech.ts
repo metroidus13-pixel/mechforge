@@ -419,6 +419,8 @@ export class Mech {
     // ── visuals ──
     const root = this.model.root;
     root.position.copy(this.position);
+    // the character controller settles a few cm into flat ground: keep the feet on top of it
+    if (this.grounded && root.position.y < 0 && root.position.y > -0.4) root.position.y = 0;
     root.rotation.y = this.heading;
     const local = this.velocity.clone().applyAxisAngle(UP, -this.heading);
     const boostLevel = this.boosting ? 1 : jetting ? 0.9 : this.dashCooldown > 0.8 ? 1 : 0;
