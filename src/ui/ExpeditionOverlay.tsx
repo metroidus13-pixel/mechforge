@@ -70,6 +70,9 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
           <div className="xo-kicker">BEACON{x.time >= 60 ? ` · ${playTime(x.time)} in the Belt` : ""}</div>
           <h2>{resting?.name ?? x.beacon}</h2>
           <div className="xo-sub">Frame restored. Kits refilled. Scrap banked. Enemies have returned.</div>
+          <div className="xo-threat" title="Enemies grow tougher as your frame gets stronger (refits, cores, better parts), but slower than you do.">
+            Frame rating <b>{x.threat.rating.toFixed(2)}</b> · enemies <b>+{Math.round((x.threat.hp - 1) * 100)}%</b> structure, <b>+{Math.round((x.threat.dmg - 1) * 100)}%</b> damage
+          </div>
           <div className="xo-buttons">
             <button className="title-btn main small" onClick={() => { click(); resume(); }}><span>CONTINUE</span></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('map'); refresh(); }}><span>TRAVEL</span><small>{x.lit.length} beacon{x.lit.length === 1 ? '' : 's'} lit</small></button>

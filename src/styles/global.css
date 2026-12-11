@@ -813,3 +813,5 @@ input { -webkit-user-select: text; user-select: text; }
 .xo-x.xo-zoom { margin-left: 6px; font-size: 11px; padding: 5px 9px; color: #9a8f84; }
 .xo-x.xo-zoom.first { margin-left: 24px; }
 .xo-x.xo-zoom.on { color: #1a1410; background: var(--accent, #ff8a2a); border-color: transparent; }
+.xo-threat { font-size: 12px; color: #a99c8e; margin: -4px 0 14px; letter-spacing: 0.04em; }
+.xo-threat b { color: #ffb347; font-weight: 600; }

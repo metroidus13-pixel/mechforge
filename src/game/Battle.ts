@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { setUltra, setDetailed } from '../engine/gfxTier';
 import { Renderer } from '../engine/Renderer';
 import { Input } from '../engine/Input';
+import { enemyScale, frameRating } from './powerCurve';
 import { audio } from '../engine/AudioEngine';
 import { Physics, initPhysics } from '../physics/Physics';
 import { Effects } from '../effects/Effects';
@@ -250,6 +251,12 @@ export class Battle {
         m.armor *= DIFFICULTY.expeditionHealth;
         (m.stats as { armor: number }).armor = m.armor;
         m.outMult = DIFFICULTY.expeditionDamage * (champ?.dmg ?? 1);
+      }
+      if (this.opts.expedition) {
+        // enemies keep pace with your frame (refits, cores, better parts)
+        const sc = enemyScale(frameRating(this.player.stats), !!bossInfo);
+        if (sc.hp > 1.001) { m.reinforce(sc.hp); m.armor *= sc.hp; (m.stats as { armor: number }).armor = m.armor; }
+        m.outMult *= sc.dmg;
       }
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
@@ -716,6 +723,14 @@ export class Battle {
     }
 
     this.exp?.update(dt, combatLive);
+    // soundtrack: each region has its own theme, bosses their own track; combat brings in the drums
+    if (this.exp) {
+      audio.musicTrack(this.exp.musicTrack());
+      audio.musicCombat(this.exp.musicCombat());
+    } else {
+      audio.musicTrack('arena');
+      audio.musicCombat(true);
+    }
 
     // boss special attacks
     for (const b of this.bosses) {

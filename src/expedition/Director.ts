@@ -8,6 +8,7 @@ import type { EnemyDef } from './layout';
 import { REGIONS } from './regions';
 import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, WORLD_START, regionAt, worldWalkable, zoneAtWorld, type Placed, type WorldBeacon } from './world';
 import { MechModel } from '../mech/MechModel';
+import { enemyScale, frameRating } from '../game/powerCurve';
 import { softParticleTexture } from '../engine/materials';
 import type { SceneDef } from '../game/Scene';
 import { ECHO_LOGS, RADIO, SCENES, SPEAKERS, WREN_RUMOURS, WREN_TALK, lineTime, type Line } from './story';
@@ -114,6 +115,8 @@ export interface ExpeditionHud {
   caches: { id: string; x: number; z: number }[];
   /** Seconds in the world so far. */
   time: number;
+  /** Your frame's rating and how much enemies have grown to match it. */
+  threat: { rating: number; hp: number; dmg: number };
 }
 
 const KITS = 3;
@@ -312,6 +315,7 @@ export class ExpeditionDirector {
 
   /** After the final boss: a closing card over a slow crane shot, then free roam. */
   private creditsScene(home: THREE.Vector3, look: THREE.Vector3): void {
+    this.musicOverride = 'ending';
     this.once('credits', () => ({
       title: 'MECHFORGE', sub: 'The Foundry Belt is free. Thank you for playing.',
       lines: [
@@ -323,6 +327,7 @@ export class ExpeditionDirector {
       ],
       onEnd: () => {
         this.mark('ending');
+        window.setTimeout(() => { this.musicOverride = null; }, 60000);
         this.showBanner('EXPEDITION COMPLETE');
         this.say('ending');
         this.saveNow();
@@ -621,6 +626,17 @@ export class ExpeditionDirector {
     }
   }
 
+  /** Which track should play: the credits theme, the engaged boss's track, or the region you stand in. */
+  musicTrack(): string {
+    if (this.musicOverride) return this.musicOverride;
+    const b = this.bosses.find((x) => x.engaged && x.mech.alive);
+    if (b) return `boss:${b.region.region.id}`;
+    const p = this.host.player();
+    return regionAt(p.position.x, p.position.z).region.id;
+  }
+  musicCombat(): boolean { return this.deadT <= 0 && this.inCombat(); }
+  private musicOverride: string | null = null;
+
   isBoss(m: Mech): boolean { return this.bosses.some((b) => b.mech === m); }
   get bossActive(): boolean { return this.bosses.some((b) => b.engaged && b.mech.alive); }
   /** Enemies far from the player sleep (no AI, no physics) to keep the frame rate up. */
@@ -651,6 +667,7 @@ export class ExpeditionDirector {
         this.buildPickups();
       } else {
         this.host.message('The expedition is complete. The war is over.', 'good');
+        this.musicOverride = 'ending';
       }
       this.saveNow();
       return;
@@ -1120,6 +1137,7 @@ export class ExpeditionDirector {
       },
       caches: this.cacheObjs.filter((c) => c.open).map((c) => ({ id: c.spot.id, x: c.spot.x, z: c.spot.z })),
       time: this.state.time,
+      threat: (() => { const r = frameRating(p.stats); const e = enemyScale(r); return { rating: r, hp: e.hp, dmg: e.dmg }; })(),
     };
   }
 

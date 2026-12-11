@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Music } from './Music';
 
 export type SfxKind =
   | 'machinegun' | 'autocannon' | 'shotgun' | 'sniper' | 'energyRifle' | 'laser' | 'missile' | 'rocket' | 'artillery' | 'melee'
@@ -22,9 +23,8 @@ export class AudioEngine {
   private musicGain: GainNode | null = null;
   private musicMode: 'off' | 'menu' | 'battle' = 'off';
   private wantMode: 'off' | 'menu' | 'battle' = 'off';
-  private musicTimer = 0;
-  private nextBeat = 0;
-  private beat = 0;
+  private musicEngine: Music | null = null;
+  private wantTrack = '';
   private _musicVol = 0.5;
 
   /** Must be called from a user gesture. */
@@ -44,7 +44,7 @@ export class AudioEngine {
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       this.setupBoostLoop();
       this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = this._musicVol * 0.5;
+      this.musicGain.gain.value = this._musicVol * 0.6;
       this.musicGain.connect(this.master);
     }
     if (this.musicMode !== this.wantMode) this.startMusic(this.wantMode);
@@ -260,134 +260,33 @@ export class AudioEngine {
 
   set musicVolume(v: number) {
     this._musicVol = v;
-    if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(v * 0.5, this.ctx.currentTime, 0.1);
+    if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(v * 0.6, this.ctx.currentTime, 0.1);
   }
 
-  /** Switch the procedural soundtrack: a slow ambient pad for menus, a driving loop for battle. */
+  /** Switch the soundtrack: the main theme in menus, the arena track in battle (battles then pick their own track). */
   music(mode: 'off' | 'menu' | 'battle'): void {
     this.wantMode = mode;
+    if (mode === 'menu') this.wantTrack = 'menu';
+    else if (mode === 'battle' && this.wantTrack === 'menu') this.wantTrack = 'arena';
+    else if (mode === 'off') this.wantTrack = '';
     if (this.ctx) this.startMusic(mode);
   }
 
+  /** Battles name their track: a region, 'boss:<region>', 'arena' or 'ending'. */
+  musicTrack(id: string): void {
+    if (this.wantTrack === id) return;
+    this.wantTrack = id;
+    this.musicEngine?.play(id);
+  }
+
+  /** Exploring or fighting: combat layers come in and fade out a few seconds after the last enemy loses you. */
+  musicCombat(on: boolean): void { this.musicEngine?.setCombat(on); }
+
   private startMusic(mode: 'off' | 'menu' | 'battle'): void {
-    if (this.musicMode === mode) return;
     this.musicMode = mode;
-    window.clearInterval(this.musicTimer);
-    this.musicTimer = 0;
-    if (mode === 'off' || !this.ctx) return;
-    this.beat = 0;
-    this.nextBeat = this.ctx.currentTime + 0.1;
-    // look-ahead scheduler: queue notes slightly ahead of the audio clock
-    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 50);
-  }
-
-  private scheduleMusic(): void {
-    const ctx = this.ctx;
-    if (!ctx || !this.musicGain || ctx.state !== 'running') return;
-    const battle = this.musicMode === 'battle';
-    const step = battle ? 60 / 112 / 2 : 60 / 64; // eighth notes in battle, slow beats in menus
-    while (this.nextBeat < ctx.currentTime + 0.25) {
-      if (battle) this.battleStep(this.beat, this.nextBeat, step);
-      else this.menuStep(this.beat, this.nextBeat, step);
-      this.beat++;
-      this.nextBeat += step;
-    }
-  }
-
-  // A minor progression: Am, F, C, G (root frequencies)
-  private static ROOTS = [110, 87.31, 130.81, 98];
-
-  private menuStep(b: number, t: number, step: number): void {
-    const out = this.musicGain!;
-    if (b % 8 === 0) {
-      const root = AudioEngine.ROOTS[(b / 8) % 4];
-      // a slow detuned pad chord, low-passed
-      for (const [mult, det] of [[1, -6], [1.5, 5], [2, 3], [2.4, 0]] as const) this.pad(out, t, step * 8, root * mult, det, 0.05);
-    }
-    if (b % 2 === 1 && Math.random() < 0.5) {
-      const root = AudioEngine.ROOTS[Math.floor(b / 8) % 4];
-      const notes = [2, 3, 4, 4.5, 6];
-      this.pluck(out, t, root * notes[Math.floor(Math.random() * notes.length)], 0.035, 1.6);
-    }
-  }
-
-  private battleStep(b: number, t: number, step: number): void {
-    const out = this.musicGain!;
-    const bar = Math.floor(b / 16);
-    const root = AudioEngine.ROOTS[bar % 4] / 2;
-    const s = b % 16;
-    // kick on beats, snare on 2 and 4, hats on off-beats
-    if (s % 4 === 0) this.kick(out, t);
-    if (s === 4 || s === 12) this.noiseBurst(out, t, 0.16, 1800, 'bandpass', 0.18, 0.7);
-    if (s % 2 === 1) this.noiseBurst(out, t, 0.04, 8000, 'highpass', 0.05, 0.7);
-    // driving bass ostinato
-    const pattern = [1, 1, 2, 1, 1, 1.5, 1, 1.335];
-    this.bass(out, t, step * 0.9, root * pattern[s % 8], 0.13);
-    // a synth stab every other bar
-    if (bar % 2 === 1 && (s === 0 || s === 3 || s === 6)) for (const m of [4, 6, 8]) this.pluck(out, t, root * m, 0.025, 0.35);
-  }
-
-  private pad(out: AudioNode, t: number, dur: number, f: number, detune: number, vol: number): void {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    o.type = 'sawtooth';
-    o.frequency.value = f;
-    o.detune.value = detune;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(500, t);
-    lp.frequency.linearRampToValueAtTime(1100, t + dur * 0.5);
-    lp.frequency.linearRampToValueAtTime(500, t + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vol, t + dur * 0.35);
-    g.gain.linearRampToValueAtTime(0, t + dur * 1.05);
-    o.connect(lp).connect(g).connect(out);
-    o.start(t);
-    o.stop(t + dur * 1.1);
-  }
-
-  private pluck(out: AudioNode, t: number, f: number, vol: number, dur: number): void {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    o.type = 'triangle';
-    o.frequency.value = f;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
-    o.connect(g).connect(out);
-    o.start(t);
-    o.stop(t + dur + 0.05);
-  }
-
-  private bass(out: AudioNode, t: number, dur: number, f: number, vol: number): void {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    o.type = 'square';
-    o.frequency.value = f;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(900, t);
-    lp.frequency.exponentialRampToValueAtTime(180, t + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(lp).connect(g).connect(out);
-    o.start(t);
-    o.stop(t + dur + 0.02);
-  }
-
-  private kick(out: AudioNode, t: number): void {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    o.frequency.setValueAtTime(140, t);
-    o.frequency.exponentialRampToValueAtTime(40, t + 0.15);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.5, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-    o.connect(g).connect(out);
-    o.start(t);
-    o.stop(t + 0.32);
+    if (!this.ctx || !this.musicGain) return;
+    if (!this.musicEngine) this.musicEngine = new Music(this.ctx, this.musicGain, this.noise);
+    this.musicEngine.play(this.wantTrack);
   }
 
   stopLoops(): void {

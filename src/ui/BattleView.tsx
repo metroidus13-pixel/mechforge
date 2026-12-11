@@ -1,3 +1,4 @@
+import { audio } from '../engine/AudioEngine';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Battle, type BattleResult, type DuelSetup } from '../game/Battle';
 import type { Settings } from '../save/storage';
@@ -43,6 +44,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
       .then(() => {
         if (alive) setBattle(b);
         (window as unknown as { __battle?: Battle }).__battle = b;
+        (window as unknown as { __audio?: unknown }).__audio = audio;
       })
       .catch((e: unknown) => setError(String(e)));
     return () => {
