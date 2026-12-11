@@ -13,8 +13,8 @@ import { mergeStatic } from './merge';
  * Collision is simple and identical on every graphics tier, so both pilots see the same pit.
  */
 
-const R = 96; // radius of the fighting floor
-const WALL_H = 12;
+const R = 110; // radius of the fighting floor (boss frames are huge)
+const WALL_H = 16;
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -233,13 +233,13 @@ export function buildColosseumArena(scene: THREE.Scene, physics: Physics, opts: 
   const covers: { x: number; z: number; r: number }[] = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-    const x = Math.sin(a) * 48, z = Math.cos(a) * 48;
-    const h = 9 + (i % 3) * 4;
-    const colm = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3, h, 14), stone);
+    const x = Math.sin(a) * 56, z = Math.cos(a) * 56;
+    const h = 14 + (i % 3) * 5;
+    const colm = new THREE.Mesh(new THREE.CylinderGeometry(4, 4.6, h, 16), stone);
     colm.position.set(x, h / 2, z);
     colm.castShadow = colm.receiveShadow = true;
     group.add(colm);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.2, 1.4, 14), stoneDark);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.2, 1.8, 16), stoneDark);
     base.position.set(x, 0.7, z);
     group.add(base);
     // fallen drum beside it
@@ -249,9 +249,9 @@ export function buildColosseumArena(scene: THREE.Scene, physics: Physics, opts: 
     drum.position.set(x + Math.cos(a) * 6, 2.6, z - Math.sin(a) * 6);
     drum.castShadow = true;
     group.add(drum);
-    physics.addStaticCylinder(new THREE.Vector3(x, h / 2, z), h / 2, 3.2);
+    physics.addStaticCylinder(new THREE.Vector3(x, h / 2, z), h / 2, 4.8);
     physics.addStaticBox(drum.position.clone(), new THREE.Vector3(2.1, 2.6, 2.6), a);
-    covers.push({ x, z, r: 5 }, { x: drum.position.x, z: drum.position.z, r: 4 });
+    covers.push({ x, z, r: 7 }, { x: drum.position.x, z: drum.position.z, r: 4 });
   }
   // a low ring around the centre circle
   for (let i = 0; i < 4; i++) {
@@ -279,9 +279,9 @@ export function buildColosseumArena(scene: THREE.Scene, physics: Physics, opts: 
     sun,
     navPoints,
     half: R,
-    playerSpawn: { pos: new THREE.Vector3(0, 0, -72), heading: 0 },
+    playerSpawn: { pos: new THREE.Vector3(0, 0, -82), heading: 0 },
     enemySpawns: [
-      { pos: new THREE.Vector3(0, 0, 72), heading: Math.PI },
+      { pos: new THREE.Vector3(0, 0, 82), heading: Math.PI },
       { pos: new THREE.Vector3(-62, 0, 36), heading: Math.PI },
       { pos: new THREE.Vector3(62, 0, 36), heading: Math.PI },
       { pos: new THREE.Vector3(62, 0, -36), heading: 0 },

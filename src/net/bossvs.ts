@@ -35,10 +35,10 @@ export const ABILITY_TEXT: Record<BossAbility, string> = {
 
 export const pvpBoss = (id: string): PvpBoss => PVP_BOSSES.find((b) => b.id === id) ?? PVP_BOSSES[0];
 
-/** Size in the pit: real bosses range 1.55 to 2.7; pull them together so nobody is much easier to hit. */
+/** Size in the pit: huge, as in the expedition (2.2 to 2.8 times a normal frame); the smallest bosses are scaled up to match. */
 export function pvpScale(id: string): number {
   const s = ARCHETYPES[pvpBoss(id).id].boss?.scale ?? 2;
-  return 1.75 + (s - 2.1) * 0.25;
+  return 2.2 + (s - 1.55) * 0.5;
 }
 
 /** The BossInfo a pilot's boss uses in PvP: its kit only, no phases. */
