@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, regionAt } from '../expedition/world';
 import type { ExpeditionSave } from '../expedition/Director';
 
@@ -31,6 +32,12 @@ export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon,
   const xs = [...shown.flatMap((p) => [p.bounds.x0, p.bounds.x1]), ...links.flatMap((l) => l.rects.flatMap((r) => [r.x0, r.x1]))];
   const zs = [...shown.flatMap((p) => [p.bounds.z0, p.bounds.z1]), ...links.flatMap((l) => l.rects.flatMap((r) => [r.z0, r.z1]))];
   let x0 = Math.min(...xs) - PAD, x1 = Math.max(...xs) + PAD, z0 = Math.min(...zs) - PAD, z1 = Math.max(...zs) + PAD;
+  const svgRef = useRef<SVGSVGElement>(null);
+  /** Free zoom and pan on top of the region/world framing: scroll or +/- to zoom, drag to pan. */
+  const [view, setView] = useState<{ z: number; dx: number; dz: number }>({ z: 1, dx: 0, dz: 0 });
+  const drag = useRef<{ x: number; y: number; moved: boolean; id: number } | null>(null);
+  const dragged = useRef(false);
+  useEffect(() => { setView({ z: 1, dx: 0, dz: 0 }); }, [zoom]);
   if (zoom === 'region' && player) {
     // frame the region you are in, square, centred between it and you
     const b = regionAt(player.x, player.z).bounds;
@@ -38,9 +45,67 @@ export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon,
     const cx = ((b.x0 + b.x1) / 2) * 0.7 + player.x * 0.3, cz = ((b.z0 + b.z1) / 2) * 0.7 + player.z * 0.3;
     x0 = cx - size / 2; x1 = cx + size / 2; z0 = cz - size / 2; z1 = cz + size / 2;
   }
+  {
+    // apply the free zoom/pan
+    const cx = (x0 + x1) / 2 + view.dx, cz = (z0 + z1) / 2 + view.dz;
+    const hw = (x1 - x0) / 2 / view.z, hh = (z1 - z0) / 2 / view.z;
+    x0 = cx - hw; x1 = cx + hw; z0 = cz - hh; z1 = cz + hh;
+  }
+  const baseRef = useRef({ x0, x1, z0, z1 });
+  baseRef.current = { x0, x1, z0, z1 };
+  /** Client point to world metres (the map is mirrored in x: svg x = -world x, svg y = -world z). */
+  const toWorld = (clientX: number, clientY: number): [number, number] | null => {
+    const el = svgRef.current;
+    const m = el?.getScreenCTM();
+    if (!el || !m) return null;
+    const pt = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+    return [-pt.x, -pt.y];
+  };
+  const zoomBy = (f: number, at?: [number, number] | null) => {
+    setView((v) => {
+      const nz = Math.max(1, Math.min(10, v.z * f));
+      if (nz === v.z) return v;
+      const b = baseRef.current;
+      const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+      // keep the point under the cursor still
+      const px = at ? at[0] : cx, pz = at ? at[1] : cz;
+      const k = v.z / nz;
+      const ncx = px + (cx - px) * k, ncz = pz + (cz - pz) * k;
+      return nz <= 1.001 ? { z: 1, dx: 0, dz: 0 } : { z: nz, dx: v.dx + (ncx - cx), dz: v.dz + (ncz - cz) };
+    });
+  };
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, toWorld(e.clientX, e.clientY)); };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  });
+  const onDown = (e: React.PointerEvent) => { drag.current = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId }; dragged.current = false; };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    const el = svgRef.current;
+    if (!d || !el || view.z <= 1) return;
+    const dxp = e.clientX - d.x, dyp = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dxp, dyp) < 5) return;
+    d.moved = true; dragged.current = true;
+    const m = el.getScreenCTM();
+    if (!m) return;
+    // svg units per pixel
+    const ux = 1 / m.a, uy = 1 / m.d;
+    d.x = e.clientX; d.y = e.clientY;
+    setView((v) => ({ ...v, dx: v.dx + dxp * ux, dz: v.dz + dyp * uy }));
+  };
+  const onUp = () => { drag.current = null; };
   const k = Math.max(x1 - x0, z1 - z0) / 600; // label/marker scale in metres per "pixel"
   return (
-    <svg className="world-map" viewBox={`${-x1} ${-z1} ${x1 - x0} ${z1 - z0}`} preserveAspectRatio="xMidYMid meet">
+    <div className="world-map-wrap">
+    <div className="wm-zoom">
+      <button type="button" onClick={() => zoomBy(1.5)} title="Zoom in (or scroll)">+</button>
+      <button type="button" onClick={() => zoomBy(1 / 1.5)} title="Zoom out">−</button>
+      {view.z > 1 && <button type="button" className="wm-reset" onClick={() => setView({ z: 1, dx: 0, dz: 0 })} title="Reset zoom">⟲</button>}
+    </div>
+    <svg ref={svgRef} className={`world-map ${view.z > 1 ? 'zoomed' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp} viewBox={`${-x1} ${-z1} ${x1 - x0} ${z1 - z0}`} preserveAspectRatio="xMidYMid meet">
       <defs>
         <filter id="wm-smoke" x="-20%" y="-20%" width="140%" height="140%">
           <feTurbulence type="fractalNoise" baseFrequency="0.007" numOctaves="3" seed="7" result="n" />
@@ -80,7 +145,7 @@ export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon,
         const here = save.beacon === b.gid;
         const can = lit && !!onBeacon && !travelBlocked;
         return (
-          <g key={b.gid} className={`wm-beacon ${lit ? 'lit' : ''} ${here ? 'here' : ''} ${can ? 'can' : ''}`} onClick={can ? () => onBeacon!(b.gid) : undefined}>
+          <g key={b.gid} className={`wm-beacon ${lit ? 'lit' : ''} ${here ? 'here' : ''} ${can ? 'can' : ''}`} onClick={can ? () => { if (!dragged.current) onBeacon!(b.gid); } : undefined}>
             <circle cx={b.x} cy={-b.z} r={9 * k} className="hit" />
             <path d={`M${b.x} ${-b.z - 7 * k}L${b.x + 5 * k} ${-b.z}L${b.x} ${-b.z + 7 * k}L${b.x - 5 * k} ${-b.z}Z`} />
             <title>{lit ? (can ? `Travel to ${b.name}` : b.name) : 'Unlit beacon'}</title>
@@ -128,5 +193,6 @@ export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon,
         </text>
       ))}
     </svg>
+    </div>
   );
 }

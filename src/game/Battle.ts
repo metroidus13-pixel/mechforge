@@ -317,7 +317,7 @@ export class Battle {
       spawn: (arch, pos, heading, o) => self.spawnEnemy(arch, 0, false, { pos, heading }, o),
       remove: (m) => self.removeMech(m),
       respawnPlayer: (pos, heading) => self.respawnPlayer(pos, heading),
-      setBossEngaged: (m, on) => { const b = self.bosses.find((x) => x.mech === m); if (b) b.engaged = on; },
+      setBossEngaged: (m, on) => { const b = self.bosses.find((x) => x.mech === m); if (b) b.engaged = on; m.bossShield = !on; },
       message: (t, k) => self.pushMessage(t, k),
       explosion: (pos, size) => self.effects.explosion(pos, size),
       setMenuPause: (on) => self.setMenuPause(on),

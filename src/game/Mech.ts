@@ -57,6 +57,8 @@ export class Mech {
   readonly velocity = new THREE.Vector3();
   /** Invisible walls: when set, the frame can't move to a point where this returns false. */
   confine: ((x: number, z: number) => boolean) | null = null;
+  /** Expedition bosses take no damage until their fight starts. */
+  bossShield = false;
   private impulse = new THREE.Vector3();
   heading = 0; // legs yaw
   torsoYaw = 0; // world yaw of torso
@@ -165,6 +167,11 @@ export class Mech {
       const shown = amount * (1 - this.stats.armorResist);
       if (attacker) attacker.damageDealt += shown;
       ctx.onDamage(this, shown, attacker, point);
+      return;
+    }
+    if (this.bossShield) {
+      // a boss can't be hurt until you step into its arena and it wakes
+      ctx.effects.sparks(point, new THREE.Vector3(0, 1, 0), 6, '#7fd0ff', 8);
       return;
     }
     amount *= this.damageMult * this.takenMult;
