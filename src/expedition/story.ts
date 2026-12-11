@@ -212,6 +212,10 @@ export const RADIO: Record<string, Line[]> = {
   bossGate: [{ who: 'wren', text: 'Whatever is behind that gate, the lantern will bring you back. Go.' }],
   firstMimic: [{ who: 'wren', text: 'That one was human-shaped. It dropped something. If it\'s a part, walk over it and it\'s yours: the garage can fit it.' }],
   firstSalvage: [{ who: 'wren', text: 'Mimic salvage. The Anvil copied our frames, so the parts fit ours. Try it at the garage.' }],
+  firstChampion: [{ who: 'wren', text: 'That one has a name. Champions are the worst the Belt has left. You don\'t have to fight it, but if you fell it, its core is worth wiring into your frame.' }],
+  firstChampionFelled: [{ who: 'wren', text: 'A champion\'s core. Take it to the garage: it counts as a Frame Core. And it stays dead.' }],
+  firstCache: [{ who: 'wren', text: 'A Lamplighter cache! We hid them all over the Belt before the fall. Two in every region, near the cliffs. Listen for the chime.' }],
+  firstRelic: [{ who: 'wren', text: 'That\'s a piece of the old Lamplighter frame. One relic in every region. Find them all and you could walk the Belt in the frame we wore.' }],
   ending: [{ who: 'wren', text: 'The Belt is ours now. Every lantern still works, and there are champions and caches out there we never found. Take your time.' }],
   cores: [{ who: 'wren', text: 'You\'ve earned Frame Cores. The garage can wire them into your frame: Refit Bay for parts, Frame Cores for everything else.' }],
 };

@@ -178,6 +178,7 @@ function validExpedition(e: unknown): ExpeditionSave {
   out.logs = strs(x.logs).filter((id) => ECHO_LOGS.some((l) => l.id === id));
   out.gifts = Array.isArray(x.gifts) ? x.gifts.filter((n): n is number => typeof n === 'number') : [];
   out.talks = Math.max(0, Math.floor(Number(x.talks) || 0));
+  out.caches = strs(x.caches);
   return out;
 }
 

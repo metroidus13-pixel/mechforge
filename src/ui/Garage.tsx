@@ -399,7 +399,10 @@ function Price({ id, price, profile, unlocked, req, rare }: { id: string; price:
   const sandbox = useContext(SandboxCtx);
   if (sandbox) return rare ? <span className="tag rare">BOSS ONLY · NOT IN DUELS</span> : <span className="tag owned">UNLOCKED</span>;
   if (profile.owned.includes(id)) return <span className={`tag owned ${rare ? 'rare' : ''}`}>{rare ? 'RARE · OWNED' : 'OWNED'}</span>;
-  if (rare) return <span className="tag rare">{hasPart(id) && getPart(id).salvage ? 'MIMIC SALVAGE' : 'BOSS REWARD'}</span>;
+  if (rare) {
+    const def = hasPart(id) ? getPart(id) : WEAPONS.find((w) => w.id === id);
+    return <span className="tag rare">{def && 'salvage' in def && def.salvage ? 'MIMIC SALVAGE' : def?.cache ? 'LAMPLIGHTER CACHE' : 'BOSS REWARD'}</span>;
+  }
   if (!unlocked) return <span className="tag locked" title="Renown: 6 per region cleared, 1 per beacon lit, 1 per bounty won">LOCKED · RENOWN {req}</span>;
   return <span className={`tag price ${profile.credits < price ? 'short' : ''}`}>₵ {price.toLocaleString()}</span>;
 }

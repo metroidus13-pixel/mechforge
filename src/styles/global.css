@@ -797,3 +797,16 @@ input { -webkit-user-select: text; user-select: text; }
 .cn-pips { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 3px; align-items: center; }
 .cn-pips i { width: 9px; height: 9px; transform: rotate(45deg); border: 1px solid rgba(127, 232, 255, 0.6); }
 .cn-pips i.on { background: #7fe8ff; box-shadow: 0 0 6px #7fe8ff; }
+
+/* ── champions and Lamplighter caches ── */
+.enemy-marker.champion .em-diamond { border-color: #ffcf3a; width: 13px; height: 13px; left: -6.5px; top: -21px; box-shadow: 0 0 8px rgba(255, 207, 58, 0.7); }
+.enemy-marker.champion.targeted .em-diamond { background: #ffcf3a; }
+.enemy-marker.champion .em-struct { background: #ffcf3a; }
+.wm-champ circle { fill: rgba(255, 90, 60, 0.18); stroke: #ff5a3c; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.wm-champ path { fill: #ffcf3a; }
+.wm-cache { fill: #ffb347; stroke: #2a1a08; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lg-champ { background: #ffcf3a; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.lg-cache { background: #ffb347; }
+.xo-extras { float: right; display: flex; gap: 12px; letter-spacing: 0.08em; text-transform: none; }
+.xo-extras em { font-style: normal; color: var(--dim, #8a857c); }
+.xo-extras em.got { color: #ffcf3a; }

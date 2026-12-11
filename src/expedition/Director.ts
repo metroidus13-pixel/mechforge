@@ -10,6 +10,8 @@ import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, WORLD_START, regionAt, world
 import { MechModel } from '../mech/MechModel';
 import type { SceneDef } from '../game/Scene';
 import { ECHO_LOGS, RADIO, SCENES, SPEAKERS, WREN_RUMOURS, WREN_TALK, lineTime, type Line } from './story';
+import { CACHE_REWARDS, type ChampionDef } from './champions';
+import { optionalSpots, type CacheSpot } from './optional';
 import { EMPTY_INVENTORY, ITEMS, MATERIALS, canCraft, craft, itemDef, type Inventory, type ItemId, type MaterialId } from './crafting';
 
 /** What survives between sessions of the expedition (saved in the profile). Ids are global ("region:id"). */
@@ -33,8 +35,10 @@ export interface ExpeditionSave {
   gifts: number[];
   /** Rumours heard from Wren (cycles). */
   talks: number;
+  /** Lamplighter caches opened (ids "region:0|1"). */
+  caches: string[];
 }
-export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'], seen: [], logs: [], gifts: [], talks: 0 };
+export const EMPTY_EXPEDITION: ExpeditionSave = { beacon: null, lit: [], gates: [], drop: null, scrap: 0, inv: structuredClone(EMPTY_INVENTORY), taken: [], visited: ['rustgate'], seen: [], logs: [], gifts: [], talks: 0, caches: [] };
 
 export interface ExpeditionHooks {
   state: ExpeditionSave;
@@ -47,13 +51,19 @@ export interface ExpeditionHooks {
   bossDefeated(region: string): string;
   /** Mimic salvage picked up: grant a humanoid part not yet owned. Returns its name, or null when every one is owned. */
   salvage?(): string | null;
+  /** Champions already felled (they never come back). */
+  champions?: string[];
+  /** A champion fell: record it (worth a Frame Core). */
+  championDefeated?(id: string): void;
+  /** A Lamplighter relic was found in a cache: grant the part or weapon. Returns its name, or null if already owned. */
+  relic?(id: string): string | null;
 }
 
 export interface ExpeditionHost {
   readonly scene: THREE.Scene;
   readonly input: Input;
   player(): Mech;
-  spawn(arch: ArchetypeId, pos: THREE.Vector3, heading: number, o: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number }): Mech;
+  spawn(arch: ArchetypeId, pos: THREE.Vector3, heading: number, o: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number; champion?: { name: string; paint: { primary: string; secondary: string; glow: string }; dmg: number } }): Mech;
   remove(m: Mech): void;
   respawnPlayer(pos: THREE.Vector3, heading: number): void;
   setBossEngaged(m: Mech, on: boolean): void;
@@ -95,6 +105,10 @@ export interface ExpeditionHud {
   /** Radio call on screen (non-blocking dialogue). */
   radio: { speaker: string; role: string; color: string; text: string } | null;
   logs: string[];
+  /** Champions felled (ids) and the ones you have seen but not yet felled, with their map position. */
+  champions: { felled: string[]; seen: { id: string; name: string; x: number; z: number }[] };
+  /** Lamplighter caches opened, with their map position. */
+  caches: { id: string; x: number; z: number }[];
 }
 
 const KITS = 3;
@@ -162,11 +176,20 @@ export class ExpeditionDirector {
   private salvage: { x: number; z: number; region: string; obj: THREE.Object3D; t: number }[] = [];
   private logGroup = new THREE.Group();
   private lowWarned = false;
+  /** Named elites off the main route (one per open region until felled). */
+  private champs: { def: ChampionDef; mech: Mech; x: number; z: number }[] = [];
+  private felled: string[];
+  private cacheObjs: { spot: CacheSpot; obj: THREE.Group; lid: THREE.Object3D; lamp: THREE.MeshStandardMaterial; light: THREE.PointLight | null; open: boolean }[] = [];
+  private cacheGroup = new THREE.Group();
+  /** Caches whose chime you have heard this session. */
+  private chimed = new Set<string>();
 
   constructor(private host: ExpeditionHost, private arena: ExpeditionArena, private hooks: ExpeditionHooks) {
     this.state = { ...structuredClone(EMPTY_EXPEDITION), ...structuredClone(hooks.state ?? EMPTY_EXPEDITION) };
     this.scrap = this.state.scrap ?? 0;
     this.cleared = [...hooks.cleared];
+    this.felled = [...(hooks.champions ?? [])];
+    host.scene.add(this.cacheGroup);
     host.scene.add(this.pickupGroup);
     host.scene.add(this.logGroup);
   }
@@ -413,6 +436,7 @@ export class ExpeditionDirector {
     this.placeDrop();
     this.buildPickups();
     this.buildLogs();
+    this.buildCaches();
     this.placeWren();
     const b = WORLD_BEACONS.find((x) => x.gid === this.state.beacon);
     return b ? { pos: this.beaconSpot(b), heading: b.heading } : { pos: new THREE.Vector3(WORLD_START.x, 0, WORLD_START.z), heading: WORLD_START.heading };
@@ -425,8 +449,10 @@ export class ExpeditionDirector {
   private spawnAll(): void {
     for (const e of this.enemies) if (e.mech) this.host.remove(e.mech);
     for (const b of this.bosses) this.host.remove(b.mech);
+    for (const c of this.champs) this.host.remove(c.mech);
     this.enemies = [];
     this.bosses = [];
+    this.champs = [];
     for (const p of PLACED) {
       if (!this.isOpen(p.region.id)) continue;
       const lvl = Math.min(3, Math.floor((p.region.difficulty - 2) / 2));
@@ -446,6 +472,105 @@ export class ExpeditionDirector {
       const lvl = Math.min(3, Math.floor((REGIONS.find((r) => r.id === l.to)!.difficulty - 2) / 2));
       for (const def of l.enemies) this.enemies.push({ def, region: l.to, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl }) });
     }
+    for (const p of PLACED) if (this.isOpen(p.region.id)) this.spawnChampion(p.region.id);
+  }
+
+  /** A region's champion, unless it has already been felled. */
+  private spawnChampion(region: string): void {
+    const spot = optionalSpots().champions.find((c) => c.def.region === region);
+    if (!spot || this.felled.includes(spot.def.id) || this.champs.some((c) => c.def.id === spot.def.id)) return;
+    const R = REGIONS.find((r) => r.id === region)!;
+    const lvl = Math.min(3, Math.floor((R.difficulty - 2) / 2) + 1);
+    const d = spot.def;
+    const m = this.host.spawn(d.arch, new THREE.Vector3(spot.x, 0, spot.z), spot.heading, {
+      leash: 30, aggro: 50, elite: true, power: d.power, level: lvl,
+      champion: { name: `${d.name}, ${d.title}`, paint: d.paint, dmg: d.dmg },
+    });
+    this.champs.push({ def: d, mech: m, x: spot.x, z: spot.z });
+  }
+
+  /** Lamplighter caches in every open region: sealed crates with a small amber lamp, tucked against the cliffs. */
+  private buildCaches(): void {
+    for (const c of this.cacheObjs) c.light?.removeFromParent();
+    this.cacheGroup.clear();
+    this.cacheObjs = [];
+    const body = new THREE.MeshStandardMaterial({ color: '#3a3128', roughness: 0.75, metalness: 0.35 });
+    const trim = new THREE.MeshStandardMaterial({ color: '#7a6448', roughness: 0.5, metalness: 0.7 });
+    for (const spot of optionalSpots().caches) {
+      if (!this.isOpen(spot.region)) continue;
+      const open = this.state.caches.includes(spot.id);
+      const g = new THREE.Group();
+      g.position.set(spot.x, 0, spot.z);
+      g.rotation.y = spot.heading;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 1.4), body);
+      box.position.y = 0.55;
+      box.castShadow = true;
+      const bandA = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.14, 1.46), trim);
+      bandA.position.y = 0.3;
+      const bandB = bandA.clone();
+      bandB.position.y = 0.85;
+      // the lid hinges at the back edge
+      const hinge = new THREE.Group();
+      hinge.position.set(0, 1.1, -0.7);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.22, 1.5), body);
+      lid.position.set(0, 0.11, 0.75);
+      const sigil = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.5), trim);
+      sigil.position.set(0, 0.24, 0.75);
+      sigil.rotation.y = Math.PI / 4;
+      hinge.add(lid, sigil);
+      if (open) hinge.rotation.x = -1.9;
+      // a little lantern on a hook: the only tell
+      const lamp = new THREE.MeshStandardMaterial({ color: '#2a1a08', emissive: '#ffb347', emissiveIntensity: open ? 0 : 3 });
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), trim);
+      post.position.set(1.4, 1.2, -0.4);
+      const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), lamp);
+      bulb.position.set(1.4, 2.3, -0.1);
+      bulb.scale.y = 1.4;
+      g.add(box, bandA, bandB, hinge, post, bulb);
+      let light: THREE.PointLight | null = null;
+      if (!open) {
+        light = new THREE.PointLight('#ffb347', 2.5, 9, 2);
+        light.position.set(1.4, 2.2, 0);
+        g.add(light);
+      }
+      this.cacheGroup.add(g);
+      this.cacheObjs.push({ spot, obj: g, lid: hinge, lamp, light, open });
+    }
+  }
+
+  private openCache(c: (typeof this.cacheObjs)[number]): void {
+    if (c.open) return;
+    c.open = true;
+    if (!this.state.caches.includes(c.spot.id)) this.state.caches.push(c.spot.id);
+    c.lamp.emissiveIntensity = 0;
+    c.light?.removeFromParent();
+    c.light = null;
+    const reward = CACHE_REWARDS[c.spot.region]?.[c.spot.slot] ?? { scrap: 1000 };
+    const pos = this.host.player().position;
+    audio.play('reloadDone', pos, 1);
+    this.host.explosion(new THREE.Vector3(c.spot.x, 1.6, c.spot.z), 0.4);
+    const found = this.state.caches.length;
+    if (reward.relic) {
+      const name = this.hooks.relic?.(reward.relic) ?? null;
+      if (name) {
+        this.showBanner('RELIC RECOVERED');
+        this.host.message(`Lamplighter relic: ${name} added to your garage`, 'good');
+      } else {
+        this.scrap += 2500;
+        this.host.message('The relic here is one you already carry: +2500 scrap', 'good');
+      }
+      this.say('firstRelic');
+    } else {
+      this.showBanner('CACHE OPENED');
+      const bits: string[] = [];
+      if (reward.scrap) { this.scrap += reward.scrap; bits.push(`+${reward.scrap} scrap`); }
+      for (const [k, n] of Object.entries(reward.materials ?? {})) { this.state.inv.materials[k as MaterialId] = (this.state.inv.materials[k as MaterialId] ?? 0) + (n ?? 0); bits.push(`+${n} ${MATERIALS[k as MaterialId].name}`); }
+      for (const [k, n] of Object.entries(reward.items ?? {})) { const def = itemDef(k as ItemId); this.state.inv.items[def.id] = Math.min(def.max, (this.state.inv.items[def.id] ?? 0) + (n ?? 0)); bits.push(`+${n} ${def.name}`); }
+      this.host.message(`Lamplighter cache: ${bits.join(', ')}`, 'good');
+      this.say('firstCache');
+    }
+    this.host.message(`Caches found: ${found}/${optionalSpots().caches.length}`, 'info');
+    this.saveNow();
   }
 
   /** Material pickups along every open region's route (deterministic places; they return when you rest). */
@@ -517,6 +642,24 @@ export class ExpeditionDirector {
       this.saveNow();
       return;
     }
+    const champ = this.champs.find((c) => c.mech === m);
+    if (champ) {
+      const d = champ.def;
+      this.champs = this.champs.filter((c) => c !== champ);
+      if (!this.felled.includes(d.id)) this.felled.push(d.id);
+      this.hooks.championDefeated?.(d.id);
+      const scav0 = this.host.player().stats.scavenge;
+      const gain = Math.round((1400 + REGIONS.findIndex((r) => r.id === d.region) * 450) * (1 + scav0));
+      this.scrap += gain;
+      this.showBanner(`${d.name} FELLED`);
+      this.host.message(`Champion felled: +${gain} scrap · +1 Frame Core`, 'good');
+      const mat = (Object.keys(MATERIALS) as MaterialId[]).find((k) => MATERIALS[k].region === d.region) ?? 'alloy';
+      this.addMaterial(mat, 3);
+      this.radioQ.push({ who: 'wren', text: d.felled });
+      this.say('firstChampionFelled');
+      this.saveNow();
+      return;
+    }
     const e = this.enemies.find((x) => x.mech === m);
     const scav = this.host.player().stats.scavenge;
     const gain = Math.round(260 * (ARCHETYPES[e?.def.arch ?? 'scout']?.threat ?? 1) * (e?.def.elite ? 2 : 1) * (1 + scav));
@@ -551,6 +694,8 @@ export class ExpeditionDirector {
     const m = this.host.spawn(B.arch, new THREE.Vector3(B.x + p.ox, 0, B.z + p.oz), B.heading, { ...B, level: lvl });
     this.host.setBossEngaged(m, false);
     this.bosses.push({ region: p, mech: m, engaged: false });
+    this.spawnChampion(region);
+    this.buildCaches();
   }
 
   private dropSalvage(x: number, z: number, region: string): void {
@@ -691,13 +836,15 @@ export class ExpeditionDirector {
   private inCombat(): boolean {
     if (this.bossActive) return true;
     const pos = this.host.player().position;
-    return this.enemies.some((e) => e.mech && e.mech.alive && e.mech.lockTarget === this.host.player() && e.mech.position.distanceTo(pos) < 90);
+    const hunting = (m: Mech | null) => !!m && m.alive && m.lockTarget === this.host.player() && m.position.distanceTo(pos) < 90;
+    return this.enemies.some((e) => hunting(e.mech)) || this.champs.some((c) => hunting(c.mech));
   }
 
   private showBanner(text: string): void { this.banner = text; this.bannerT = 3; }
 
   private enemiesNear(pos: THREE.Vector3, r: number): boolean {
-    return this.enemies.some((e) => e.mech && e.mech.alive && e.mech.position.distanceTo(pos) < r && e.mech.lockTarget === this.host.player());
+    const near = (m: Mech | null) => !!m && m.alive && m.position.distanceTo(pos) < r && m.lockTarget === this.host.player();
+    return this.enemies.some((e) => near(e.mech)) || this.champs.some((c) => near(c.mech));
   }
 
   update(dt: number, live: boolean): void {
@@ -776,6 +923,37 @@ export class ExpeditionDirector {
       this.radioQ.unshift({ who: 'log', text: `${log.title}. ${log.text}` });
       this.radioCur = null;
       this.say('firstLog');
+    }
+    // champions: Wren's hint when you first walk a region, a warning when you first see one
+    const regHere = regionAt(pos.x, pos.z).region.id;
+    for (const c of this.champs) {
+      if (!c.mech.alive) continue;
+      if (c.def.region === regHere && !this.seen(`champ:hint:${c.def.id}`) && !this.radioCur && !this.radioQ.length && this.seen(`scene:region:${regHere}`) && worldWalkable(pos.x, pos.z)) {
+        this.mark(`champ:hint:${c.def.id}`);
+        this.radioQ.push({ who: 'wren', text: c.def.hint });
+      }
+      if (!this.seen(`champ:seen:${c.def.id}`) && c.mech.position.distanceTo(pos) < 65) {
+        this.mark(`champ:seen:${c.def.id}`);
+        this.showBanner(c.def.name);
+        this.host.message(`${c.def.title}: a champion. Fell it for a Frame Core.`, 'warn');
+        this.say('firstChampion');
+      }
+    }
+    // caches: the lamp flickers, and you hear a chime when you get close
+    let nearCache: (typeof this.cacheObjs)[number] | null = null;
+    for (const c of this.cacheObjs) {
+      if (c.open) { if (c.lid.rotation.x > -1.9) c.lid.rotation.x = Math.max(-1.9, c.lid.rotation.x - dt * 3); continue; }
+      const dd = Math.hypot(pos.x - c.spot.x, pos.z - c.spot.z);
+      if (dd > 60) continue;
+      const fl = 2.4 + Math.sin(performance.now() * 0.004 + c.spot.x) * 0.6 + (Math.random() < 0.03 ? -1.5 : 0);
+      c.lamp.emissiveIntensity = fl;
+      if (c.light) c.light.intensity = fl;
+      if (dd < 28 && !this.chimed.has(c.spot.id)) {
+        this.chimed.add(c.spot.id);
+        audio.play('ui', pos, 0.7);
+        this.host.message('A Lamplighter chime rings somewhere close…', 'info');
+      }
+      if (dd < 4.5) nearCache = c;
     }
     if (this.wren) {
       const w = this.wren.model;
@@ -856,6 +1034,11 @@ export class ExpeditionDirector {
         this.say(g.kind === 'boss' ? 'bossGate' : 'shortcut');
       };
     }
+    if (!act && nearCache) {
+      const c = nearCache;
+      this.prompt = 'E · Open Lamplighter cache';
+      act = () => this.openCache(c);
+    }
     if (!act && this.wren && Math.hypot(pos.x - this.wren.x, pos.z - this.wren.z) < 7) {
       const stage = Math.min(WREN_TALK.length - 1, this.cleared.length);
       this.prompt = `E · Talk to Wren${!this.seen(`talk:${stage}`) ? '  ◆' : ''}`;
@@ -917,8 +1100,13 @@ export class ExpeditionDirector {
       buffs: [...this.buffs].map(([id, left]) => ({ id, left: Math.ceil(left) })),
       radio: this.radioCur ? { speaker: SPEAKERS[this.radioCur.line.who].name, role: SPEAKERS[this.radioCur.line.who].role, color: SPEAKERS[this.radioCur.line.who].color, text: this.radioCur.line.text } : null,
       logs: [...this.state.logs],
+      champions: {
+        felled: [...this.felled],
+        seen: this.champs.filter((c) => c.mech.alive && this.seen(`champ:seen:${c.def.id}`)).map((c) => ({ id: c.def.id, name: c.def.name, x: c.x, z: c.z })),
+      },
+      caches: this.cacheObjs.filter((c) => c.open).map((c) => ({ id: c.spot.id, x: c.spot.x, z: c.spot.z })),
     };
   }
 
-  dispose(): void { this.pickupGroup.removeFromParent(); this.logGroup.removeFromParent(); this.removeWren(); }
+  dispose(): void { this.cacheGroup.removeFromParent(); this.pickupGroup.removeFromParent(); this.logGroup.removeFromParent(); this.removeWren(); }
 }

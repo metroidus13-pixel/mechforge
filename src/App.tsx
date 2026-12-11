@@ -18,7 +18,8 @@ import type { ArenaId } from './data/missions';
 import type { Loadout } from './mech/types';
 import { boardStage, settleBattle, settleBoss, type Settlement } from './game/economy';
 import { getRegion } from './expedition/regions';
-import { MIMIC_PARTS, getPart } from './data/parts';
+import { MIMIC_PARTS, getPart, hasPart } from './data/parts';
+import { getWeapon } from './data/weapons';
 import { EXPEDITION } from './data/missions';
 import { EMPTY_EXPEDITION } from './expedition/Director';
 import { ExpeditionScreen } from './ui/ExpeditionScreen';
@@ -106,6 +107,16 @@ export default function App() {
             setProfile((p) => { const n = { ...p, owned: p.owned.includes(id) ? p.owned : [...p.owned, id] }; profileRef.current = n; return n; });
             profileRef.current = { ...profileRef.current, owned: [...profileRef.current.owned, id] };
             return getPart(id).name;
+          },
+          champions: profile.champions,
+          championDefeated: (id) => {
+            setProfile((p) => { const n = p.champions.includes(id) ? p : { ...p, champions: [...p.champions, id] }; profileRef.current = n; return n; });
+          },
+          relic: (id) => {
+            if (profileRef.current.owned.includes(id)) return null;
+            setProfile((p) => { const n = { ...p, owned: p.owned.includes(id) ? p.owned : [...p.owned, id] }; profileRef.current = n; return n; });
+            profileRef.current = { ...profileRef.current, owned: [...profileRef.current.owned, id] };
+            return hasPart(id) ? getPart(id).name : getWeapon(id).name;
           },
         } : undefined}
         onMenu={() => setScreen({ id: 'menu' })}

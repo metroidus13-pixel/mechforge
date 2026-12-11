@@ -5,6 +5,8 @@ import { WORLD_BEACONS } from '../expedition/world';
 import { ITEMS, MATERIALS, canCraft, type MaterialId } from '../expedition/crafting';
 import { ECHO_LOGS } from '../expedition/story';
 import { REGIONS } from '../expedition/regions';
+import { CHAMPIONS } from '../expedition/champions';
+import { optionalSpots } from '../expedition/optional';
 import { WorldMap } from './WorldMap';
 import { audio } from '../engine/AudioEngine';
 
@@ -45,12 +47,12 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
           </div>
           <div className="xo-mapwrap">
             <WorldMap save={{ lit: x.lit, beacon: x.beaconId, drop: x.drop ? { ...x.drop, amount: 0 } : null }} visited={x.visited} cleared={x.cleared} gates={x.gates} player={x.player}
-              travelBlocked={x.inCombat}
+              travelBlocked={x.inCombat} champions={x.champions.seen} caches={x.caches}
               onBeacon={(gid) => { click(); if (exp.travel(gid)) battle.requestLock(); else refresh(); }} />
           </div>
           <div className="xo-foot">
             {x.inCombat ? <span className="warn">You are in combat: fast travel is blocked until no enemy is hunting you.</span> : <span>Click a lit beacon (◆) to travel there. Regions you have not set foot in stay under smoke.</span>}
-            <span className="legend"><i className="lg-you" /> You <i className="lg-lit" /> Lit beacon <i className="lg-unlit" /> Unlit <i className="lg-drop" /> Dropped scrap</span>
+            <span className="legend"><i className="lg-you" /> You <i className="lg-lit" /> Lit beacon <i className="lg-unlit" /> Unlit <i className="lg-drop" /> Dropped scrap <i className="lg-champ" /> Champion <i className="lg-cache" /> Opened cache</span>
           </div>
         </div>
       )}
@@ -63,7 +65,7 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
             <button className="title-btn main small" onClick={() => { click(); resume(); }}><span>CONTINUE</span></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('map'); refresh(); }}><span>TRAVEL</span><small>{x.lit.length} beacon{x.lit.length === 1 ? '' : 's'} lit</small></button>
             <button className="title-btn small" onClick={() => { click(); exp.openMenu('craft'); refresh(); }}><span>CRAFT</span><small>Items from materials</small></button>
-            <button className="title-btn small" onClick={() => { click(); exp.openMenu('archive'); refresh(); }}><span>ARCHIVE</span><small>{x.logs.length} of {ECHO_LOGS.length} echo logs found</small></button>
+            <button className="title-btn small" onClick={() => { click(); exp.openMenu('archive'); refresh(); }}><span>ARCHIVE</span><small>{x.logs.length}/{ECHO_LOGS.length} logs · {x.champions.felled.length}/{CHAMPIONS.length} champions · {x.caches.length}/{optionalSpots().caches.length} caches</small></button>
             <button className="title-btn small" onClick={() => { click(); leave(onGarage); }}><span>EDIT AT GARAGE</span><small>Refit parts, spend Frame Cores · you return here</small></button>
             <button className="title-btn small" onClick={() => { click(); leave(onMenu); }}><span>RETURN TO MENU</span><small>Progress is saved here</small></button>
           </div>
@@ -71,11 +73,16 @@ export function ExpeditionOverlay({ battle, x, onMenu, onGarage }: Props) {
       )}
       {x.menu === 'archive' && (
         <div className="xo-panel archive">
-          <div className="xo-head"><span>ARCHIVE</span><b>Echo logs · {x.logs.length}/{ECHO_LOGS.length}</b><button className="xo-x" onClick={() => { click(); back(); }}>◂ BEACON</button></div>
+          <div className="xo-head"><span>ARCHIVE</span><b>Echo logs {x.logs.length}/{ECHO_LOGS.length} · Champions {x.champions.felled.length}/{CHAMPIONS.length} · Caches {x.caches.length}/{optionalSpots().caches.length}</b><button className="xo-x" onClick={() => { click(); back(); }}>◂ BEACON</button></div>
           <div className="xo-logs">
             {REGIONS.map((r) => (
               <div key={r.id} className="xo-logregion">
-                <div className="xo-logtitle">{x.visited.includes(r.id) ? r.name.toUpperCase() : 'UNCHARTED'}</div>
+                <div className="xo-logtitle">{x.visited.includes(r.id) ? r.name.toUpperCase() : 'UNCHARTED'}
+                  <span className="xo-extras">
+                    <em className={x.champions.felled.includes(CHAMPIONS.find((c) => c.region === r.id)?.id ?? '') ? 'got' : ''}>{x.champions.felled.includes(CHAMPIONS.find((c) => c.region === r.id)?.id ?? '') ? `Champion felled: ${CHAMPIONS.find((c) => c.region === r.id)!.name}` : 'Champion: at large'}</em>
+                    <em className={x.caches.filter((c) => c.id.startsWith(r.id + ':')).length >= 2 ? 'got' : ''}>Caches {x.caches.filter((c) => c.id.startsWith(r.id + ':')).length}/2</em>
+                  </span>
+                </div>
                 {ECHO_LOGS.filter((l) => l.region === r.id).map((l) => x.logs.includes(l.id) ? (
                   <div key={l.id} className="xo-log"><b>{l.title}</b><p>{l.text}</p></div>
                 ) : (

@@ -94,6 +94,18 @@ export const WEAPONS: WeaponDef[] = [
     description: 'Taken from the Herald. A storm-charged blade: lighter than the Ashbrand and much faster.',
   },
   {
+    id: 'er_lantern', category: 'energyRifle', name: 'LL-4 Lantern Beam', maker: 'The Lamplighters', tier: 4, price: 15000, rare: true, cache: true,
+    mount: 'arm', size: 2, weight: 6.5, damage: 34, fireRate: 3.6, range: 230, accuracy: 0.94, projectileSpeed: 300,
+    magazine: 0, reloadTime: 0, heat: 2.2, energy: 7, projectile: 'bolt', color: '#ffc46a',
+    description: 'A signal lantern rebuilt as a weapon. Amber bolts that fly straight and hit hard. Lamplighter relic.',
+  },
+  {
+    id: 'ml_lamplighter', category: 'melee', name: 'LL-8 Last Light', maker: 'The Lamplighters', tier: 5, price: 20000, rare: true, cache: true,
+    mount: 'arm', size: 2, weight: 6, damage: 230, fireRate: 0.95, range: 10, accuracy: 1, projectileSpeed: 0,
+    magazine: 0, reloadTime: 0, heat: 4, energy: 5, projectile: 'melee', color: '#ffb347',
+    description: 'The blade of the first Lamplighter, kept sealed under the Anvil. Long reach, heavy cuts. Lamplighter relic.',
+  },
+  {
     id: 'ml_cleaver', category: 'melee', name: 'MB-2 Cleaver', maker: 'Kessler Heavy Industries', tier: 1, price: 2400,
     mount: 'arm', size: 2, weight: 6, damage: 150, fireRate: 0.9, range: 8, accuracy: 1, projectileSpeed: 0,
     magazine: 0, reloadTime: 0, heat: 4, energy: 4, projectile: 'melee', color: '#ff7a3a',

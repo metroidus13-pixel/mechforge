@@ -417,6 +417,44 @@ export const PARTS: PartDef[] = [
     description: 'The forge-mind\'s own core, still warm. The strongest torso on Harrow, with superb cooling.',
     stats: { twistLimit: 2.5, cooling: 17 },
   },
+
+  // ───────────── LAMPLIGHTER RELICS (Expedition caches) ─────────────
+  {
+    id: 'feet_lamp', category: 'feet', name: 'LL-1 Lamplighter Treads', maker: 'The Lamplighters', tier: 3, price: 6000, rare: true, cache: true,
+    weight: 2.5, structure: 90, energyDraw: 0, style: 'talon',
+    description: 'Clawed walking feet from the old Lamplighter frames. Built to keep footing on slag and ice.',
+    stats: { traction: 1.35, stability: 0.6 },
+  },
+  {
+    id: 'sh_lamp', category: 'shoulder', name: 'LL-2 Lantern Mount', maker: 'The Lamplighters', tier: 3, price: 6500, rare: true, cache: true,
+    weight: 3.5, structure: 150, energyDraw: 0, style: 'dome',
+    description: 'A domed pauldron that once carried a signal lantern. Takes heavy launchers without complaint.',
+    stats: { hardpoint: 3 },
+  },
+  {
+    id: 'head_lamp', category: 'head', name: 'LL-3 Watchman Crest', maker: 'The Lamplighters', tier: 4, price: 10000, rare: true, cache: true,
+    weight: 2.5, structure: 100, energyDraw: 1.5, style: 'crest',
+    description: 'The crested head of a Lamplighter scout. Long sight, fast locks, steady hands.',
+    stats: { sensorRange: 520, lockTime: 0.6, accuracy: 0.86 },
+  },
+  {
+    id: 'arm_lamp', category: 'arm', name: 'LL-5 Keeper Arm', maker: 'The Lamplighters', tier: 4, price: 11000, rare: true, cache: true,
+    weight: 6, structure: 230, energyDraw: 1, style: 'tube',
+    description: 'A Lamplighter work arm, rebuilt for war. Heavy hardpoint and a firm grip on a blade.',
+    stats: { hardpoint: 3, accuracy: 0.87, meleeBonus: 1.35 },
+  },
+  {
+    id: 'legs_lamp', category: 'legs', name: 'LL-6 Pathfinder Legs', maker: 'The Lamplighters', tier: 5, price: 22000, rare: true, cache: true,
+    weight: 13, structure: 380, energyDraw: 2, style: 'stalker',
+    description: 'Long reverse-jointed legs that walked the Belt between lanterns. Fast, sure-footed and strong.',
+    stats: { speed: 15.5, capacity: 132, mobility: 'dash', jumpPower: 12.5, turnRate: 3.3, legStyle: 'stalker' },
+  },
+  {
+    id: 'torso_lamp', category: 'torso', name: 'LL-7 Lamplighter Core', maker: 'The Lamplighters', tier: 5, price: 28000, rare: true, cache: true,
+    weight: 15, structure: 700, energyDraw: 2.5, style: 'hex',
+    description: 'The chest of the frame the Anvil copied. Wide twist, cool-running, and very hard to break.',
+    stats: { twistLimit: 2.8, cooling: 16 },
+  },
 ];
 
 /** Parts dropped by Mimic frames (humanoid enemies). */

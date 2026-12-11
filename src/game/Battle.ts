@@ -217,7 +217,7 @@ export class Battle {
   private reserve: Array<() => void> = [];
   private reserveTimer = -1;
 
-  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number }): Mech {
+  private spawnEnemy(arch: ArchetypeId, i: number, late: boolean, at?: { pos: THREE.Vector3; heading: number }, cfg?: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number; champion?: { name: string; paint: { primary: string; secondary: string; glow: string }; dmg: number } }): Mech {
       const def = ARCHETYPES[arch];
       let sp = at ?? this.arena.enemySpawns[i % this.arena.enemySpawns.length];
       if (late) {
@@ -233,7 +233,9 @@ export class Battle {
       const lvl = cfg?.level ?? this.mission.enemyLevel ?? Math.min(3, Math.floor((this.mission.difficulty - 2) / 2) + (this.mission.modifier === 'veteran' ? 1 : 0));
       const levels = Object.fromEntries(Object.values(def.loadout.weapons).filter((w): w is string => !!w).map((w) => [w, lvl]));
       const bossInfo = def.boss;
-      const m = new Mech(this.nextId++, 1, { ...def.loadout, levels }, bossInfo ? def.label : `${cfg?.elite ? 'Elite ' : ''}${def.label} "${name}"`, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? 1);
+      const champ = cfg?.champion;
+      const callsign = champ ? champ.name : bossInfo ? def.label : `${cfg?.elite ? 'Elite ' : ''}${def.label} "${name}"`;
+      const m = new Mech(this.nextId++, 1, { ...def.loadout, levels, ...(champ ? { paint: { ...def.loadout.paint, ...champ.paint } } : {}) }, callsign, false, this.physics, sp.pos, sp.heading, bossInfo?.scale ?? (champ ? 1.18 : 1));
       this.archOf.set(m, arch);
       if (cfg?.elite) m.reinforce(1.8);
       if (cfg?.power) m.reinforce(cfg.power);
@@ -247,7 +249,7 @@ export class Battle {
         m.reinforce(DIFFICULTY.expeditionHealth);
         m.armor *= DIFFICULTY.expeditionHealth;
         (m.stats as { armor: number }).armor = m.armor;
-        m.outMult = DIFFICULTY.expeditionDamage;
+        m.outMult = DIFFICULTY.expeditionDamage * (champ?.dmg ?? 1);
       }
       this.addMech(m);
       m.model.onFootstep = () => audio.play(def.id === 'heavy' ? 'heavyStep' : 'step', m.position, 0.6);
@@ -258,6 +260,7 @@ export class Battle {
       this.ais.push(ai);
       if (late) { this.addMarker(m); this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn'); }
       if (at) this.addMarker(m);
+      if (champ) this.markers.get(m.id)?.classList.add('champion');
       return m;
   }
 

@@ -12,12 +12,16 @@ interface Props {
   /** Click a lit beacon to travel there. */
   onBeacon?: (gid: string) => void;
   travelBlocked?: boolean;
+  /** Champions you have seen and not yet felled. */
+  champions?: { id: string; name: string; x: number; z: number }[];
+  /** Lamplighter caches you have opened. */
+  caches?: { id: string; x: number; z: number }[];
 }
 
 const PAD = 40;
 
 /** Top-down map of the regions you have reached. North is up (svg y = -z). */
-export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon, travelBlocked }: Props) {
+export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon, travelBlocked, champions = [], caches = [] }: Props) {
   const shown = PLACED;
   const links = LINKS;
   const known = (id: string) => visited.includes(id);
@@ -85,6 +89,16 @@ export function WorldMap({ save, visited, cleared, gates = [], player, onBeacon,
       {LINKS.filter((l) => !known(l.to)).map((l) => l.rects.map((r, i) => (
         <rect key={`lf-${l.to}-${i}`} x={r.x0 - 20} y={-(r.z1 + 20)} width={r.x1 - r.x0 + 40} height={r.z1 - r.z0 + 40} rx={30} filter="url(#wm-smoke)" className="wm-fog-rect" />
       )))}
+      {caches.map((c) => (
+        <rect key={`c-${c.id}`} x={c.x - 3.5 * k} y={-c.z - 3.5 * k} width={7 * k} height={7 * k} className="wm-cache"><title>Lamplighter cache (opened)</title></rect>
+      ))}
+      {champions.map((c) => (
+        <g key={`ch-${c.id}`} className="wm-champ">
+          <circle cx={c.x} cy={-c.z} r={9 * k} />
+          <path d={`M${c.x} ${-c.z - 6 * k}L${c.x + 5 * k} ${-c.z + 4 * k}L${c.x - 5 * k} ${-c.z + 4 * k}Z`} />
+          <title>Champion: {c.name}</title>
+        </g>
+      ))}
       {save.drop && <circle cx={save.drop.x} cy={-save.drop.z} r={5 * k} className="wm-drop" />}
       {player && (
         <g transform={`translate(${player.x} ${-player.z}) rotate(${(player.heading * 180) / Math.PI})`}>

@@ -102,6 +102,8 @@ export interface PartDef {
   rare?: boolean;
   /** Salvage: dropped by Mimic frames in the Expedition (also rare: not for sale, not in duels). */
   salvage?: boolean;
+  /** Lamplighter relic: found in an Expedition cache (also rare: not for sale, not in duels). */
+  cache?: boolean;
 }
 
 export type WeaponCategory =
@@ -152,6 +154,8 @@ export interface WeaponDef {
   color: string; // projectile/glow colour
   /** Boss reward: cannot be bought, only won. */
   rare?: boolean;
+  /** Lamplighter relic: found in an Expedition cache. */
+  cache?: boolean;
 }
 
 export interface Loadout {
