@@ -240,7 +240,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   const wallMat = new THREE.MeshStandardMaterial({ color: '#5b5a55', roughness: 0.85, metalness: 0.1, map: concreteTexture() });
   (wallMat.map as THREE.Texture).repeat.set(8, 1);
   disposables.push(wallMat);
-  if (isUltra()) terrainize(wallMat, { macro: 0.4, foot: 0.3, footHeight: 3 });
+  if (isUltra()) terrainize(wallMat, { macro: 0.4, foot: 0.3, footHeight: 3, grunge: { amount: 1, metal: 0, dust: '#8c857a', wet: night ? 0.6 : 0.3 } });
   const WH = 14;
   for (const side of [0, 1, 2, 3]) {
     const horizontal = side < 2;

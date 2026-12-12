@@ -858,6 +858,57 @@ export function dressRegion(group: THREE.Group, skyGroup: THREE.Group, physics: 
       else if (region.id === 'tempest') D.decal(x, z, 3 + rand() * 7, D.puddle, 0.035);
       else D.decal(x, z, 2.5 + rand() * 6, rand() < 0.55 ? D.puddle : D.stain, 0.035);
     }
+    // wall services: pipe runs on brackets, junction boxes, vents and cable trays (built regions only; own rng so
+    // nothing else in the region changes)
+    if (region.id !== 'mirage' && region.id !== 'frostline') {
+      const wr = rng(4321 + region.id.charCodeAt(1) * 17);
+      const onWall = (x: number, z: number, nx: number, nz: number) => walkable(region, x + nx * 1.5, z + nz * 1.5) && !walkable(region, x - nx * 1.5, z - nz * 1.5);
+      const boxMat = std({ color: '#5d6166', roughness: 0.6, metalness: 0.55 });
+      const ventMat = std({ color: '#2b2d30', roughness: 0.7, metalness: 0.5 });
+      const pipeMats = [D.steel, D.rust, std({ color: '#6b5a2e', roughness: 0.6, metalness: 0.5 })];
+      for (const s of wallSpots(region, 21, 7)) {
+        if (keepClear(s.x, s.z, 5)) continue;
+        const tx = -s.nz, tz = s.nx;
+        const len = 9 + wr() * 9;
+        const ex = s.x + tx * len, ez = s.z + tz * len;
+        if (!onWall(s.x, s.z, s.nx, s.nz) || !onWall(ex, ez, s.nx, s.nz) || !onWall(s.x + tx * len / 2, s.z + tz * len / 2, s.nx, s.nz)) continue;
+        const kind = wr();
+        if (kind < 0.55) {
+          // one to three parallel pipes on brackets
+          const n = 1 + Math.floor(wr() * 3), y0 = 2.6 + wr() * 3.5, mat = pipeMats[Math.floor(wr() * pipeMats.length)];
+          for (let k = 0; k < n; k++) {
+            const r = 0.16 + wr() * 0.14, off = 0.35 + k * 0.12, y = y0 + k * 0.55;
+            D.pipe(new THREE.Vector3(s.x + s.nx * off, y, s.z + s.nz * off), new THREE.Vector3(ex + s.nx * off, y, ez + s.nz * off), r, mat, 3);
+          }
+          for (let b = 0; b <= len; b += 3) {
+            const bx = s.x + tx * b + s.nx * 0.2, bz = s.z + tz * b + s.nz * 0.2;
+            D.box(bx, y0 + (n - 1) * 0.27, bz, s.nx ? 0.5 : 0.12, (n - 1) * 0.55 + 0.5, s.nx ? 0.12 : 0.5, D.steel, 0, false);
+          }
+          // a drop to the ground at one end, with a valve wheel
+          const dx = s.x + s.nx * 0.35, dz = s.z + s.nz * 0.35;
+          D.pipe(new THREE.Vector3(dx, 0.1, dz), new THREE.Vector3(dx, y0, dz), 0.18, mat, 2.5);
+          D.joint(new THREE.Vector3(dx, y0, dz), 0.18);
+          D.ring(dx + s.nx * 0.35, 1.3, dz + s.nz * 0.35, 0.28, 0.04, D.rail, 16, false);
+        } else if (kind < 0.8) {
+          // junction boxes and a conduit up the wall
+          const nb = 1 + Math.floor(wr() * 3);
+          for (let k = 0; k < nb; k++) {
+            const bx = s.x + tx * k * 1.4 + s.nx * 0.3, bz = s.z + tz * k * 1.4 + s.nz * 0.3;
+            const h = 0.9 + wr() * 0.7;
+            D.box(bx, 1.4 + h / 2, bz, s.nx ? 0.5 : 1.0, h, s.nx ? 1.0 : 0.5, boxMat, 0, false);
+            D.box(bx + s.nx * 0.27, 1.4 + h * 0.75, bz + s.nz * 0.27, s.nx ? 0.04 : 0.35, 0.12, s.nx ? 0.35 : 0.04, D.rail, 0, false);
+            D.cyl(bx, 1.4 + h + 3, bz, 0.06, 6, D.steel, 6, false);
+          }
+          // horizontal cable tray
+          D.box(s.x + tx * len / 2 + s.nx * 0.3, 7.2, s.z + tz * len / 2 + s.nz * 0.3, s.nx ? 0.6 : len, 0.12, s.nx ? len : 0.6, D.steel, 0, false);
+        } else {
+          // big wall vent with louvres
+          const vx = s.x + tx * 3 + s.nx * 0.25, vz = s.z + tz * 3 + s.nz * 0.25, vy = 3 + wr() * 3;
+          D.box(vx, vy, vz, s.nx ? 0.5 : 3, 2.2, s.nx ? 3 : 0.5, boxMat, 0, false);
+          for (let k = 0; k < 6; k++) D.box(vx + s.nx * 0.3, vy - 0.85 + k * 0.34, vz + s.nz * 0.3, s.nx ? 0.08 : 2.7, 0.14, s.nx ? 2.7 : 0.08, ventMat, 0, false);
+        }
+      }
+    }
     // ladders and rails on the big set pieces
     if (region.id === 'rustgate') {
       for (const sp of spans(85)) {

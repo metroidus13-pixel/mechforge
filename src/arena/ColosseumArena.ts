@@ -110,7 +110,7 @@ export function buildColosseumArena(scene: THREE.Scene, physics: Physics, opts: 
   const stoneTex = stoneTexture();
   const stone = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.9, metalness: 0.02 });
   const stoneDark = new THREE.MeshStandardMaterial({ color: '#6f6252', roughness: 0.95 });
-  if (isUltra()) terrainize(stone, { macro: 0.35, foot: 0.3, footHeight: 4 });
+  if (isUltra()) terrainize(stone, { macro: 0.35, foot: 0.3, footHeight: 4, grunge: { amount: 0.8, metal: 0, dust: '#b89a74', dustAmount: 0.3 } });
   const bronze = new THREE.MeshStandardMaterial({ color: '#8a5a2a', roughness: 0.45, metalness: 0.8 });
   const iron = new THREE.MeshStandardMaterial({ color: '#3a3632', roughness: 0.6, metalness: 0.7 });
   disposables.push(stoneTex, stone, stoneDark, bronze, iron);

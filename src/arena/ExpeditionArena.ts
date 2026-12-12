@@ -1,5 +1,6 @@
 import { terrainize } from '../engine/terrainShader';
 import * as THREE from 'three';
+import { grungeScene } from '../engine/grunge';
 import type { Physics } from '../physics/Physics';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { canvasTexture, glowMaterial, mats } from '../engine/materials';
@@ -160,7 +161,11 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
     if (isUltra()) {
       // Medium and up: world-space rock, settling dust/snow on ledges, damp feet, and anti-tiling ground
       const snowy = p.region.id === 'frostline';
-      terrainize(rockMat, { triplanar: T.rock.style === 'strata' ? 26 : T.rock.style === 'columns' ? 14 : 12, warp: T.rock.style === 'strata' ? 5 : 0, bump: T.rock.style === 'panels' ? 1.2 : T.rock.style === 'strata' ? 1.6 : 2.4, macro: 0.6, top: snowy ? '#e8eef4' : T.ground.base, topAmount: snowy ? 0.95 : 0.55, foot: 0.35, footHeight: 7 });
+      const lt0 = T.ground.light.split(',').map((v) => +v / 255);
+      const rockDust = snowy ? new THREE.Color('#e4ebf2') : new THREE.Color(lt0[0], lt0[1], lt0[2]);
+      const panels = T.rock.style === 'panels';
+      const rockRust = ({ rustgate: 0.9, ashfall: 0.6, sunken: 1, tempest: 0.7, anvil: 0.6 } as Record<string, number>)[p.region.id] ?? 0.4;
+      terrainize(rockMat, { grunge: { amount: panels ? 1 : 0.75, metal: panels ? 0.3 : 0, rust: rockRust * 0.7, dust: rockDust, dustAmount: snowy ? 0.6 : 0.25, wet: 0.5 }, triplanar: T.rock.style === 'strata' ? 26 : T.rock.style === 'columns' ? 14 : 12, warp: T.rock.style === 'strata' ? 5 : 0, bump: T.rock.style === 'panels' ? 1.2 : T.rock.style === 'strata' ? 1.6 : 2.4, macro: 0.6, top: snowy ? '#e8eef4' : T.ground.base, topAmount: snowy ? 0.95 : 0.55, foot: 0.35, footHeight: 7 });
       const wet = ({ tempest: 0.9, sunken: 1, rustgate: 0.35, citadel: 0.5 } as Record<string, number>)[p.region.id] ?? 0;
       terrainize(groundMat, { macro: 0.55, antiTile: 0.4, wet });
     }
@@ -322,6 +327,16 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
       group.add(ag);
       const a = buildAtmosphere(ag, { kind: T.atmosphere, fogColor: T.fog[0], sunDir, shafts: dressing.shafts.map((s) => ({ x: s.x + p.ox, y: s.y, z: s.z + p.oz })) });
       atmo = { ...a, group: ag };
+    }
+    if (isUltra()) {
+      // Medium and up: weather every prop, wall and building in the region (grime, streaks, rust, dust, dirt)
+      const snowy = p.region.id === 'frostline';
+      const lt = T.ground.light.split(',').map((v) => +v / 255);
+      const dust = snowy ? new THREE.Color('#e4ebf2') : new THREE.Color(lt[0], lt[1], lt[2]);
+      const rust = ({ rustgate: 0.9, ashfall: 0.6, sunken: 1, tempest: 0.7, citadel: 0.35, mirage: 0.4, frostline: 0.3, anvil: 0.6 } as Record<string, number>)[p.region.id] ?? 0.5;
+      const wet = ({ tempest: 0.8, sunken: 1, rustgate: 0.4, frostline: 0.4 } as Record<string, number>)[p.region.id] ?? 0.2;
+      grungeScene(g, { dust, dustAmount: snowy ? 0.85 : 0.4, rust, wet });
+      grungeScene(skyline, { dust, dustAmount: snowy ? 0.85 : 0.3, rust: rust * 0.6, wet });
     }
     envs.push({ p, sky, skyline, atmo, T });
     (r as unknown as { dressing: typeof dressing }).dressing = dressing;

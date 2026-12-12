@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { injectGrunge, type GrungeOpts } from './grunge';
 
 /**
  * Terrain shading for Medium and up (graphics pass, 2026-12-11).
@@ -18,6 +19,7 @@ export interface TerrainOpts {
   antiTile?: number; // 0..1 blend of a second, rotated sample of the map (UV mode)
   warp?: number; // metres of noise warp on the projected height (wavy rock layers)
   wet?: number; // 0..1 puddles: darker, glossy patches that catch reflections
+  grunge?: GrungeOpts; // world-space wear on top (walls and cliffs)
 }
 
 const PARS = /* glsl */ `
@@ -107,7 +109,8 @@ export function terrainize(mat: THREE.MeshStandardMaterial, o: TerrainOpts): voi
   if (tBump > 0.0) normal = tPerturb(-vViewPosition, normal, vec2(dFdx(tH), dFdy(tH)) * tBump * (1.0 - tPuddle), faceDirection);
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), tPuddle * 0.6));
 `);
+    if (o.grunge) injectGrunge(sh, o.grunge, mat.metalness);
   };
-  mat.customProgramCacheKey = () => `terrain:${tri > 0 ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `terrain:${tri > 0 ? 1 : 0}:${o.grunge ? 1 : 0}`;
   mat.needsUpdate = true;
 }
