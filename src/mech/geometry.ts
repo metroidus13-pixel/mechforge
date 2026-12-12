@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cachedGeo } from '../engine/materials';
 import { isUltra } from '../engine/gfxTier';
 
@@ -56,9 +58,24 @@ export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0
     s.closePath();
     const hi = isUltra();
     const bev = hi ? Math.min(0.06, d / 3.2) : Math.min(0.04, d / 4);
-    const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: hi ? 3 : 1, curveSegments: 1 });
+    let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: hi ? 3 : 1, curveSegments: 1 });
     g.translate(0, 0, -(d - bev * 2) / 2);
     g.computeVertexNormals();
+    if (hi) {
+      // Medium and up: sculpted armour. Subdivide the plate, then bow it into a shallow shell (highest in the
+      // middle, flatter towards the top edge) and keep the bevels crisp with creased normals.
+      g.deleteAttribute('uv');
+      const tess = new TessellateModifier(Math.max(0.2, Math.min(w, h) / 5), 4).modify(g.toNonIndexed());
+      g.dispose();
+      const tp = tess.attributes.position as THREE.BufferAttribute;
+      const bulge = Math.min(w, h) * 0.075;
+      for (let i = 0; i < tp.count; i++) {
+        const nx = THREE.MathUtils.clamp(tp.getX(i) / hw, -1, 1), ny = THREE.MathUtils.clamp(tp.getY(i) / hh, -1, 1);
+        tp.setZ(i, tp.getZ(i) + bulge * (1 - nx * nx) * (1 - 0.55 * ny * ny));
+      }
+      tess.deleteAttribute('normal');
+      g = toCreasedNormals(tess, Math.PI / 5.5);
+    }
     // Planar UVs scaled to world size so panel textures stay consistent.
     const pos = g.attributes.position as THREE.BufferAttribute;
     const uv = new Float32Array(pos.count * 2);

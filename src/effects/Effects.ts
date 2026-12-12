@@ -457,10 +457,17 @@ export class Effects {
   }
 
   thrust(pos: THREE.Vector3, color: string): void {
+    // fine hot sparks streaming out of the nozzle, a little heat haze, and dust when the jet hits the floor
     this.tmpC.set(color);
-    this.v.set((Math.random() - 0.5) * 2, -10 - Math.random() * 6, (Math.random() - 0.5) * 2);
-    this.add.emit(pos, this.v, 0.15 + Math.random() * 0.1, 0.9, 0.2, FIRE0, this.tmpC, 0.8, 0, 2);
-    if (pos.y < 3 && Math.random() < 0.3) this.dust(pos, 1, 1);
+    if (Math.random() < 0.7) {
+      this.v.set((Math.random() - 0.5) * 1.6, -14 - Math.random() * 8, (Math.random() - 0.5) * 1.6);
+      this.add.emit(pos, this.v, 0.1 + Math.random() * 0.08, 0.28, 0.06, SPARK0, this.tmpC, 0.9, 0, 1);
+    }
+    if (Math.random() < 0.12) {
+      this.v.set((Math.random() - 0.5) * 1.2, -2 - Math.random() * 2, (Math.random() - 0.5) * 1.2);
+      this.alpha.emit(pos, this.v, 0.6 + Math.random() * 0.4, 0.4, 1.8, SMOKE0, SMOKE1, 0.1, -0.6, 2);
+    }
+    if (pos.y < 3.5 && Math.random() < 0.18) this.dust(pos, 0.9, 1);
   }
 
   trail(pos: THREE.Vector3, missile: boolean): void {

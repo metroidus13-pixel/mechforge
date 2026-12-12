@@ -21,6 +21,40 @@ const LEG_DIMS = {
   mimic: { L1: 2.3, L2: 2.4, hipW: 1.05, t: 0.5, footH: 0.36 },
 } as const;
 
+/** Jet exhaust: white-hot at the nozzle, glow colour further out, soft at the rim, with travelling shock diamonds. */
+const PLUME_VERT = /* glsl */ `
+varying float vLen;
+varying vec3 vN;
+varying vec3 vV;
+varying float vAng;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  vLen = clamp(-position.y / 2.4, 0.0, 1.0);
+  vAng = atan(position.z, position.x);
+  gl_Position = projectionMatrix * mv;
+}`;
+const PLUME_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uBoost;
+uniform vec3 uColor;
+varying float vLen;
+varying vec3 vN;
+varying vec3 vV;
+varying float vAng;
+void main() {
+  float rim = abs(dot(normalize(vN), normalize(vV)));
+  float body = pow(rim, 1.6);
+  float diamonds = 0.7 + 0.3 * sin(vLen * 34.0 - uTime * 46.0);
+  float flick = 0.85 + 0.15 * sin(vAng * 5.0 + uTime * 70.0 + vLen * 9.0);
+  float fade = pow(1.0 - vLen, 1.7) * smoothstep(0.0, 0.04, vLen);
+  vec3 hot = vec3(1.0, 0.96, 0.9);
+  vec3 col = mix(hot, uColor * 1.6, smoothstep(0.02, 0.4, vLen));
+  float a = body * fade * diamonds * flick * clamp(uBoost, 0.0, 1.0);
+  gl_FragColor = vec4(col * a * 2.2, a);
+}`;
+
 const TORSO_DIMS: Record<string, { W: number; H: number; D: number }> = {
   orb: { W: 2.4, H: 1.95, D: 2.1 },
   hex: { W: 2.9, H: 2.1, D: 2.3 },
@@ -221,6 +255,7 @@ export class MechModel {
   private coreGlow: THREE.MeshStandardMaterial | null = null;
   private coreBase = 2.4;
   private nozzleGlow: THREE.MeshStandardMaterial;
+  private plumeMat: THREE.ShaderMaterial;
   private radar: THREE.Object3D | null = null;
   private recoil: Record<WeaponSlot, number> = { armL: 0, armR: 0, shoulderL: 0, shoulderR: 0 };
   private spin: Record<WeaponSlot, number> = { armL: 0, armR: 0, shoulderL: 0, shoulderR: 0 };
@@ -249,6 +284,11 @@ export class MechModel {
     this.root.userData.secondary = secondary;
     this.root.userData.glow = glow;
     this.nozzleGlow = new THREE.MeshStandardMaterial({ color: '#111', emissive: loadout.paint.glow, emissiveIntensity: 0.6 });
+    this.plumeMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uBoost: { value: 0 }, uColor: { value: new THREE.Color(loadout.paint.glow) } },
+      vertexShader: PLUME_VERT, fragmentShader: PLUME_FRAG,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
 
     /* legs */
     const legStyle = (P.legs.stats.legStyle ?? 'biped') as keyof typeof LEG_DIMS;
@@ -1349,22 +1389,24 @@ export class MechModel {
       const noz = mesh(ycyl(0.18, 0.26, 0.35, 12), M.gunmetal, x, ny, z);
       g.add(noz);
       g.add(mesh(ycyl(0.15, 0.15, 0.02, 12), this.nozzleGlow, x, ny - 0.18, z, false));
-      const flame = new THREE.Mesh(
-        cachedGeo('flameCone', () => {
-          const c = new THREE.ConeGeometry(0.2, 1.6, 10, 1, true);
-          c.translate(0, -0.8, 0);
-          c.rotateX(Math.PI);
-          c.translate(0, 0, 0);
-          return c;
-        }),
-        new THREE.MeshBasicMaterial({ color: '#ffd0a0', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-      );
-      flame.position.set(x, ny - 0.2, z);
-      flame.rotation.x = Math.PI; // point downward
-      flame.visible = false;
-      flame.userData.noMerge = true;
-      g.add(flame);
-      this.flames.push(flame);
+      // exhaust plume: a soft outer flame in the paint's glow colour around a narrow white-hot core
+      for (const [geoKey, rTop, rTip, len] of [['plumeOuter', 0.2, 0.34, 2.4], ['plumeCore', 0.11, 0.03, 1.1]] as const) {
+        const flame = new THREE.Mesh(
+          cachedGeo(geoKey, () => {
+            const c = new THREE.CylinderGeometry(rTop, rTip, len, 16, 10, true);
+            c.translate(0, -len / 2, 0);
+            return c;
+          }),
+          this.plumeMat,
+        );
+        flame.position.set(x, ny - 0.17, z);
+        flame.visible = false;
+        flame.userData.noMerge = true;
+        flame.userData.plumeLen = len;
+        flame.renderOrder = 5;
+        g.add(flame);
+        this.flames.push(flame);
+      }
       const tp = new THREE.Object3D();
       tp.position.set(x, ny - 0.4, z);
       g.add(tp);
@@ -1797,8 +1839,12 @@ export class MechModel {
     const flick = 0.85 + Math.sin(this.time * 60) * 0.1 + Math.random() * 0.1;
     for (const f of this.flames) {
       f.visible = a.boost > 0.02;
-      f.scale.set(0.8 + a.boost * 0.4, (0.4 + a.boost * 1.2) * flick, 0.8 + a.boost * 0.4);
+      f.scale.set(0.9 + a.boost * 0.35, (0.4 + a.boost * 1.45) * flick, 0.9 + a.boost * 0.35);
+      // jets swing back and down when thrusting forward, like a jump-jet vectoring its exhaust
+      f.rotation.x = 0.85 * Math.min(1, a.boost);
     }
+    this.plumeMat.uniforms.uTime.value = this.time;
+    this.plumeMat.uniforms.uBoost.value += (a.boost - this.plumeMat.uniforms.uBoost.value) * Math.min(1, dt * 12);
     this.nozzleGlow.emissiveIntensity = 0.5 + a.boost * 6;
     for (const f of this.fans) f.rotation.z += dt * (6 + a.boost * 30);
     if (this.coreGlow) this.coreGlow.emissiveIntensity = this.coreBase * (0.8 + 0.2 * Math.sin(this.time * 2.6)) + a.boost * 3;
@@ -1837,6 +1883,7 @@ export class MechModel {
     for (const k of ['L', 'R'] as const) this.arms[k].trail?.dispose();
     for (const g of this.mergedGeos) g.dispose();
     this.nozzleGlow.dispose();
+    this.plumeMat.dispose();
     this.coreGlow?.dispose();
     for (const f of this.flames) (f.material as THREE.Material).dispose();
     this.root.removeFromParent();

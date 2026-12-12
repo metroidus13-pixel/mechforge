@@ -1,3 +1,4 @@
+import { isUltra } from '../engine/gfxTier';
 import * as THREE from 'three';
 import type { Physics } from '../physics/Physics';
 import { canvasTexture, glowMaterial, mats } from '../engine/materials';
@@ -35,10 +36,14 @@ const fbm = (x: number, y: number, z: number) => noise3(x, y, z) * 0.65 + noise3
  * flat-shaded for a chiselled look. Style decides the character: basalt columns, sandstone ledges or plain walls.
  */
 export function ruggedBlock(w: number, h: number, d: number, cx: number, cz: number, style: 'columns' | 'strata' | 'panels', fine: boolean): THREE.BufferGeometry {
-  const seg = fine ? 3.2 : 6.5;
+  const hi = isUltra();
+  const seg = hi ? 2.4 : fine ? 3.2 : 6.5;
   const geo = new THREE.BoxGeometry(w, h, d, Math.max(1, Math.round(w / seg)), Math.max(2, Math.round(h / seg)), Math.max(1, Math.round(d / seg)));
-  if (style === 'panels') return geo;
   const p = geo.attributes.position as THREE.BufferAttribute;
+  const nrm = geo.attributes.normal as THREE.BufferAttribute;
+  if (style === 'panels') {
+    return geo;
+  }
   for (let i = 0; i < p.count; i++) {
     const lx = p.getX(i), ly = p.getY(i), lz = p.getZ(i);
     const x = cx + lx, y = ly + h / 2, z = cz + lz;
@@ -55,6 +60,13 @@ export function ruggedBlock(w: number, h: number, d: number, cx: number, cz: num
       dz = ledge * 0.7 + noise3(x * 0.25 + 5, y * 0.5, z * 0.25) * 0.35;
     }
     if (ly > h / 2 - 0.01) dy = fbm(x * 0.12, 3, z * 0.12) * 3.2;
+    if (hi) {
+      // Medium and up: a finer chiselled layer pushed out along the face, so faces break into facets and knobs
+      const nx = nrm.getX(i), nz = nrm.getZ(i);
+      const k = noise3(x * 0.42, y * 0.42, z * 0.42) * 0.55 + noise3(x * 1.1 + 3, y * 1.1, z * 1.1) * 0.22;
+      dx += nx * k; dz += nz * k;
+      if (ly > h / 2 - 0.01) dy += noise3(x * 0.5, 7, z * 0.5) * 0.8;
+    }
     p.setXYZ(i, lx + dx, Math.max(-h / 2, ly + dy), lz + dz);
   }
   const flat = geo.toNonIndexed();
