@@ -26,5 +26,5 @@ export function frameRating(s: MechStats): number {
 export function enemyScale(rating: number, boss = false): { hp: number; dmg: number } {
   const r = Math.max(0, rating - 1);
   const k = boss ? 0.5 : 1;
-  return { hp: Math.min(2.2, 1 + 0.6 * r * k), dmg: Math.min(1.6, 1 + 0.3 * r * k) };
+  return { hp: Math.min(2.2, 1 + 0.6 * r * k), dmg: Math.min(1.2, 1 + 0.1 * r * k) };
 }

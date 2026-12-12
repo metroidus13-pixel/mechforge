@@ -11,7 +11,7 @@ import { buildAtmosphere } from './atmosphere';
 import { mergeStatic } from './merge';
 import { dressRegion, noise3, normalFromTexture, ruggedBlock } from './expeditionDressing';
 import { isUltra } from '../engine/gfxTier';
-import type { RegionTheme } from '../expedition/layout';
+import { walkable, type RegionTheme } from '../expedition/layout';
 import { LINKS, PLACED, WORLD_BEACONS, WORLD_GATES, WORLD_BOUNDS, regionAt, worldWalkable, type Placed, type WorldBeacon, type WorldGate } from '../expedition/world';
 
 function rng(seed: number) {
@@ -174,7 +174,26 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
     disposables.push(groundMat, rockMat, coverMat, crateMat);
     // ground covering the region
     const b = p.region.bounds;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(b.x1 - b.x0 + 40, b.z1 - b.z0 + 40), groundMat);
+    // Region rectangles can overlap a neighbour's (Mirage and the Citadel do), and the later region's ground sits a
+    // hair higher, so it painted its own floor over the other route. Leave out the 10 m cells that belong to another
+    // region's route.
+    const gw = b.x1 - b.x0 + 40, gd = b.z1 - b.z0 + 40, sx = Math.ceil(gw / 10), sz = Math.ceil(gd / 10);
+    const groundGeo = new THREE.PlaneGeometry(gw, gd, sx, sz);
+    {
+      const gcx = (b.x0 + b.x1) / 2, gcz = (b.z0 + b.z1) / 2;
+      const idx = groundGeo.index!.array, keep: number[] = [];
+      for (let iy = 0; iy < sz; iy++) for (let ix = 0; ix < sx; ix++) {
+        const lx = gcx - gw / 2 + (ix + 0.5) * gw / sx, lz = gcz - gd / 2 + (iy + 0.5) * gd / sz;
+        const wx = lx + p.ox, wz = lz + p.oz;
+        const mine = walkable(p.region, lx, lz, -10);
+        const theirs = PLACED.some((q) => q !== p && walkable(q.region, wx - q.ox, wz - q.oz, -10));
+        if (theirs && !mine) continue;
+        const o = (iy * sx + ix) * 6;
+        for (let k = 0; k < 6; k++) keep.push(idx[o + k]);
+      }
+      groundGeo.setIndex(keep);
+    }
+    const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set((b.x0 + b.x1) / 2, 0.002 * p.index, (b.z0 + b.z1) / 2);
     ground.receiveShadow = true;

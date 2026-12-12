@@ -12,5 +12,5 @@ export const DIFFICULTY = {
   bossAbilityDamage: 0.8,
   /** Expedition regular enemies (there are many of them): structure and armour, and the damage they deal. */
   expeditionHealth: 0.7,
-  expeditionDamage: 0.75,
+  expeditionDamage: 0.62,
 };
