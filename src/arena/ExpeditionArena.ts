@@ -1,3 +1,4 @@
+import { realTex } from '../engine/realTex';
 import { terrainize } from '../engine/terrainShader';
 import * as THREE from 'three';
 import { grungeScene } from '../engine/grunge';
@@ -165,9 +166,9 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
       const rockDust = snowy ? new THREE.Color('#e4ebf2') : new THREE.Color(lt0[0], lt0[1], lt0[2]);
       const panels = T.rock.style === 'panels';
       const rockRust = ({ rustgate: 0.9, ashfall: 0.6, sunken: 1, tempest: 0.7, anvil: 0.6 } as Record<string, number>)[p.region.id] ?? 0.4;
-      terrainize(rockMat, { grunge: { amount: panels ? 1 : 0.75, metal: panels ? 0.3 : 0, rust: rockRust * 0.7, dust: rockDust, dustAmount: snowy ? 0.6 : 0.25, wet: 0.5 }, triplanar: T.rock.style === 'strata' ? 26 : T.rock.style === 'columns' ? 14 : 12, warp: T.rock.style === 'strata' ? 5 : 0, bump: T.rock.style === 'panels' ? 1.2 : T.rock.style === 'strata' ? 1.6 : 2.4, macro: 0.6, top: snowy ? '#e8eef4' : T.ground.base, topAmount: snowy ? 0.95 : 0.55, foot: 0.35, footHeight: 7 });
+      terrainize(rockMat, { grunge: { amount: panels ? 1 : 0.75, metal: panels ? 0.3 : 0, rust: rockRust * 0.7, dust: rockDust, dustAmount: snowy ? 0.6 : 0.25, wet: 0.5 }, triplanar: T.rock.style === 'strata' ? 26 : T.rock.style === 'columns' ? 14 : 12, warp: T.rock.style === 'strata' ? 5 : 0, bump: T.rock.style === 'panels' ? 1.2 : T.rock.style === 'strata' ? 1.6 : 2.4, macro: 0.6, top: snowy ? '#e8eef4' : T.ground.base, topAmount: snowy ? 0.95 : 0.55, foot: 0.35, footHeight: 7, detail: { tex: realTex(panels ? 'concrete' : 'rock', 'lum'), scale: panels ? 4 : 6, amount: 0.8, bump: panels ? 1.0 : 2.2 } });
       const wet = ({ tempest: 0.9, sunken: 1, rustgate: 0.35, citadel: 0.5 } as Record<string, number>)[p.region.id] ?? 0;
-      terrainize(groundMat, { macro: 0.55, antiTile: 0.4, wet });
+      terrainize(groundMat, { macro: 0.55, antiTile: 0.4, wet, detail: { tex: realTex(T.ground.plates ? 'concrete' : 'sand', 'lum'), scale: 6, amount: 0.7, bump: 1.2 } });
     }
     const coverMat = new THREE.MeshStandardMaterial({ color: T.cover, roughness: 0.85, metalness: 0.2 });
     const crateMat = new THREE.MeshStandardMaterial({ color: T.crate, roughness: 0.8, metalness: 0.3 });

@@ -4,7 +4,7 @@ import type { Loadout, PartDef, WeaponDef, WeaponSlot } from './types';
 import { WEAPON_SLOTS } from './types';
 import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, cachedGeo } from '../engine/materials';
-import { isExtra, isUltra } from '../engine/gfxTier';
+import { isUltra } from '../engine/gfxTier';
 import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
@@ -270,6 +270,13 @@ export class MechModel {
   private gaitPhase = 0;
   private walkBlend = 0;
   private airBlend = 0;
+  /** Weight transfer: a damped spring on body pitch driven by acceleration (lean in when setting off, rock back when stopping). */
+  private surge = 0;
+  private surgeVel = 0;
+  private lastFwd = 0;
+  private lastLat = 0;
+  private sway = 0;
+  private swayVel = 0;
   private moveDir = new THREE.Vector2(0, 1);
   private pelvisBaseY: number;
   private footH: number;
@@ -395,7 +402,6 @@ export class MechModel {
         m.receiveShadow = true;
       }
     });
-    if (isExtra()) this.addFasteners();
     this.mergeRigid();
     this.update(0, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 60 });
     if (scale !== 1) {
@@ -412,70 +418,6 @@ export class MechModel {
    * material and a part tag never move relative to each other, so each such set becomes one mesh.
    * This cuts a mech's draw calls (and shadow draw calls) several times over without changing its look.
    */
-  /**
-   * Ultra only: every painted armour plate gets its fixings. Bolts follow the plate's top and bottom edges,
-   * inset from the chamfer and sitting on the bowed face, and tall plates get a row down each side.
-   * They join their bone's gunmetal mesh in mergeRigid, so this adds triangles but no draw calls.
-   */
-  private addFasteners(): void {
-    const K = mechMats();
-    const plates: THREE.Mesh[] = [];
-    const onHead = new Set<THREE.Object3D>();
-    this.head.traverse((o) => onHead.add(o));
-    this.root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh || !m.visible || !m.parent || m.userData.noMerge || onHead.has(m)) return;
-      const P = m.geometry.userData.plate;
-      if (!P || Math.min(P.w, P.h) < 0.3 || P.d > Math.min(P.w, P.h) * 0.8) return;
-      const mat = m.material as THREE.MeshStandardMaterial;
-      if (Array.isArray(m.material) || mat.emissiveIntensity > 0.5 && mat.emissive?.getHex()) return;
-      plates.push(m);
-    });
-    const geo = cachedGeo('fastener', () => {
-      const g = new THREE.CylinderGeometry(0.026, 0.03, 0.022, 6);
-      g.rotateX(Math.PI / 2);
-      return g;
-    });
-    const tmp = new THREE.Matrix4();
-    for (const m of plates) {
-      const { w, h, d, chamfer, taper, bulge } = m.geometry.userData.plate as { w: number; h: number; d: number; chamfer: number; taper: number; bulge: number };
-      const hw = w / 2, hh = h / 2;
-      const inset = Math.max(chamfer * 0.75, 0.065);
-      const face = (x: number, y: number) => {
-        const nx = THREE.MathUtils.clamp(x / hw, -1, 1), ny = THREE.MathUtils.clamp(y / hh, -1, 1);
-        return d / 2 + bulge * (1 - nx * nx) * (1 - 0.55 * ny * ny) + 0.004;
-      };
-      const pts: [number, number][] = [];
-      const row = (y: number, half: number) => {
-        const span = half - inset - chamfer * 0.5;
-        if (span < 0.05) return;
-        const n = THREE.MathUtils.clamp(Math.round((span * 2) / 0.3) + 1, 2, 5);
-        for (let i = 0; i < n; i++) pts.push([-span + (2 * span * i) / (n - 1), y]);
-      };
-      row(-hh + inset, hw);
-      row(hh - inset, hw * (1 - taper));
-      if (h > 1.0) {
-        const n = Math.min(4, Math.round(h / 0.45));
-        for (let i = 1; i < n; i++) {
-          const y = -hh + inset + ((h - inset * 2) * i) / n;
-          const t = (y + hh) / h;
-          const half = hw + (hw * (1 - taper) - hw) * t;
-          for (const s of [-1, 1]) pts.push([s * (half - inset - 0.01), y]);
-        }
-      }
-      m.updateMatrix();
-      for (const [x, y] of pts) {
-        const b = new THREE.Mesh(geo, K.bolt);
-        tmp.makeTranslation(x, y, face(x, y));
-        b.applyMatrix4(tmp.premultiply(m.matrix));
-        b.castShadow = false;
-        b.receiveShadow = true;
-        if (m.userData.slot) b.userData.slot = m.userData.slot;
-        m.parent!.add(b);
-      }
-    }
-  }
-
   private mergeRigid(): void {
     const groups: THREE.Object3D[] = [];
     this.root.traverse((o) => { if (!(o as THREE.Mesh).isMesh && !o.userData.noMerge) groups.push(o); });
@@ -2279,12 +2221,28 @@ export class MechModel {
     const strideLen = legLen * (0.42 + 0.3 * Math.min(1, speed / 12));
     if (a.grounded) this.gaitPhase += (speed * dt) / (2 * strideLen);
 
-    const bob = Math.cos(this.gaitPhase * Math.PI * 4) * 0.09 * this.walkBlend * (legLen / 4.3);
-    const pelvisY = this.pelvisBaseY - 0.08 * this.walkBlend + bob - this.airBlend * 0.15;
+    // footfalls: the frame drops sharply as each foot plants and rises slowly through the stride (weight, not a sine bob)
+    const ph = (this.gaitPhase * 2) % 1;
+    const impact = Math.exp(-ph * 9) * 0.6 + Math.cos(ph * Math.PI * 2) * 0.4;
+    const bob = -impact * 0.1 * this.walkBlend * (legLen / 4.3);
+    // idle: slow hydraulic settling, so a standing mech is never frozen
+    const idle = 1 - this.walkBlend;
+    const breathe = Math.sin(this.time * 1.4) * 0.025 * idle * (1 - this.airBlend);
+    const pelvisY = this.pelvisBaseY - 0.08 * this.walkBlend + bob + breathe - this.airBlend * 0.15;
     this.pelvis.position.y = pelvisY;
     const fwd = a.localVel.z / 12, lat = a.localVel.x / 12;
-    this.pelvis.rotation.x += (THREE.MathUtils.clamp(fwd * 0.08, -0.08, 0.1) - this.pelvis.rotation.x) * Math.min(1, dt * 5);
-    this.pelvis.rotation.z += (THREE.MathUtils.clamp(-lat * 0.06, -0.06, 0.06) + Math.sin(this.gaitPhase * Math.PI * 2) * 0.02 * this.walkBlend - this.pelvis.rotation.z) * Math.min(1, dt * 6);
+    // acceleration drives a damped spring: lean into a start, pitch back and rock when stopping
+    if (dt > 0) {
+      const accF = THREE.MathUtils.clamp((fwd - this.lastFwd) / dt, -6, 6), accL = THREE.MathUtils.clamp((lat - this.lastLat) / dt, -6, 6);
+      this.surgeVel += (accF * 0.02 - this.surge * 60 - this.surgeVel * 9) * dt;
+      this.surge = THREE.MathUtils.clamp(this.surge + this.surgeVel * dt, -0.09, 0.09);
+      this.swayVel += (-accL * 0.015 - this.sway * 60 - this.swayVel * 9) * dt;
+      this.sway = THREE.MathUtils.clamp(this.sway + this.swayVel * dt, -0.06, 0.06);
+    }
+    this.lastFwd = fwd; this.lastLat = lat;
+    this.pelvis.rotation.x += (THREE.MathUtils.clamp(fwd * 0.08, -0.08, 0.1) + this.surge - this.pelvis.rotation.x) * Math.min(1, dt * 8);
+    // weight shifts over the planted foot each step
+    this.pelvis.rotation.z += (THREE.MathUtils.clamp(-lat * 0.06, -0.06, 0.06) + this.sway + Math.sin(this.gaitPhase * Math.PI * 2) * 0.035 * this.walkBlend - this.pelvis.rotation.z) * Math.min(1, dt * 6);
 
     const liftH = legLen * 0.14;
     for (const leg of this.legs) {
@@ -2327,13 +2285,16 @@ export class MechModel {
     }
 
     // torso twist with slight lag/sway
-    this.torso.rotation.y = a.twist + swingTwist;
+    // recoil carries into the torso: heavy shots rock the frame back a little
+    const kick = (this.recoil.armL + this.recoil.armR) * 0.012 + (this.recoil.shoulderL + this.recoil.shoulderR) * 0.02;
+    this.torso.rotation.y = a.twist + swingTwist + Math.sin(this.time * 0.9) * 0.01 * idle;
     this.torso.rotation.z = -this.pelvis.rotation.z * 0.6;
-    this.torso.rotation.x = swingLean;
+    this.torso.rotation.x = swingLean - kick + Math.sin(this.time * 1.4 + 0.8) * 0.008 * idle;
 
-    // aiming
+    // aiming; the sensor head makes small scanning moves while the mech stands
     const pitch = THREE.MathUtils.clamp(a.aimPitch, -0.6, 0.75);
     this.head.rotation.x = -pitch * 0.45;
+    this.head.rotation.y = (Math.sin(this.time * 0.45) * 0.6 + Math.sin(this.time * 1.13) * 0.4) * 0.1 * idle;
     if (this.radar) this.radar.rotation.y += dt * 2.2;
     for (const key of ['L', 'R'] as const) {
       const arm = this.arms[key];

@@ -1,3 +1,4 @@
+import { realTex } from '../engine/realTex';
 import { terrainize } from '../engine/terrainShader';
 import * as THREE from 'three';
 import type { Physics } from '../physics/Physics';
@@ -189,7 +190,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   // ground
   const concrete = new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 0.92, metalness: 0.05 });
   disposables.push(concrete);
-  if (isUltra()) terrainize(concrete, { macro: 0.5, antiTile: 0.35, wet: night ? 0.8 : 0.25 });
+  if (isUltra()) terrainize(concrete, { macro: 0.5, antiTile: 0.35, wet: night ? 0.8 : 0.25, detail: { tex: realTex('concrete', 'lum'), scale: 5, amount: 0.8, bump: 1.2 } });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), concrete);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -240,7 +241,7 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
   const wallMat = new THREE.MeshStandardMaterial({ color: '#5b5a55', roughness: 0.85, metalness: 0.1, map: concreteTexture() });
   (wallMat.map as THREE.Texture).repeat.set(8, 1);
   disposables.push(wallMat);
-  if (isUltra()) terrainize(wallMat, { macro: 0.4, foot: 0.3, footHeight: 3, grunge: { amount: 1, metal: 0, dust: '#8c857a', wet: night ? 0.6 : 0.3 } });
+  if (isUltra()) terrainize(wallMat, { macro: 0.4, foot: 0.3, footHeight: 3, grunge: { amount: 1, metal: 0, dust: '#8c857a', wet: night ? 0.6 : 0.3 }, detail: { tex: realTex('concrete', 'lum'), scale: 4, amount: 0.7, bump: 1.0 } });
   const WH = 14;
   for (const side of [0, 1, 2, 3]) {
     const horizontal = side < 2;
