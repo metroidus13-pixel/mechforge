@@ -69,6 +69,8 @@ export interface ExpeditionHost {
   player(): Mech;
   spawn(arch: ArchetypeId, pos: THREE.Vector3, heading: number, o: { leash: number; aggro: number; elite?: boolean; power?: number; level?: number; champion?: { name: string; paint: { primary: string; secondary: string; glow: string }; dmg: number } }): Mech;
   remove(m: Mech): void;
+  /** Where the pilots are (you, and a co-op partner): far frames are only built once a pilot comes near. */
+  pilots(): THREE.Vector3[];
   respawnPlayer(pos: THREE.Vector3, heading: number): void;
   setBossEngaged(m: Mech, on: boolean): void;
   message(text: string, kind: 'info' | 'warn' | 'good' | 'kill'): void;
@@ -159,6 +161,9 @@ function rng(seed: number) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
+/** Ordinary enemies get their frame built once a pilot is this close (sleeping frames are drawn within 280 m). */
+const BUILD_RANGE = 320;
+
 /** Runs the souls-like loop across the whole world: beacons, scrap, kits, gates, bosses, materials, items, travel. */
 export class ExpeditionDirector {
   scrap = 0;
@@ -167,6 +172,13 @@ export class ExpeditionDirector {
   private state: ExpeditionSave;
   private enemies: { def: EnemyDef; mech: Mech | null; region: string }[] = [];
   private bosses: { region: Placed; mech: Mech; engaged: boolean }[] = [];
+  /**
+   * Frames waiting to be built. Building one takes tens of milliseconds, and the world holds over a hundred,
+   * so they are never built all at once: ordinary enemies wait until a pilot comes within BUILD_RANGE
+   * (sleeping frames are only drawn within 280 m), bosses and champions are built anyway, and at most one
+   * frame is built per frame, nearest first.
+   */
+  private spawnJobs: { x: number; z: number; always: boolean; run: () => void }[] = [];
   private deadT = -1;
   private healCd = 0;
   private prompt: string | null = null;
@@ -449,6 +461,9 @@ export class ExpeditionDirector {
     for (const l of LINKS) if (this.cleared.includes(l.from)) this.arena.openGate(l.gate.id);
     for (const b of this.arena.beacons) b.setLit(this.state.lit.includes(b.def.gid));
     this.spawnAll();
+    // behind the loading screen: build what is near the start, and the bosses and champions, right away
+    const b0 = WORLD_BEACONS.find((x) => x.gid === this.state.beacon);
+    this.flushSpawns(b0 ? this.beaconSpot(b0) : new THREE.Vector3(WORLD_START.x, 0, WORLD_START.z));
     this.placeDrop();
     this.buildPickups();
     this.buildLogs();
@@ -469,40 +484,81 @@ export class ExpeditionDirector {
     this.enemies = [];
     this.bosses = [];
     this.champs = [];
+    this.spawnJobs = [];
     for (const p of PLACED) {
       if (!this.isOpen(p.region.id)) continue;
       const lvl = Math.min(3, Math.floor((p.region.difficulty - 2) / 2));
       for (const def of p.region.enemies) {
         const w = { ...def, x: def.x + p.ox, z: def.z + p.oz, level: lvl, power: lateHp(p.region.id) * (def.power ?? 1) };
-        this.enemies.push({ def: w, region: p.region.id, mech: this.host.spawn(def.arch, new THREE.Vector3(w.x, 0, w.z), def.heading, w) });
+        this.queueEnemy(w, p.region.id, w);
       }
-      if (!this.cleared.includes(p.region.id)) {
-        const B = p.region.boss;
-        const m = this.host.spawn(B.arch, new THREE.Vector3(B.x + p.ox, 0, B.z + p.oz), B.heading, { ...B, level: lvl });
-        this.host.setBossEngaged(m, false);
-        this.bosses.push({ region: p, mech: m, engaged: false });
-      }
+      if (!this.cleared.includes(p.region.id)) this.queueBoss(p, lvl);
     }
     for (const l of LINKS) {
       if (!this.cleared.includes(l.from)) continue;
       const lvl = Math.min(3, Math.floor((REGIONS.find((r) => r.id === l.to)!.difficulty - 2) / 2));
-      for (const def of l.enemies) this.enemies.push({ def, region: l.to, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl, power: lateHp(l.to) }) });
+      for (const def of l.enemies) this.queueEnemy(def, l.to, { ...def, level: lvl, power: lateHp(l.to) });
     }
     for (const p of PLACED) if (this.isOpen(p.region.id)) this.spawnChampion(p.region.id);
   }
 
-  /** A region's champion, unless it has already been felled. */
+  /** An enemy's slot exists at once (kills and combat checks see it); its frame is built when a pilot nears. */
+  private queueEnemy(def: EnemyDef, region: string, o: Parameters<ExpeditionHost['spawn']>[3]): void {
+    const e: (typeof this.enemies)[number] = { def, region, mech: null };
+    this.enemies.push(e);
+    this.spawnJobs.push({ x: def.x, z: def.z, always: false, run: () => { e.mech = this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, o); } });
+  }
+
+  private queueBoss(p: Placed, lvl: number): void {
+    const B = p.region.boss;
+    const x = B.x + p.ox, z = B.z + p.oz;
+    this.spawnJobs.push({ x, z, always: true, run: () => {
+      const m = this.host.spawn(B.arch, new THREE.Vector3(x, 0, z), B.heading, { ...B, level: lvl });
+      this.host.setBossEngaged(m, false);
+      this.bosses.push({ region: p, mech: m, engaged: false });
+    } });
+  }
+
+  /** Builds the nearest waiting frame (called once per frame, also while a menu holds the world still). */
+  pump(): void {
+    if (!this.spawnJobs.length) return;
+    const pilots = this.host.pilots();
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < this.spawnJobs.length; i++) {
+      const j = this.spawnJobs[i];
+      let d = Infinity;
+      for (const p of pilots) d = Math.min(d, Math.hypot(p.x - j.x, p.z - j.z));
+      if (d > BUILD_RANGE && !j.always) continue;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best < 0) return;
+    const [job] = this.spawnJobs.splice(best, 1);
+    job.run();
+  }
+
+  /** Builds every waiting frame near `at`, and every boss and champion, right now (behind a loading screen). */
+  private flushSpawns(at: THREE.Vector3): void {
+    const now = this.spawnJobs.filter((j) => j.always || Math.hypot(at.x - j.x, at.z - j.z) <= BUILD_RANGE);
+    this.spawnJobs = this.spawnJobs.filter((j) => !now.includes(j));
+    for (const j of now) j.run();
+  }
+
+  /** A region's champion, unless it has already been felled (built through the spawn queue). */
   private spawnChampion(region: string): void {
     const spot = optionalSpots().champions.find((c) => c.def.region === region);
     if (!spot || this.felled.includes(spot.def.id) || this.champs.some((c) => c.def.id === spot.def.id)) return;
     const R = REGIONS.find((r) => r.id === region)!;
     const lvl = Math.min(3, Math.floor((R.difficulty - 2) / 2) + 1);
     const d = spot.def;
-    const m = this.host.spawn(d.arch, new THREE.Vector3(spot.x, 0, spot.z), spot.heading, {
-      leash: 30, aggro: 50, elite: true, power: d.power, level: lvl,
-      champion: { name: `${d.name}, ${d.title}`, paint: d.paint, dmg: d.dmg },
-    });
-    this.champs.push({ def: d, mech: m, x: spot.x, z: spot.z });
+    this.spawnJobs.push({ x: spot.x, z: spot.z, always: true, run: () => {
+      if (this.felled.includes(d.id) || this.champs.some((c) => c.def.id === d.id)) return;
+      const m = this.host.spawn(d.arch, new THREE.Vector3(spot.x, 0, spot.z), spot.heading, {
+        leash: 30, aggro: 50, elite: true, power: d.power, level: lvl,
+        champion: { name: `${d.name}, ${d.title}`, paint: d.paint, dmg: d.dmg },
+      });
+      this.champs.push({ def: d, mech: m, x: spot.x, z: spot.z });
+    } });
   }
 
   /** Lamplighter caches in every open region: sealed crates with a small amber lamp, tucked against the cliffs. */
@@ -715,15 +771,12 @@ export class ExpeditionDirector {
   private spawnNew(region: string, link: (typeof LINKS)[number]): void {
     const p = PLACED.find((x) => x.region.id === region)!;
     const lvl = Math.min(3, Math.floor((p.region.difficulty - 2) / 2));
-    for (const def of [...link.enemies]) this.enemies.push({ def, region, mech: this.host.spawn(def.arch, new THREE.Vector3(def.x, 0, def.z), def.heading, { ...def, level: lvl, power: lateHp(region) }) });
+    for (const def of [...link.enemies]) this.queueEnemy(def, region, { ...def, level: lvl, power: lateHp(region) });
     for (const def of p.region.enemies) {
       const w = { ...def, x: def.x + p.ox, z: def.z + p.oz, level: lvl, power: lateHp(p.region.id) * (def.power ?? 1) };
-      this.enemies.push({ def: w, region, mech: this.host.spawn(def.arch, new THREE.Vector3(w.x, 0, w.z), def.heading, w) });
+      this.queueEnemy(w, region, w);
     }
-    const B = p.region.boss;
-    const m = this.host.spawn(B.arch, new THREE.Vector3(B.x + p.ox, 0, B.z + p.oz), B.heading, { ...B, level: lvl });
-    this.host.setBossEngaged(m, false);
-    this.bosses.push({ region: p, mech: m, engaged: false });
+    this.queueBoss(p, lvl);
     this.spawnChampion(region);
     this.buildCaches();
   }
@@ -879,6 +932,7 @@ export class ExpeditionDirector {
 
   update(dt: number, live: boolean): void {
     const input = this.host.input;
+    this.pump();
     this.tickRadio(dt);
     for (const l of this.logPickups) if (l.obj) l.obj.children[0].rotation.y += dt * 1.2;
     this.healCd -= dt;

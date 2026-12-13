@@ -189,6 +189,19 @@ export class ProjectileSystem {
     if (ex) { const f = 0.8 + Math.random() * 0.45; ex.scale.set(f, f, 0.85 + Math.random() * 0.4); }
   }
 
+  /**
+   * Pools one of every projectile look and a beam, hidden, so their shaders and textures get ready
+   * behind the loading screen instead of stalling the frame the first shot of each kind is fired.
+   */
+  warmup(): void {
+    const kinds: ProjectileKind[] = ['bullet', 'pellet', 'shell', 'slug', 'bolt', 'missile', 'rocket', 'artillery'];
+    for (const k of kinds) this.acquire(k, '#ffffff');
+    if (!this.beams.length) {
+      this.beam(new THREE.Vector3(), new THREE.Vector3(0, 0, 1), '#ffffff', 0.1, 0);
+      this.beams[0].mesh.visible = false;
+    }
+  }
+
   /** Instant beam visual between two points. */
   beam(from: THREE.Vector3, to: THREE.Vector3, color: string, width: number, life: number): void {
     let b = this.beams.find((x) => x.life <= 0);

@@ -487,6 +487,13 @@ export class Mech {
 
 const burnt = new THREE.MeshStandardMaterial({ color: '#1a1816', metalness: 0.6, roughness: 0.8 });
 burnt.userData.shared = true;
+/** A small hidden mesh in the wreck material, so its shader is compiled with the rest during loading. */
+export function wreckWarmMesh(): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), burnt);
+  m.visible = false;
+  m.position.set(0, -50, 0);
+  return m;
+}
 function darken(o: THREE.Object3D): void {
   o.traverse((c) => {
     const m = c as THREE.Mesh;

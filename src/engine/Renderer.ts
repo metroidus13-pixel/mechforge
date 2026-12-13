@@ -140,8 +140,11 @@ export class Renderer {
   private opts: RenderOptions;
   private gradePass: ShaderPass | null = null;
   private shaftPass: ShaderPass | null = null;
-  private skyEnvRT: THREE.WebGLRenderTarget | null = null;
+  /** Sky lighting built per sky dome, kept for the last few skies so walking back over a border costs nothing. */
+  private skyEnvCache = new Map<THREE.Object3D, THREE.WebGLRenderTarget>();
   private skyEnvKey: THREE.Object3D | null = null;
+  /** One generator for every sky rebuild, so its filter shaders compile once instead of on every border crossing. */
+  private pmrem: THREE.PMREMGenerator | null = null;
   private time = 0;
   private smaaPass: SMAAPass | null = null;
   private fxaaPass: ShaderPass | null = null;
@@ -259,6 +262,14 @@ export class Renderer {
     this.scene.traverseVisible((o) => { if (!sky && o.userData.skyDome) sky = o as THREE.Mesh; });
     if (!sky || sky === this.skyEnvKey) return;
     this.skyEnvKey = sky;
+    const cached = this.skyEnvCache.get(sky);
+    if (cached) {
+      // most recently used goes to the back of the eviction order
+      this.skyEnvCache.delete(sky);
+      this.skyEnvCache.set(sky, cached);
+      this.scene.environment = cached.texture;
+      return;
+    }
     const s = sky as THREE.Mesh;
     const tmp = new THREE.Scene();
     tmp.add(new THREE.Mesh(s.geometry, s.material));
@@ -287,13 +298,50 @@ export class Renderer {
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -40;
     tmp.add(ground);
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const rt = pmrem.fromScene(tmp, 0.02, 1, 1200);
-    pmrem.dispose();
+    this.pmrem ??= new THREE.PMREMGenerator(this.renderer);
+    const rt = this.pmrem.fromScene(tmp, 0.02, 1, 1200);
     ground.geometry.dispose(); (ground.material as THREE.Material).dispose(); boost.dispose(); if (fill) { fill.geometry.dispose(); (fill.material as THREE.Material).dispose(); }
-    this.skyEnvRT?.dispose();
-    this.skyEnvRT = rt;
+    this.skyEnvCache.set(sky, rt);
+    // keep three skies (about 4 MB each): the one you are under and the regions either side
+    for (const [k, old] of this.skyEnvCache) {
+      if (this.skyEnvCache.size <= 3) break;
+      if (k === sky) continue;
+      old.dispose();
+      this.skyEnvCache.delete(k);
+    }
     this.scene.environment = rt.texture;
+  }
+
+  /**
+   * Gets every shader, shadow shader, mesh and texture ready before play, so nothing compiles or uploads
+   * mid-fight. Shaders are compiled for the off-screen target the composer draws into (compiling for the
+   * canvas gives a different shader variant that is never used), then one frame is drawn with every hidden
+   * object shown and nothing culled. Lights keep their real visibility: the number of lights is part of
+   * every lit shader, so it must match what play will use.
+   */
+  async prewarm(): Promise<void> {
+    const scene = this.scene;
+    const litBefore = new Set<THREE.Object3D>();
+    scene.traverseVisible((o) => { if ((o as THREE.Light).isLight) litBefore.add(o); });
+    const shown: THREE.Object3D[] = [];
+    const unculled: THREE.Object3D[] = [];
+    scene.traverse((o) => {
+      if (!o.visible && !(o as THREE.Light).isLight) { o.visible = true; shown.push(o); }
+      if (o.frustumCulled && ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite || (o as THREE.Line).isLine)) { o.frustumCulled = false; unculled.push(o); }
+    });
+    const dimmed: THREE.Object3D[] = [];
+    scene.traverseVisible((o) => { if ((o as THREE.Light).isLight && !litBefore.has(o)) dimmed.push(o); });
+    for (const o of dimmed) o.visible = false;
+    try {
+      const prev = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(this.composer.readBuffer);
+      try { await this.renderer.compileAsync(scene, this.camera); } finally { this.renderer.setRenderTarget(prev); }
+      this.render();
+    } catch { /* anything left compiles on first draw instead */ } finally {
+      for (const o of shown) o.visible = false;
+      for (const o of unculled) o.frustumCulled = true;
+      for (const o of dimmed) o.visible = true;
+    }
   }
 
   get shadowMapSize(): number {
@@ -319,7 +367,9 @@ export class Renderer {
       else if (mat && !mat.userData.shared) mat.dispose();
     });
     this.envRT.dispose();
-    this.skyEnvRT?.dispose();
+    for (const rt of this.skyEnvCache.values()) rt.dispose();
+    this.skyEnvCache.clear();
+    this.pmrem?.dispose();
     this.aoPass?.dispose();
     this.smaaPass?.dispose();
     this.fxaaPass?.dispose();
