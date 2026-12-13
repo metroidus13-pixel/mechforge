@@ -16,6 +16,8 @@ export class CameraRig {
   private desired = new THREE.Vector3();
   private tmp = new THREE.Vector3();
   private noiseT = 0;
+  /** Collision-limited boom length, eased: pulls in fast when something blocks the view, eases back out slowly. */
+  private boom = -1;
   readonly aimPoint = new THREE.Vector3();
   aimHitMech = -1;
   aimDistance = 100;
@@ -82,7 +84,10 @@ export class CameraRig {
     if (sideHit) shoulderPos.copy(this.smoothPivot).addScaledVector(this.right, Math.max(0, sideHit.distance - 0.6));
     const back = this.desired.copy(this.fwd).negate();
     const hit = physics.raycast(shoulderPos, back, dist, undefined, true);
-    const d = hit ? Math.max(1.5, hit.distance - 0.6) : dist;
+    const want = hit ? Math.max(1.5, hit.distance - 0.6) : dist;
+    if (this.boom < 0) this.boom = want;
+    this.boom += (want - this.boom) * (1 - Math.exp(-dt * (want < this.boom ? 22 : 3.5)));
+    const d = Math.min(this.boom, want);
     this.camera.position.copy(shoulderPos).addScaledVector(back, d);
     if (this.camera.position.y < 0.6) this.camera.position.y = 0.6;
 

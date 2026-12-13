@@ -1,3 +1,4 @@
+import { realTex } from '../engine/realTex';
 import { terrainize } from '../engine/terrainShader';
 import * as THREE from 'three';
 import type { Physics } from '../physics/Physics';
@@ -125,7 +126,7 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   // ground
   const sandMat = new THREE.MeshStandardMaterial({ map: sandTexture(), roughness: 0.97, metalness: 0 });
   disposables.push(sandMat);
-  if (isUltra()) terrainize(sandMat, { macro: 0.5, antiTile: 0.4 });
+  if (isUltra()) terrainize(sandMat, { macro: 0.5, antiTile: 0.4, detail: { tex: realTex('sand', 'lum'), scale: 7, amount: 0.75, bump: 1.4 } });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), sandMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -136,7 +137,7 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
   const rockMat = new THREE.MeshStandardMaterial({ map: rockTexture(), roughness: 0.95, metalness: 0, flatShading: true });
   const rockDark = new THREE.MeshStandardMaterial({ color: '#6e3a24', roughness: 1, flatShading: true });
   disposables.push(rockMat, rockDark);
-  if (isUltra()) terrainize(rockMat, { triplanar: 18, warp: 4, bump: 1.6, macro: 0.5, top: '#c08a5a', topAmount: 0.45, foot: 0.3, footHeight: 5, grunge: { amount: 0.7, metal: 0, dust: '#c89a6e', dustAmount: 0.2 } });
+  if (isUltra()) terrainize(rockMat, { triplanar: 18, warp: 4, bump: 1.6, macro: 0.5, top: '#c08a5a', topAmount: 0.45, foot: 0.3, footHeight: 5, grunge: { amount: 0.7, metal: 0, dust: '#c89a6e', dustAmount: 0.2 }, detail: { tex: realTex('rock', 'lum'), scale: 6, amount: 0.85, bump: 2.2 } });
 
   const addRock = (x: number, z: number, r: number, h: number, mat = rockMat, collide = true, taper = 0.75) => {
     const m = new THREE.Mesh(rockGeometry(r, h, rand, taper), mat);

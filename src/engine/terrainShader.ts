@@ -20,13 +20,17 @@ export interface TerrainOpts {
   warp?: number; // metres of noise warp on the projected height (wavy rock layers)
   wet?: number; // 0..1 puddles: darker, glossy patches that catch reflections
   grunge?: GrungeOpts; // world-space wear on top (walls and cliffs)
+  /** Photographed surface detail (a luminance map from realTex), projected in world space at two scales. */
+  detail?: { tex: THREE.Texture; scale: number; amount: number; bump: number };
 }
 
 const PARS = /* glsl */ `
 varying vec3 vTWorld;
 varying vec3 vTNormal;
-uniform float tScale, tBump, tMacro, tTopAmt, tFoot, tFootH, tAnti, tWarp, tWet;
+uniform float tScale, tBump, tMacro, tTopAmt, tFoot, tFootH, tAnti, tWarp, tWet, tDetScale, tDetAmt, tDetBump;
+uniform sampler2D tDet;
 float tPuddle;
+float tDH;
 uniform vec3 tTop;
 float tHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float tNoise(vec2 p) {
@@ -50,11 +54,12 @@ export function terrainize(mat: THREE.MeshStandardMaterial, o: TerrainOpts): voi
   const tri = o.triplanar ?? 0;
   if (tri > 0) mat.normalMap = null; // the bump below replaces the UV normal map
   const top = new THREE.Color(o.top ?? '#ffffff');
-  mat.defines = { ...(mat.defines ?? {}), ...(tri > 0 ? { T_TRIPLANAR: '' } : {}) };
+  mat.defines = { ...(mat.defines ?? {}), ...(tri > 0 ? { T_TRIPLANAR: '' } : {}), ...(o.detail ? { T_DETAIL: '' } : {}) };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
       tScale: { value: tri > 0 ? 1 / tri : 1 }, tBump: { value: o.bump ?? 0 }, tMacro: { value: o.macro ?? 0 },
       tTop: { value: top }, tTopAmt: { value: o.topAmount ?? 0 }, tFoot: { value: o.foot ?? 0 }, tFootH: { value: o.footHeight ?? 6 }, tAnti: { value: o.antiTile ?? 0 }, tWarp: { value: o.warp ?? 0 }, tWet: { value: o.wet ?? 0 },
+      tDet: { value: o.detail?.tex ?? null }, tDetScale: { value: o.detail ? 1 / o.detail.scale : 1 }, tDetAmt: { value: o.detail?.amount ?? 0 }, tDetBump: { value: o.detail?.bump ?? 0 },
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vTWorld;\nvarying vec3 vTNormal;`)
@@ -90,6 +95,19 @@ export function terrainize(mat: THREE.MeshStandardMaterial, o: TerrainOpts): voi
     diffuseColor *= tx;
     tH = dot(tx.rgb, vec3(0.3, 0.59, 0.11));
   #endif
+  tDH = 0.0;
+  #ifdef T_DETAIL
+  {
+    vec3 db = pow(abs(tN), vec3(4.0)); db /= (db.x + db.y + db.z);
+    vec3 dp = vTWorld * tDetScale;
+    float d1 = texture2D(tDet, dp.zy).r * db.x + texture2D(tDet, dp.xz).r * db.y + texture2D(tDet, dp.xy).r * db.z;
+    vec3 dq = vTWorld * tDetScale * 0.29 + 0.37;
+    float d2 = texture2D(tDet, dq.zy).r * db.x + texture2D(tDet, dq.xz).r * db.y + texture2D(tDet, dq.xy).r * db.z;
+    float dd = d1 * mix(1.0, d2 * 1.11, 0.5);
+    diffuseColor.rgb *= mix(1.0, dd * 1.11, tDetAmt);
+    tDH = d1;
+  }
+  #endif
   float tn = tNoise(vTWorld.xz * 0.018) * 0.6 + tNoise(vTWorld.xz * 0.07 + 3.1) * 0.4;
   diffuseColor.rgb *= mix(1.0, mix(0.74, 1.18, tn), tMacro);
   float tUp = smoothstep(0.5, 0.85, tN.y) * (0.55 + 0.45 * tNoise(vTWorld.xz * 0.21));
@@ -107,10 +125,13 @@ export function terrainize(mat: THREE.MeshStandardMaterial, o: TerrainOpts): voi
 `)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   if (tBump > 0.0) normal = tPerturb(-vViewPosition, normal, vec2(dFdx(tH), dFdy(tH)) * tBump * (1.0 - tPuddle), faceDirection);
+  #ifdef T_DETAIL
+  normal = tPerturb(-vViewPosition, normal, vec2(dFdx(tDH), dFdy(tDH)) * tDetBump * (1.0 - tPuddle), faceDirection);
+  #endif
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), tPuddle * 0.6));
 `);
     if (o.grunge) injectGrunge(sh, o.grunge, mat.metalness);
   };
-  mat.customProgramCacheKey = () => `terrain:${tri > 0 ? 1 : 0}:${o.grunge ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `terrain:${tri > 0 ? 1 : 0}:${o.grunge ? 1 : 0}:${o.detail ? 1 : 0}`;
   mat.needsUpdate = true;
 }

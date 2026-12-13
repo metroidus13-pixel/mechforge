@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { isExtra, isUltra } from '../engine/gfxTier';
+import { isDetailed, isExtra, isUltra } from '../engine/gfxTier';
+import { realImage, realTex } from '../engine/realTex';
 import { canvasTexture, markShared, panelColor, panelNormal, panelRoughness, weatherPaint } from '../engine/materials';
 
 /*
@@ -147,6 +148,50 @@ function wornHazard(): THREE.Texture {
 
 export type PaintFinish = 'armour' | 'trim';
 
+/**
+ * Ultra: the photographed painted-steel plate (scuffs, abrasion, seams) composited with the armour panel layout
+ * (scribed seams, hatches, vent slots, rivets, stencils, grime streaks). The panel maps show at once; the photo
+ * layer is blended in as soon as it has decoded.
+ */
+let _ultraSet: { col: THREE.CanvasTexture; rough: THREE.CanvasTexture; nor: THREE.CanvasTexture } | null = null;
+function ultraArmourSet() {
+  if (_ultraSet) return _ultraSet;
+  const S = 1024;
+  const mk = (src: THREE.Texture, srgb: boolean) => {
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    c.getContext('2d')!.drawImage(src.image as CanvasImageSource, 0, 0, S, S);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    return markShared(t);
+  };
+  const pc = panelColor(), pr = panelRoughness(), pn = panelNormal();
+  const set = { col: mk(pc, pc.colorSpace === THREE.SRGBColorSpace), rough: mk(pr, false), nor: mk(pn, false) };
+  _ultraSet = set;
+  Promise.all([realImage('armour', 'col'), realImage('armour', 'rough'), realImage('armour', 'nor')]).then(([ic, ir, inr]) => {
+    const gc = (set.col.image as HTMLCanvasElement).getContext('2d')!;
+    gc.globalCompositeOperation = 'multiply'; gc.drawImage(ic, 0, 0, S, S); gc.globalCompositeOperation = 'source-over';
+    const gr = (set.rough.image as HTMLCanvasElement).getContext('2d')!;
+    gr.globalAlpha = 0.6; gr.drawImage(ir, 0, 0, S, S); gr.globalAlpha = 1;
+    // normals: whiteout blend of the panel relief and the photographed surface
+    const gn = (set.nor.image as HTMLCanvasElement).getContext('2d')!;
+    const a = gn.getImageData(0, 0, S, S);
+    const tmp = document.createElement('canvas'); tmp.width = tmp.height = S;
+    const gt = tmp.getContext('2d')!; gt.drawImage(inr, 0, 0, S, S);
+    const b = gt.getImageData(0, 0, S, S).data, d = a.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const ax = d[i] / 127.5 - 1, ay = d[i + 1] / 127.5 - 1, az = d[i + 2] / 127.5 - 1;
+      const bx = (b[i] / 127.5 - 1) * 1.6, by = (b[i + 1] / 127.5 - 1) * 1.6, bz = b[i + 2] / 127.5 - 1;
+      let x = ax + bx, y = ay + by, z = az * bz;
+      const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
+      d[i] = (x * 0.5 + 0.5) * 255; d[i + 1] = (y * 0.5 + 0.5) * 255; d[i + 2] = (z * 0.5 + 0.5) * 255;
+    }
+    gn.putImageData(a, 0, 0);
+    set.col.needsUpdate = set.rough.needsUpdate = set.nor.needsUpdate = true;
+  }).catch(() => { /* panel layout alone */ });
+  return set;
+}
+
 const paintCache = new Map<string, THREE.MeshStandardMaterial>();
 /**
  * Matte military paint for armour. 'armour' is the main coat, 'trim' the secondary colour on frames,
@@ -155,7 +200,8 @@ const paintCache = new Map<string, THREE.MeshStandardMaterial>();
 export function armourPaint(color: string, finish: PaintFinish = 'armour'): THREE.MeshStandardMaterial {
   const hi = isUltra();
   const ex = hi && isExtra();
-  const key = `${color}|${finish}|${hi ? 'u' : ''}${ex ? 'x' : ''}`;
+  const det = isDetailed();
+  const key = `${color}|${finish}|${hi ? 'u' : ''}${ex ? 'x' : ''}${det ? 'd' : ''}`;
   let m = paintCache.get(key);
   if (m) return m;
   if (ex) {
@@ -163,18 +209,30 @@ export function armourPaint(color: string, finish: PaintFinish = 'armour'): THRE
     // grime streaks in the maps, a deep normal map, a thin lacquer coat and heavier wear on every edge.
     const metal = finish === 'armour' ? 0.3 : 0.45;
     const rough = finish === 'armour' ? 0.68 : 0.56;
+    const U = ultraArmourSet();
     m = markShared(new THREE.MeshPhysicalMaterial({
-      color, metalness: metal, roughness: rough, map: panelColor(), roughnessMap: panelRoughness(),
-      normalMap: panelNormal(), normalScale: new THREE.Vector2(1.1, 1.1),
+      color, metalness: metal, roughness: rough, map: U.col, roughnessMap: U.rough,
+      normalMap: U.nor, normalScale: new THREE.Vector2(1.1, 1.1),
       clearcoat: 0.12, clearcoatRoughness: 0.6,
     }));
     weatherPaint(m, finish === 'armour' ? 0.5 : 0.6);
     paintCache.set(key, m);
     return m;
   }
-  const P = paintSet();
   const metal = finish === 'armour' ? 0.22 : 0.35;
   const rough = finish === 'armour' ? 0.72 : 0.62;
+  if (det) {
+    // Low, Medium and High: the photographed painted-steel plate (512 px on Low, 1024 px above)
+    const sz = hi ? 1024 : 512;
+    m = markShared(new THREE.MeshStandardMaterial({
+      color, metalness: metal, roughness: rough, map: realTex('armour', 'col', sz), roughnessMap: realTex('armour', 'rough', sz),
+      normalMap: realTex('armour', 'nor', sz), normalScale: new THREE.Vector2(hi ? 0.9 : 0.7, hi ? 0.9 : 0.7),
+    }));
+    if (hi) weatherPaint(m, finish === 'armour' ? 0.3 : 0.38);
+    paintCache.set(key, m);
+    return m;
+  }
+  const P = paintSet();
   m = markShared(new THREE.MeshStandardMaterial({
     color, metalness: metal, roughness: rough, map: P.color, roughnessMap: P.rough,
     ...(P.normal ? { normalMap: P.normal, normalScale: new THREE.Vector2(0.55, 0.55) } : {}),
@@ -204,11 +262,12 @@ export interface MechMats {
   bolt: THREE.MeshStandardMaterial;
 }
 
-const _mm: { x: MechMats | null; u: MechMats | null; n: MechMats | null } = { x: null, u: null, n: null };
+const _mm = new Map<string, MechMats>();
 export function mechMats(): MechMats {
   const hi = isUltra();
   const ex = hi && isExtra();
-  const hit = ex ? _mm.x : hi ? _mm.u : _mm.n;
+  const mk = ex ? 'x' : hi ? 'u' : isDetailed() ? 'd' : 'n';
+  const hit = _mm.get(mk);
   if (hit) return hit;
   const P = paintSet();
   const brushed = brushedTexture();
@@ -225,11 +284,15 @@ export function mechMats(): MechMats {
   };
   m.void = m.rubber; // recesses and hoses are both near-black matte: one draw call per bone
   m.bolt = m.gunmetal; // fasteners share the machined finish (and its draw call)
+  if (isDetailed() && !ex) {
+    m.frame.normalMap = realTex('armour', 'nor', hi ? 1024 : 512); m.frame.normalScale.set(0.8, 0.8);
+    m.frame.roughnessMap = realTex('armour', 'rough', hi ? 1024 : 512);
+  }
   if (ex) {
     // Ultra: the structure is textured too: plated, riveted frames and machined housings with a surface normal
     m.frame.normalMap = panelNormal(); m.frame.normalScale.set(0.8, 0.8); m.frame.roughnessMap = panelRoughness();
   }
   if (hi) for (const k of ['frame', 'gunmetal', 'steel'] as const) weatherPaint(m[k], ex ? 0.4 : 0.25);
-  if (ex) _mm.x = m; else if (hi) _mm.u = m; else _mm.n = m;
+  _mm.set(mk, m);
   return m;
 }

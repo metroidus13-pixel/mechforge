@@ -270,6 +270,13 @@ export class MechModel {
   private gaitPhase = 0;
   private walkBlend = 0;
   private airBlend = 0;
+  /** Weight transfer: a damped spring on body pitch driven by acceleration (lean in when setting off, rock back when stopping). */
+  private surge = 0;
+  private surgeVel = 0;
+  private lastFwd = 0;
+  private lastLat = 0;
+  private sway = 0;
+  private swayVel = 0;
   private moveDir = new THREE.Vector2(0, 1);
   private pelvisBaseY: number;
   private footH: number;
@@ -2214,12 +2221,28 @@ export class MechModel {
     const strideLen = legLen * (0.42 + 0.3 * Math.min(1, speed / 12));
     if (a.grounded) this.gaitPhase += (speed * dt) / (2 * strideLen);
 
-    const bob = Math.cos(this.gaitPhase * Math.PI * 4) * 0.09 * this.walkBlend * (legLen / 4.3);
-    const pelvisY = this.pelvisBaseY - 0.08 * this.walkBlend + bob - this.airBlend * 0.15;
+    // footfalls: the frame drops sharply as each foot plants and rises slowly through the stride (weight, not a sine bob)
+    const ph = (this.gaitPhase * 2) % 1;
+    const impact = Math.exp(-ph * 9) * 0.6 + Math.cos(ph * Math.PI * 2) * 0.4;
+    const bob = -impact * 0.1 * this.walkBlend * (legLen / 4.3);
+    // idle: slow hydraulic settling, so a standing mech is never frozen
+    const idle = 1 - this.walkBlend;
+    const breathe = Math.sin(this.time * 1.4) * 0.025 * idle * (1 - this.airBlend);
+    const pelvisY = this.pelvisBaseY - 0.08 * this.walkBlend + bob + breathe - this.airBlend * 0.15;
     this.pelvis.position.y = pelvisY;
     const fwd = a.localVel.z / 12, lat = a.localVel.x / 12;
-    this.pelvis.rotation.x += (THREE.MathUtils.clamp(fwd * 0.08, -0.08, 0.1) - this.pelvis.rotation.x) * Math.min(1, dt * 5);
-    this.pelvis.rotation.z += (THREE.MathUtils.clamp(-lat * 0.06, -0.06, 0.06) + Math.sin(this.gaitPhase * Math.PI * 2) * 0.02 * this.walkBlend - this.pelvis.rotation.z) * Math.min(1, dt * 6);
+    // acceleration drives a damped spring: lean into a start, pitch back and rock when stopping
+    if (dt > 0) {
+      const accF = THREE.MathUtils.clamp((fwd - this.lastFwd) / dt, -6, 6), accL = THREE.MathUtils.clamp((lat - this.lastLat) / dt, -6, 6);
+      this.surgeVel += (accF * 0.02 - this.surge * 60 - this.surgeVel * 9) * dt;
+      this.surge = THREE.MathUtils.clamp(this.surge + this.surgeVel * dt, -0.09, 0.09);
+      this.swayVel += (-accL * 0.015 - this.sway * 60 - this.swayVel * 9) * dt;
+      this.sway = THREE.MathUtils.clamp(this.sway + this.swayVel * dt, -0.06, 0.06);
+    }
+    this.lastFwd = fwd; this.lastLat = lat;
+    this.pelvis.rotation.x += (THREE.MathUtils.clamp(fwd * 0.08, -0.08, 0.1) + this.surge - this.pelvis.rotation.x) * Math.min(1, dt * 8);
+    // weight shifts over the planted foot each step
+    this.pelvis.rotation.z += (THREE.MathUtils.clamp(-lat * 0.06, -0.06, 0.06) + this.sway + Math.sin(this.gaitPhase * Math.PI * 2) * 0.035 * this.walkBlend - this.pelvis.rotation.z) * Math.min(1, dt * 6);
 
     const liftH = legLen * 0.14;
     for (const leg of this.legs) {
@@ -2262,13 +2285,16 @@ export class MechModel {
     }
 
     // torso twist with slight lag/sway
-    this.torso.rotation.y = a.twist + swingTwist;
+    // recoil carries into the torso: heavy shots rock the frame back a little
+    const kick = (this.recoil.armL + this.recoil.armR) * 0.012 + (this.recoil.shoulderL + this.recoil.shoulderR) * 0.02;
+    this.torso.rotation.y = a.twist + swingTwist + Math.sin(this.time * 0.9) * 0.01 * idle;
     this.torso.rotation.z = -this.pelvis.rotation.z * 0.6;
-    this.torso.rotation.x = swingLean;
+    this.torso.rotation.x = swingLean - kick + Math.sin(this.time * 1.4 + 0.8) * 0.008 * idle;
 
-    // aiming
+    // aiming; the sensor head makes small scanning moves while the mech stands
     const pitch = THREE.MathUtils.clamp(a.aimPitch, -0.6, 0.75);
     this.head.rotation.x = -pitch * 0.45;
+    this.head.rotation.y = (Math.sin(this.time * 0.45) * 0.6 + Math.sin(this.time * 1.13) * 0.4) * 0.1 * idle;
     if (this.radar) this.radar.rotation.y += dt * 2.2;
     for (const key of ['L', 'R'] as const) {
       const arm = this.arms[key];

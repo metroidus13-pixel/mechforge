@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture } from '../engine/materials';
+import { realTexRepeat } from '../engine/realTex';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /*
@@ -70,12 +71,14 @@ export function buildHangar(): Hangar {
   const disposables: { dispose(): void }[] = [];
   const own = <T extends { dispose(): void }>(x: T) => { disposables.push(x); return x; };
 
-  const mConcrete = own(new THREE.MeshStandardMaterial({ map: concreteTexture(), color: '#8a8c8e', roughness: 0.86, metalness: 0.05 }));
+  // photographed worn concrete relief under the painted bay markings
+  const mConcrete = own(new THREE.MeshStandardMaterial({ map: concreteTexture(), color: '#8a8c8e', roughness: 0.92, metalness: 0.05,
+    normalMap: realTexRepeat('concrete', 'nor', 14, 14), roughnessMap: realTexRepeat('concrete', 'rough', 14, 14) }));
   const mSteel = own(new THREE.MeshStandardMaterial({ color: '#3a3f44', roughness: 0.55, metalness: 0.75 }));
   const mYellow = own(new THREE.MeshStandardMaterial({ color: '#c7951e', roughness: 0.6, metalness: 0.3 }));
-  const mGrate = own(new THREE.MeshStandardMaterial({ color: '#25292c', roughness: 0.7, metalness: 0.6 }));
-  const mWall = own(new THREE.MeshStandardMaterial({ color: '#2c3136', roughness: 0.8, metalness: 0.35 }));
-  const mPad = own(new THREE.MeshStandardMaterial({ color: '#33373a', roughness: 0.5, metalness: 0.8 }));
+  const mGrate = own(new THREE.MeshStandardMaterial({ color: '#4a4f52', roughness: 0.7, metalness: 0.6, map: realTexRepeat('tread', 'col', 2, 2), normalMap: realTexRepeat('tread', 'nor', 2, 2), roughnessMap: realTexRepeat('tread', 'rough', 2, 2) }));
+  const mWall = own(new THREE.MeshStandardMaterial({ color: '#6a7178', roughness: 0.8, metalness: 0.35, map: realTexRepeat('corrugated', 'col', 18, 6), normalMap: realTexRepeat('corrugated', 'nor', 18, 6), roughnessMap: realTexRepeat('corrugated', 'rough', 18, 6) }));
+  const mPad = own(new THREE.MeshStandardMaterial({ color: '#6a6f73', roughness: 0.5, metalness: 0.8, map: realTexRepeat('tread', 'col', 4, 4), normalMap: realTexRepeat('tread', 'nor', 4, 4), roughnessMap: realTexRepeat('tread', 'rough', 4, 4) }));
   const mPaint = own(new THREE.MeshStandardMaterial({ color: '#c9a227', roughness: 0.7, metalness: 0.0 }));
   const mLamp = own(new THREE.MeshStandardMaterial({ color: '#111', emissive: '#ffe3b8', emissiveIntensity: 3 }));
   const mBlue = own(new THREE.MeshStandardMaterial({ color: '#111', emissive: '#6fb6ff', emissiveIntensity: 1.6 }));

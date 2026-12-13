@@ -899,3 +899,32 @@ input { -webkit-user-select: text; user-select: text; }
 .inspect-bar button:hover { color: var(--text); }
 .inspect-bar button.sel { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
 .duel-preview .mech-preview-wrap { min-height: 0; }
+
+/* ── HUD polish (graphics upgrade, 2026-12-13): instrument-panel framing ── */
+.hud-panel {
+  background: linear-gradient(180deg, rgba(14, 17, 20, 0.74), rgba(8, 10, 12, 0.66));
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 6px 18px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(4px) saturate(1.1);
+  animation: hudIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+/* corner brackets */
+.hud-panel::before, .hud-panel::after {
+  content: ''; position: absolute; width: 10px; height: 10px; pointer-events: none;
+  border-color: var(--accent); border-style: solid; opacity: 0.85;
+}
+.hud-panel::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; }
+.hud-panel::after { right: -1px; bottom: -1px; border-width: 0 2px 2px 0; }
+/* faint scan texture inside panels */
+.hud-panel > * { position: relative; }
+.hud-status, .hud-weapons, .hud-target {
+  background-image: linear-gradient(180deg, rgba(14, 17, 20, 0.74), rgba(8, 10, 12, 0.66)),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px);
+}
+.panel-title { text-shadow: 0 0 10px rgba(255, 138, 42, 0.35); }
+.hud-bar-fill { box-shadow: 0 0 8px rgba(255, 255, 255, 0.12); }
+.hw-fill { box-shadow: 0 0 6px currentColor; }
+.hud-weapon.ready .hw-icon { box-shadow: 0 0 8px rgba(255, 138, 42, 0.35); }
+.ht-block { background: linear-gradient(180deg, rgba(14, 17, 20, 0.7), rgba(8, 10, 12, 0.55)); backdrop-filter: blur(4px); }
+@keyframes hudIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .hud-panel { animation: none; } }

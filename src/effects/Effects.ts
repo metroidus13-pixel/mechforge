@@ -52,20 +52,24 @@ void main() {
 /** Medium and up: chunks of rock and metal thrown out by explosions, tumbling and bouncing before they settle and shrink away. */
 class Debris {
   readonly mesh: THREE.InstancedMesh;
-  private items: { alive: boolean; p: THREE.Vector3; v: THREE.Vector3; r: THREE.Euler; w: THREE.Vector3; s: number; life: number }[] = [];
+  private items: { alive: boolean; p: THREE.Vector3; v: THREE.Vector3; r: THREE.Euler; w: THREE.Vector3; s: number; life: number; ax: number; az: number }[] = [];
+  private col = new THREE.Color();
+  /** Thrown material: scorched rock, dust-coloured stone, painted plate and bare steel. */
+  private static PALETTE = ['#3b332c', '#6d5d4c', '#857560', '#4b5054', '#2a2725', '#7a7f84'];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private sc = new THREE.Vector3();
   private cursor = 0;
   constructor(private cap: number) {
     const geo = new THREE.DodecahedronGeometry(0.5, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: '#2c2723', roughness: 0.85, metalness: 0.25, flatShading: true });
+    const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, metalness: 0.3, flatShading: true });
     this.mesh = new THREE.InstancedMesh(geo, mat, cap);
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
     for (let i = 0; i < cap; i++) {
-      this.items.push({ alive: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 1, life: 0 });
+      this.items.push({ alive: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 1, life: 0, ax: 1, az: 1 });
       this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
+      this.mesh.setColorAt(i, this.col.set(Debris.PALETTE[i % Debris.PALETTE.length]));
     }
   }
   burst(pos: THREE.Vector3, radius: number, count: number): void {
@@ -76,11 +80,14 @@ class Debris {
       d.p.copy(pos);
       d.p.y = Math.max(0.3, d.p.y);
       const a = Math.random() * Math.PI * 2, up = 0.5 + Math.random();
-      const sp = radius * (2 + Math.random() * 4);
-      d.v.set(Math.cos(a) * sp, sp * up + 3, Math.sin(a) * sp);
+      // most chunks stay low and skitter out; a few are lofted
+      const sp = Math.min(9, radius * (1.2 + Math.random() * 2.4));
+      d.v.set(Math.cos(a) * sp, sp * up * (Math.random() < 0.2 ? 1.2 : 0.55) + 2, Math.sin(a) * sp);
       d.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      d.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
-      d.s = (0.12 + Math.random() * 0.3) * Math.min(2.2, 0.6 + radius * 0.35);
+      d.w.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
+      d.s = (0.06 + Math.random() * Math.random() * 0.26) * Math.min(1.6, 0.6 + radius * 0.25);
+      // shards and slabs, not round pebbles
+      d.ax = 0.5 + Math.random() * 1.2; d.az = 0.4 + Math.random() * 1.4;
       d.life = 3 + Math.random() * 2.5;
     }
   }
@@ -100,7 +107,7 @@ class Debris {
       d.r.x += d.w.x * dt; d.r.y += d.w.y * dt; d.r.z += d.w.z * dt;
       const k = Math.min(1, d.life / 0.8) * d.s;
       this.q.setFromEuler(d.r);
-      this.mesh.setMatrixAt(i, this.m.compose(d.p, this.q, this.sc.set(k, k * 0.7, k)));
+      this.mesh.setMatrixAt(i, this.m.compose(d.p, this.q, this.sc.set(k * d.ax, k * 0.55, k * d.az)));
     }
     this.mesh.instanceMatrix.needsUpdate = true;
   }
@@ -488,6 +495,27 @@ export class Effects {
       this.sparks(pos, normal, Math.round(6 * size), color);
       if (kind === 'ground') this.dust(pos, 0.6 * size, 2);
       this.smoke(pos, 0.6 * size, 0.8, false, 1);
+      if (kind === 'ballistic') {
+        // a round striking armour: a hard white-hot flash at the point, a fan of fast sparks skipping off the plate,
+        // and (Medium+) a few glowing fragments that drop away and cool
+        const fl = this.flashPool.find((x) => !x.visible);
+        if (fl) {
+          fl.visible = true;
+          fl.position.copy(pos).addScaledVector(normal, 0.15);
+          fl.quaternion.identity();
+          (fl.material as THREE.MeshBasicMaterial).color.set('#fff0d0');
+          this.timed.push({ obj: fl, life: 0.05, max: 0.05, kind: 'flash', scale: 0.9 + size * 0.6 });
+        }
+        this.sparks(pos, normal, Math.round(4 * size), '#fff4dc', 24);
+        if (this.debris) {
+          this.tmpC.set('#ff9440');
+          for (let i = 0; i < 2 + size * 2; i++) {
+            this.v.copy(normal).multiplyScalar(2 + Math.random() * 3).add(this.rand(this.p, 2)); this.v.y += 1.5;
+            this.add.emit(pos, this.v, 0.7 + Math.random() * 0.6, 0.12, 0.05, this.tmpC, SPARK0, 1, 16, 1.2);
+          }
+          if (size >= 1.5) this.flashLight(pos, '#ffc070', 3 * size, 0.06, 8);
+        }
+      }
     }
   }
 
@@ -507,7 +535,7 @@ export class Effects {
       this.alpha.emit(this.p, this.v, 2 + Math.random() * 2, s * 1.0, s * 3.5, SMOKE0, SMOKE1, 0.6, -0.3, 0.9);
     }
     this.sparks(pos, this.v.set(0, 1, 0), 14 + Math.round(s * 4), '#ffa040', 10 + s * 3);
-    this.flashLight(pos, '#ffaa55', 40 * s * near, 0.35, 10 + s * 8);
+    this.flashLight(pos, '#ff9a48', 24 * s * near, 0.45, 10 + s * 8);
     const ring = this.ringPool.find((x) => !x.visible);
     if (ring && pos.y < s * 1.5 + 1) {
       ring.visible = true;
