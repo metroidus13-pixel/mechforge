@@ -889,3 +889,13 @@ input { -webkit-user-select: text; user-select: text; }
 .boss-kit b { color: #ffcf9a; }
 
 .online-root .boss-mode .duel-preview { height: 170px; min-height: 170px; flex: none; }
+
+/* garage inspection view: the 3D bay fills its box; camera presets sit along the bottom edge */
+.mech-preview-wrap { flex: 1; min-height: 260px; position: relative; display: flex; flex-direction: column; }
+.mech-preview-wrap > .mech-preview { flex: 1; min-height: 0; }
+.garage-center .mech-preview-wrap { min-height: 200px; }
+.inspect-bar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 2px; background: rgba(10, 13, 16, 0.72); border: 1px solid var(--line); padding: 3px; backdrop-filter: blur(3px); }
+.inspect-bar button { background: transparent; border: none; color: var(--dim); font-family: var(--font); font-weight: 700; font-size: 11px; letter-spacing: 0.16em; padding: 5px 10px; cursor: pointer; }
+.inspect-bar button:hover { color: var(--text); }
+.inspect-bar button.sel { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.duel-preview .mech-preview-wrap { min-height: 0; }

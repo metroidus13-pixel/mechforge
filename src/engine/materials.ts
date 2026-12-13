@@ -256,7 +256,7 @@ export function paintMaterial(color: string, metalness = 0.55, roughness = 0.5):
  * - grime: dirt and soot creeping up from the feet, broken up by noise;
  * - streaks: faint vertical rain/oil streaks on side faces.
  */
-function weatherPaint(m: THREE.MeshStandardMaterial): void {
+export function weatherPaint(m: THREE.MeshStandardMaterial, edge = 0.55): void {
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWxPos;\nvarying vec3 vWxNor;')
@@ -290,14 +290,14 @@ float wxEdge = 0.0;`)
     float grime = (1.0 - smoothstep(0.2, 2.6 + n * 1.6, vWxPos.y)) * 0.55;
     float streak = smoothstep(0.62, 0.9, wxNoise(vec3(vWxPos.x * 6.0, vWxPos.y * 0.35, vWxPos.z * 6.0))) * (1.0 - abs(wn.y)) * 0.22;
     diffuseColor.rgb *= 1.0 - grime * (0.6 + 0.4 * n) - streak;
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.57), wxEdge * 0.55);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.57), wxEdge * ${edge.toFixed(3)});
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  roughnessFactor = mix(roughnessFactor, 0.32, wxEdge * 0.8);`)
+  roughnessFactor = mix(roughnessFactor, 0.32, wxEdge * ${(edge * 1.45).toFixed(3)});`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-  metalnessFactor = mix(metalnessFactor, 0.95, wxEdge * 0.8);`);
+  metalnessFactor = mix(metalnessFactor, 0.95, wxEdge * ${(edge * 1.45).toFixed(3)});`);
   };
-  m.customProgramCacheKey = () => 'weatherPaint';
+  m.customProgramCacheKey = () => `weatherPaint${edge}`;
 }
 
 const glowCache = new Map<string, THREE.MeshStandardMaterial>();

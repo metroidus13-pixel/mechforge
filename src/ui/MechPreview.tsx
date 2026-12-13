@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -6,6 +6,14 @@ import { MechModel } from '../mech/MechModel';
 import { isUltra } from '../engine/gfxTier';
 import type { Loadout } from '../mech/types';
 import { initPhysics } from '../physics/Physics';
+import { buildHangar } from './hangarScene';
+
+/** Inspection camera presets. */
+export type InspectView = 'full' | 'head' | 'torso' | 'arms' | 'legs' | 'rear';
+const VIEWS: { id: InspectView; label: string }[] = [
+  { id: 'full', label: 'FULL' }, { id: 'head', label: 'HEAD' }, { id: 'torso', label: 'TORSO' },
+  { id: 'arms', label: 'ARMS' }, { id: 'legs', label: 'LEGS' }, { id: 'rear', label: 'REAR' },
+];
 
 /**
  * Interactive 3D inspection view of a loadout: drag to rotate, scroll to zoom.
@@ -18,12 +26,17 @@ interface PreviewProps {
   onPick?: (slot: string) => void;
   onHoverSlot?: (slot: string | null) => void;
   selected?: string | null;
+  /** Show the inspection camera bar (view presets; double-click a part to focus it). */
+  inspect?: boolean;
 }
 
-export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, selected = null }: PreviewProps) {
+export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, selected = null, inspect = false }: PreviewProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const api = useRef<{ setLoadout: (l: Loadout) => void } | null>(null);
+  const api = useRef<{ setLoadout: (l: Loadout) => void; view: (v: InspectView) => void } | null>(null);
+  const [view, setView] = useState<InspectView>('full');
   const cb = useRef({ onPick, onHoverSlot, selected });
+  const inspectRef = useRef(inspect);
+  inspectRef.current = inspect;
   cb.current = { onPick, onHoverSlot, selected };
 
   useEffect(() => {
@@ -39,47 +52,31 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = isUltra() ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-    if (isUltra()) renderer.toneMappingExposure = 0.95;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMappingExposure = 0.86;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     const env = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = env.texture;
-    scene.environmentIntensity = 0.6;
+    scene.environmentIntensity = 0.32;
     const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
     camera.position.set(9, 6, 14);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.enablePan = false;
-    controls.minDistance = 7;
-    controls.maxDistance = 30;
-    controls.maxPolarAngle = Math.PI * 0.52;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 28;
+    controls.maxPolarAngle = Math.PI * 0.53;
+    controls.zoomSpeed = 0.8;
     controls.autoRotate = autoRotate;
     controls.autoRotateSpeed = 0.8;
 
-    const key = new THREE.DirectionalLight('#ffe7c8', 2.6);
-    key.position.set(6, 12, 8);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    Object.assign(key.shadow.camera, { left: -8, right: 8, top: 12, bottom: -2 });
-    const rim = new THREE.DirectionalLight('#7fb8ff', 2.0);
-    rim.position.set(-8, 6, -10);
-    const fill = new THREE.HemisphereLight('#9fb0c0', '#2a241e', 0.6);
-    scene.add(key, rim, fill);
-
-    // garage floor: dark grid disc with glowing ring
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(7, 64), new THREE.MeshStandardMaterial({ color: '#16191c', metalness: 0.6, roughness: 0.4 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    scene.add(floor);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(6.6, 6.75, 96), new THREE.MeshBasicMaterial({ color: '#ff8a2a' }));
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.01;
-    scene.add(ring);
-    const grid = new THREE.PolarGridHelper(6.5, 16, 6, 64, '#2e3438', '#24292d');
-    grid.position.y = 0.005;
-    scene.add(grid);
+    // the bay: gantries, crane, service pad and work lights (see hangarScene)
+    scene.background = new THREE.Color('#151a1f');
+    scene.fog = new THREE.Fog('#151a1f', 24, 60);
+    const hangar = buildHangar();
+    scene.add(hangar.group);
 
     let model: MechModel | null = null;
     // ── part picking ──
@@ -143,13 +140,74 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
       });
       if (!selBox.isEmpty()) { selBox.expandByScalar(0.08); selHelper.visible = true; }
     };
+    // ── inspection camera: presets and focus, eased so the eye can follow ──
+    let curView: InspectView = 'full';
+    let tween: { target: THREE.Vector3; pos: THREE.Vector3; t: number } | null = null;
+    const wp = new THREE.Vector3();
+    const framing = (v: InspectView): { target: THREE.Vector3; az: number; el: number; dist: number } => {
+      const m = model!;
+      m.root.updateMatrixWorld(true);
+      const h = m.height;
+      switch (v) {
+        case 'head': return { target: m.head.getWorldPosition(wp).clone().add(new THREE.Vector3(0, 0.15, 0)), az: 0.4, el: 0.1, dist: 4.4 };
+        case 'torso': return { target: m.torso.getWorldPosition(wp).clone().add(new THREE.Vector3(0, 1.2, 0)), az: 0.5, el: 0.08, dist: 6.2 };
+        case 'arms': {
+          const arm = m.root.getObjectByName('arm1');
+          const t = arm ? arm.getWorldPosition(wp).clone().add(new THREE.Vector3(0.2, -0.9, 0.6)) : new THREE.Vector3(1.5, h * 0.6, 0);
+          return { target: t, az: 0.85, el: 0.06, dist: 5.6 };
+        }
+        case 'legs': return { target: new THREE.Vector3(0, m.hipHeight * 0.5, 0), az: 0.45, el: 0.02, dist: 7.0 };
+        case 'rear': return { target: new THREE.Vector3(0, h * 0.58, 0), az: Math.PI + 0.7, el: 0.14, dist: Math.min(9, h * 1.6) };
+        default: return { target: new THREE.Vector3(0, h * 0.5, 0), az: 0.6, el: 0.12, dist: h * 2.05 };
+      }
+    };
+    const goTo = (target: THREE.Vector3, az: number, el: number, dist: number, instant = false) => {
+      const pos = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).add(target);
+      if (instant) { controls.target.copy(target); camera.position.copy(pos); tween = null; return; }
+      tween = { target, pos, t: 0 };
+    };
+    const view = (v: InspectView) => {
+      if (!model) return;
+      curView = v;
+      controls.autoRotate = autoRotate && v === 'full';
+      const f = framing(v);
+      goTo(f.target, f.az, f.el, f.dist);
+    };
+    controls.addEventListener('start', () => { tween = null; });
+    /** Double-click a part: frame its bounding box. */
+    const onDbl = (e: MouseEvent) => {
+      if (!model || !inspectRef.current) return;
+      const sl = slotAt(e as PointerEvent);
+      if (!sl) return;
+      const box = new THREE.Box3();
+      const tb = new THREE.Box3();
+      model.root.updateMatrixWorld(true);
+      model.root.traverse((o) => {
+        if (!(o as THREE.Mesh).isMesh || !o.visible) return;
+        let t: THREE.Object3D | null = o;
+        while (t && !t.userData.slot) t = t.parent;
+        if (t && t.userData.slot === sl) box.union(tb.setFromObject(o, false));
+      });
+      if (box.isEmpty()) return;
+      const size = box.getSize(new THREE.Vector3()).length();
+      const c = box.getCenter(new THREE.Vector3());
+      const off = camera.position.clone().sub(controls.target);
+      const az = Math.atan2(off.x, off.z), el = Math.asin(THREE.MathUtils.clamp(off.y / Math.max(0.01, off.length()), -0.3, 0.9));
+      controls.autoRotate = false;
+      curView = 'full';
+      goTo(c, az, el, Math.max(2.6, size * 1.5));
+    };
+    renderer.domElement.addEventListener('dblclick', onDbl);
     const setLoadout = (l: Loadout) => {
+      const first = !model;
       if (model) model.dispose();
       model = new MechModel(l);
       scene.add(model.root);
-      controls.target.set(0, model.height * 0.5, 0);
+      hangar.aimAt(model.height * 0.55);
+      if (first) { const f = framing('full'); goTo(f.target, f.az, f.el, f.dist, true); }
+      else if (curView !== 'full') { const f = framing(curView); goTo(f.target, f.az, f.el, f.dist); }
     };
-    api.current = { setLoadout };
+    api.current = { setLoadout, view };
     if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__preview = { get model() { return model; }, camera, renderer, selBox };
     void initPhysics();
     setLoadout(loadout);
@@ -172,6 +230,13 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       t += dt;
+      if (tween) {
+        tween.t = Math.min(1, tween.t + dt * 2.2);
+        const k = 1 - Math.pow(1 - tween.t, 3);
+        controls.target.lerp(tween.target, k * 0.35 + (tween.t >= 1 ? 1 : 0));
+        camera.position.lerp(tween.pos, k * 0.35 + (tween.t >= 1 ? 1 : 0));
+        if (tween.t >= 1) tween = null;
+      }
       controls.update();
       model?.update(dt, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: Math.sin(t * 0.5) * 0.15, aimPitch: Math.sin(t * 0.3) * 0.1, aimDistance: 60 });
       updateSelection();
@@ -185,6 +250,8 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
       renderer.domElement.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerleave', onLeave);
+      renderer.domElement.removeEventListener('dblclick', onDbl);
+      hangar.dispose();
       controls.dispose();
       model?.dispose();
       env.dispose();
@@ -202,5 +269,16 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
     api.current?.setLoadout(loadout);
   }, [loadout, ultra]);
 
-  return <div className="mech-preview" ref={ref} />;
+  return (
+    <div className="mech-preview-wrap">
+      <div className="mech-preview" ref={ref} />
+      {inspect && (
+        <div className="inspect-bar" title="Inspection camera: drag to orbit, scroll to zoom, double-click a part to focus it">
+          {VIEWS.map((v) => (
+            <button key={v.id} className={view === v.id ? 'sel' : ''} onClick={() => { setView(v.id); api.current?.view(v.id); }}>{v.label}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
