@@ -203,7 +203,6 @@ class ParticleSystem {
   private hq: boolean;
   private time = 0;
   private geo: THREE.BufferGeometry;
-  private cursor = 0;
   readonly material: THREE.ShaderMaterial;
 
   constructor(private cap: number, additive: boolean) {
@@ -235,12 +234,19 @@ class ParticleSystem {
       this.parts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, s0: 1, s1: 1, r0: 1, g0: 1, b0: 1, r1: 1, g1: 1, b1: 1, a0: 1, grav: 0, drag: 0 });
   }
 
+  /** Live particles are kept packed in [0, count): only those are simulated, uploaded and drawn. */
+  private count = 0;
+  /** When every slot is live, new particles replace the oldest-placed slots in turn. */
+  private cursor2 = 0;
+
   emit(
     p: THREE.Vector3, v: THREE.Vector3, life: number, s0: number, s1: number,
     c0: THREE.Color, c1: THREE.Color, alpha = 1, grav = 0, drag = 0,
   ): void {
-    const q = this.parts[this.cursor];
-    this.cursor = (this.cursor + 1) % this.cap;
+    let i: number;
+    if (this.count < this.cap) i = this.count++;
+    else { i = this.cursor2; this.cursor2 = (this.cursor2 + 1) % this.cap; }
+    const q = this.parts[i];
     q.alive = true;
     q.x = p.x; q.y = p.y; q.z = p.z;
     q.vx = v.x; q.vy = v.y; q.vz = v.z;
@@ -249,18 +255,31 @@ class ParticleSystem {
     q.r0 = c0.r; q.g0 = c0.g; q.b0 = c0.b;
     q.r1 = c1.r; q.g1 = c1.g; q.b1 = c1.b;
     q.a0 = alpha; q.grav = grav; q.drag = drag;
-    if (this.hq) { this.seed[(this.cursor + this.cap - 1) % this.cap] = Math.random(); (this.geo.attributes.aSeed as THREE.BufferAttribute).needsUpdate = true; }
+    if (this.hq) this.seed[i] = Math.random();
   }
+
+  /** Live particle count (for profiling). */
+  get live(): number { return this.count; }
 
   update(dt: number, viewportH: number): void {
     this.material.uniforms.uScale.value = viewportH * 0.9;
     this.time += dt;
     this.material.uniforms.uTime.value = this.time;
-    for (let i = 0; i < this.cap; i++) {
+    let i = 0;
+    while (i < this.count) {
       const q = this.parts[i];
-      if (!q.alive) { this.alpha[i] = 0; continue; }
       q.life -= dt;
-      if (q.life <= 0) { q.alive = false; this.alpha[i] = 0; continue; }
+      if (q.life <= 0) {
+        // swap the last live particle into this slot (and its sprite seed), then look at this slot again
+        q.alive = false;
+        const last = --this.count;
+        if (i !== last) {
+          this.parts[i] = this.parts[last]; this.parts[last] = q;
+          this.seed[i] = this.seed[last];
+        }
+        if (this.cursor2 >= this.count) this.cursor2 = 0;
+        continue;
+      }
       const t = 1 - q.life / q.max;
       const dr = Math.max(0, 1 - q.drag * dt);
       q.vx *= dr; q.vy = q.vy * dr - q.grav * dt; q.vz *= dr;
@@ -273,11 +292,20 @@ class ParticleSystem {
       this.size[i] = q.s0 + (q.s1 - q.s0) * t;
       // fade in quickly, fade out smoothly
       this.alpha[i] = q.a0 * Math.min(1, t * 12) * (1 - t) * (1 - t * 0.3);
+      i++;
     }
-    (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.attributes.aColor as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+    const n = this.count;
+    this.geo.setDrawRange(0, n);
+    this.points.visible = n > 0;
+    if (n === 0) return;
+    // upload only the live range
+    for (const [name, k] of [['position', 3], ['aColor', 3], ['aSize', 1], ['aAlpha', 1], ['aSeed', 1]] as const) {
+      if (name === 'aSeed' && !this.hq) continue;
+      const at = this.geo.attributes[name] as THREE.BufferAttribute;
+      at.clearUpdateRanges();
+      at.addUpdateRange(0, n * k);
+      at.needsUpdate = true;
+    }
   }
 
   dispose(): void {
@@ -292,7 +320,8 @@ interface Timed {
   obj: THREE.Mesh;
   life: number;
   max: number;
-  kind: 'flash' | 'ring' | 'decal';
+  kind: 'flash' | 'ring' | 'decal' | 'streak';
+  sx?: number;
   scale: number;
 }
 
@@ -318,6 +347,10 @@ export class Effects {
   shakeScale = 1;
   private v = new THREE.Vector3();
   private p = new THREE.Vector3();
+  private tmpV1 = new THREE.Vector3();
+  private tmpV2 = new THREE.Vector3();
+  private tmpV3 = new THREE.Vector3();
+  private tmpM = new THREE.Matrix4();
   private tmpC = new THREE.Color();
   private tmpC2 = new THREE.Color();
   listener = new THREE.Vector3();
@@ -421,6 +454,19 @@ export class Effects {
       (m.material as THREE.MeshBasicMaterial).color.set(color);
       this.timed.push({ obj: m, life: 0.06, max: 0.06, kind: 'flash', scale: size * 2.2 });
     }
+    // side flash: a long flame tongue along the barrel, turned to face the camera, so shots read from any angle
+    const st = this.flashPool.find((x) => !x.visible);
+    if (st && size >= 0.8) {
+      st.visible = true;
+      st.position.copy(pos).addScaledVector(dir, size * 1.1);
+      const y = this.tmpV1.copy(dir).normalize();
+      const z = this.tmpV2.subVectors(this.listener, st.position);
+      z.addScaledVector(y, -z.dot(y)).normalize();
+      const x = this.tmpV3.crossVectors(y, z);
+      st.quaternion.setFromRotationMatrix(this.tmpM.makeBasis(x, y, z));
+      (st.material as THREE.MeshBasicMaterial).color.set(color);
+      this.timed.push({ obj: st, life: 0.05, max: 0.05, kind: 'streak', scale: size * 3.2, sx: size * 0.9 });
+    }
     // forward cone of hot sparks
     this.tmpC.set(color);
     for (let i = 0; i < 4; i++) {
@@ -479,8 +525,16 @@ export class Effects {
 
   trail(pos: THREE.Vector3, missile: boolean): void {
     this.v.set((Math.random() - 0.5) * 0.4, 0.3, (Math.random() - 0.5) * 0.4);
-    this.alpha.emit(pos, this.v, missile ? 1.1 : 0.8, 0.4, 1.8, SMOKE0, SMOKE1, 0.45, -0.3, 1);
-    this.add.emit(pos, this.v, 0.08, 0.7, 0.2, FIRE0, FIRE1, 1);
+    if (missile) {
+      // thin at the nozzle, slowly billowing and drifting with the wind; lingers so the flight path stays readable
+      this.v.x += 0.35;
+      this.alpha.emit(pos, this.v, 1.8 + Math.random() * 0.6, 0.3, 2.4, SMOKE0, SMOKE1, 0.4, -0.15, 0.8);
+      this.add.emit(pos, this.v, 0.06, 1.0, 0.3, FIRE0, FIRE1, 1);
+      if (this.debris) this.add.emit(pos, this.tmpV1.set(0, 0, 0), 0.12, 0.55, 0.15, FIRE0, FIRE0, 0.8);
+    } else {
+      this.alpha.emit(pos, this.v, 0.8, 0.4, 1.8, SMOKE0, SMOKE1, 0.45, -0.3, 1);
+      this.add.emit(pos, this.v, 0.08, 0.7, 0.2, FIRE0, FIRE1, 1);
+    }
   }
 
   impact(pos: THREE.Vector3, normal: THREE.Vector3, kind: 'ballistic' | 'energy' | 'ground', size = 1, color = '#ffb35a'): void {
@@ -611,6 +665,9 @@ export class Effects {
       if (t.kind === 'flash') {
         if (t.obj.quaternion.equals(_IDQ)) t.obj.quaternion.copy(camera.quaternion);
         t.obj.scale.setScalar(t.scale * (0.6 + k * 0.6));
+        mat.opacity = (1 - k) * Math.min(1, Math.max(0, (t.obj.position.distanceTo(camera.position) - 2) / 6));
+      } else if (t.kind === 'streak') {
+        t.obj.scale.set((t.sx ?? 1) * (1 - k * 0.5), t.scale * (0.7 + k * 0.5), 1);
         mat.opacity = (1 - k) * Math.min(1, Math.max(0, (t.obj.position.distanceTo(camera.position) - 2) / 6));
       } else if (t.kind === 'ring') {
         t.obj.scale.setScalar(t.scale * (0.2 + k));

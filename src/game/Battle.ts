@@ -170,6 +170,7 @@ export class Battle {
       sharpen: T.sharpen,
       lens: T.lens,
       skyEnv: T.skyEnv,
+      postAA: T.postAA,
     });
     const canvas = this.renderer.renderer.domElement;
     this.input = new Input(canvas);
