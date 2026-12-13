@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { canvasTexture } from '../engine/materials';
-import { realTexRepeat } from '../engine/realTex';
+import { realTex, realTexRepeat } from '../engine/realTex';
+import { isDetailed } from '../engine/gfxTier';
+import { grunge, grungeScene } from '../engine/grunge';
+import { terrainize } from '../engine/terrainShader';
+import { spillAtlas } from '../arena/props';
 import { worldUV } from '../mech/geometry';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -189,6 +193,10 @@ export function buildHangar(): Hangar {
   floor.position.z = (ZF + ZB) / 2;
   floor.receiveShadow = true;
   group.add(floor);
+  // Low and up: a worked-in floor. Large-scale colour variation breaks the tiling, photographed concrete
+  // detail, darker damp feet along the walls and the odd damp patch.
+  const worn = isDetailed();
+  if (worn) terrainize(mConcrete, { macro: 0.6, antiTile: 0.45, foot: 0.25, footHeight: 1.2, wet: 0.08, detail: { tex: realTex('concrete', 'lum'), scale: 4, amount: 0.75, bump: 1.1 } });
 
   // service pad: a bolted steel deck with a raised rim
   cyl(4.2, 4.3, 0.08, mPad, 0, 0.04, 0, 48);
@@ -504,6 +512,54 @@ export function buildHangar(): Hangar {
     for (let k = 0; k < 3; k++) { const h = 0.3 + R() * 0.5; box(0.7, h, 0.8, k % 2 ? mOlive : mWood, -22.0 + k * 0.95, y + 0.03 + h / 2, ZF - 0.9); }
   }
 
+  // ── wear and tear (Low and up): oil spills, hydraulic drips, track scuffs from the bay door, dust drifts ──
+  if (worn) {
+    const atlas = (rgba: string, core: number, hard = 0) => {
+      const t = own(canvasTexture(256, (g, sz) => { g.clearRect(0, 0, sz, sz); spillAtlas(g, sz, rgba, core, hard); }, false));
+      return t;
+    };
+    const mOil = std({ color: '#0b0a09', roughness: 0.28, metalness: 0, alphaMap: atlas('rgba(255,255,255,', 0.9, 0.35), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+    const mGrime = std({ color: '#26231f', roughness: 0.95, metalness: 0, alphaMap: atlas('rgba(255,255,255,', 0.55), transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const mDust = std({ color: '#8d8578', roughness: 1, metalness: 0, alphaMap: atlas('rgba(255,255,255,', 0.5), transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    // track scuffs: long rubber streaks, faded at both ends
+    const scuffTex = own(canvasTexture(256, (g, sz) => {
+      g.clearRect(0, 0, sz, sz);
+      for (let i = 0; i < 40; i++) {
+        const y = sz * (0.15 + R() * 0.7), h = 1 + R() * 4, a = 0.15 + R() * 0.35;
+        const gr = g.createLinearGradient(0, 0, sz, 0);
+        gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.2 + R() * 0.2, `rgba(255,255,255,${a})`);
+        gr.addColorStop(0.6 + R() * 0.2, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr; g.fillRect(0, y, sz, h);
+      }
+    }, false));
+    const mScuff = std({ color: '#121110', roughness: 0.7, metalness: 0, alphaMap: scuffTex, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const decal = (mat: THREE.Material, x: number, z: number, w: number, d: number, rot = R() * Math.PI, y = 0.012, cell = true) => {
+      const g = new THREE.PlaneGeometry(w, d);
+      if (cell) {
+        const cx = R() < 0.5 ? 0 : 0.5, cy = R() < 0.5 ? 0 : 0.5;
+        const uv = g.attributes.uv as THREE.BufferAttribute;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, cx + uv.getX(i) * 0.5, cy + uv.getY(i) * 0.5);
+      }
+      put(g, mat, x, y, z, -Math.PI / 2, 0, rot);
+    };
+    // oil and hydraulic fluid where the mechs stand and where they are serviced
+    for (let i = 0; i < 5; i++) { const a = R() * Math.PI * 2, r = 1.5 + R() * 2.2; decal(mOil, Math.cos(a) * r, Math.sin(a) * r, 0.8 + R() * 1.2, 0.7 + R(), undefined, 0.095); }
+    for (let i = 0; i < 5; i++) { const a = R() * Math.PI * 2, r = 5 + R() * 2; decal(mOil, Math.cos(a) * r, Math.sin(a) * r + 0.5, 1.2 + R() * 2, 1 + R() * 1.4); }
+    for (let i = 0; i < 6; i++) decal(mOil, W - 3 - R() * 3, -6 + (R() - 0.5) * 6, 1 + R() * 1.6, 0.8 + R() * 1.4); // under the HPU
+    for (let i = 0; i < 5; i++) decal(mOil, (R() - 0.5) * 14, ZB + 3 + R() * 6, 1.5 + R() * 2.5, 1 + R() * 2); // by the door
+    for (let i = 0; i < 4; i++) decal(mOil, W - 3 - R() * 2, 12 + R() * 5, 0.8 + R(), 0.7 + R()); // weld bay
+    // general grime: big soft patches across the hall
+    for (let i = 0; i < 22; i++) decal(mGrime, (R() - 0.5) * (2 * W - 6), ZB + 3 + R() * (ZF - ZB - 6), 3 + R() * 6, 3 + R() * 6);
+    // dust drifts along the walls and in the corners
+    for (let i = 0; i < 16; i++) { const s = R() < 0.5 ? -1 : 1; decal(mDust, s * (W - 1.2 - R() * 1.5), ZB + 2 + R() * (ZF - ZB - 4), 2 + R() * 3, 1.5 + R() * 2); }
+    for (let i = 0; i < 8; i++) decal(mDust, (R() - 0.5) * (2 * W - 6), ZF - 1.4 - R() * 1.5, 2.5 + R() * 3, 1.2 + R() * 1.5);
+    // track scuffs: frames walk in through the bay door and turn onto the pad
+    for (const s of [-1, 1]) {
+      for (let k = 0; k < 3; k++) decal(mScuff, s * (1.3 + k * 0.5) + (R() - 0.5) * 0.4, ZB + 7 + k * 0.8, 2.2 + R() * 0.8, 9 + R() * 3, Math.PI / 2 + (R() - 0.5) * 0.12, 0.011, false);
+    }
+    for (let i = 0; i < 6; i++) decal(mScuff, (R() - 0.5) * 10, (R() - 0.5) * 8 - 2, 1.4 + R(), 4 + R() * 3, R() * Math.PI, 0.011, false);
+  }
+
   for (const [mat, geos] of buckets) {
     const merged = mergeGeometries(geos, false);
     geos.forEach((g) => g.dispose());
@@ -511,9 +567,18 @@ export function buildHangar(): Hangar {
     own(merged);
     const m = new THREE.Mesh(merged, mat);
     const glow = mat === mLamp || mat === mBlue || mat === mAmber || mat === mGreenLed || mat === mScreen || mat === mSky || mat === mWindow || gantryMats[-1][3] === mat || gantryMats[1][3] === mat;
-    m.castShadow = !glow && mat !== mPaint && mat !== mHazard && mat !== mWall && mat !== mRoof && mat !== mPlinth;
+    m.castShadow = !glow && !mat.transparent && mat !== mPaint && mat !== mHazard && mat !== mWall && mat !== mRoof && mat !== mPlinth;
     m.receiveShadow = !glow;
     group.add(m);
+  }
+
+  // Low and up: world-space weathering on every plain surface (grime, rain streaks, rust on bare steel, dust
+  // on top faces, damp feet), the same wear the arenas get. The floor has its own shader; lamps, glass and
+  // decals are left alone.
+  if (worn) {
+    // tread plate on the pad and the gantry decks is walked on and kept up: scuffed, hardly rusted
+    for (const m of [mPad, mGrate, gantryMats[-1][1], gantryMats[1][1]]) grunge(m, { amount: 0.6, rust: 0.08, dust: '#857e72', dustAmount: 0.15, wet: 0.1 });
+    grungeScene(group, { amount: 0.85, rust: 0.4, dust: '#857e72', dustAmount: 0.28, wet: 0.2 });
   }
 
   // stencilled and printed signs

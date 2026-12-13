@@ -7,7 +7,7 @@ import { isUltra } from '../engine/gfxTier';
  * (the main pool), a few drips trailing off it and a speckled rim. `rgba` is a colour prefix such as
  * 'rgba(18,16,14,'; `core` is the alpha at a blob's centre; `hard` (0..1) keeps more of the alpha up to the edge.
  */
-function spillAtlas(g: CanvasRenderingContext2D, s: number, rgba: string, core: number, hard = 0): void {
+export function spillAtlas(g: CanvasRenderingContext2D, s: number, rgba: string, core: number, hard = 0): void {
   const h = s / 2;
   for (let c = 0; c < 4; c++) {
     const ox = (c % 2) * h, oy = Math.floor(c / 2) * h;
