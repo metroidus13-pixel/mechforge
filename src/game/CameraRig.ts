@@ -21,9 +21,34 @@ export class CameraRig {
   readonly aimPoint = new THREE.Vector3();
   aimHitMech = -1;
   aimDistance = 100;
+  /** View punch (recoil, hits): damped springs on view pitch/yaw. Visual only: the aim ray ignores it. */
+  private punchP = 0;
+  private punchPV = 0;
+  private punchY = 0;
+  private punchYV = 0;
+  /** Landing dip of the camera (metres), a damped spring. */
+  private dip = 0;
+  private dipV = 0;
+  private baseFov: number;
+  private fovAdd = 0;
+  private origin = new THREE.Vector3();
 
   constructor(private camera: THREE.PerspectiveCamera) {
     this.camera.rotation.order = 'YXZ';
+    this.baseFov = camera.fov;
+  }
+
+  /** Kick the view: pitch > 0 tips it up (recoil), yaw > 0 turns it left. Recovers in about a fifth of a second. */
+  kick(pitch: number, yaw = 0): void {
+    this.punchPV += pitch;
+    this.punchYV += yaw;
+  }
+
+  /** Back to the normal field of view at once (cutscenes take over the camera). */
+  resetFov(): void {
+    this.fovAdd = 0;
+    this.punchP = this.punchPV = this.punchY = this.punchYV = this.dip = this.dipV = 0;
+    if (this.camera.fov !== this.baseFov) { this.camera.fov = this.baseFov; this.camera.updateProjectionMatrix(); }
   }
 
   rotate(dx: number, dy: number, sens: number): void {
@@ -91,7 +116,25 @@ export class CameraRig {
     this.camera.position.copy(shoulderPos).addScaledVector(back, d);
     if (this.camera.position.y < 0.6) this.camera.position.y = 0.6;
 
-    this.camera.rotation.set(this.pitch, this.yaw + Math.PI, 0);
+    // landing: the view drops with the frame and springs back
+    if (mech.landEvent > 0) this.dipV -= mech.landEvent * 2.4;
+    // springs (sub-stepped for long frames)
+    const sdt = Math.min(dt, 1 / 30);
+    this.punchPV += (-420 * this.punchP - 2 * 0.62 * 20.5 * this.punchPV) * sdt;
+    this.punchP += this.punchPV * sdt;
+    this.punchYV += (-420 * this.punchY - 2 * 0.62 * 20.5 * this.punchYV) * sdt;
+    this.punchY += this.punchYV * sdt;
+    this.dipV += (-90 * this.dip - 2 * 0.6 * 9.5 * this.dipV) * sdt;
+    this.dip = THREE.MathUtils.clamp(this.dip + this.dipV * sdt, -0.8, 0.3);
+    this.camera.position.y += this.dip;
+    // speed: a few degrees wider while boosting or dashing, eased so it never pops
+    const hs = mech.horizontalSpeed;
+    const wantFov = mech.alive && (mech.boosting || hs > mech.stats.speed * 1.25) ? Math.min(7, 4 + (hs - mech.stats.speed) * 0.12) : 0;
+    this.fovAdd += (wantFov - this.fovAdd) * (1 - Math.exp(-dt * (wantFov > this.fovAdd ? 5 : 3)));
+    const fov = this.baseFov + this.fovAdd;
+    if (Math.abs(fov - this.camera.fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+
+    this.camera.rotation.set(this.pitch + this.punchP, this.yaw + Math.PI + this.punchY, 0);
     // shake: smooth noise
     if (shake > 0.001) {
       this.noiseT += dt * 30;
@@ -102,9 +145,9 @@ export class CameraRig {
     }
     this.camera.updateMatrixWorld();
 
-    // aim ray through the crosshair
-    this.camera.getWorldDirection(this.tmp);
-    const origin = this.camera.position.clone().addScaledVector(this.tmp, d * 0.95);
+    // aim ray through the crosshair: built from the steady view direction, so view punch and shake never move the aim
+    this.tmp.copy(this.forward);
+    const origin = this.origin.copy(this.camera.position).addScaledVector(this.tmp, d * 0.95);
     const aimHit = physics.raycast(origin, this.tmp, 900, mech.collider);
     if (aimHit) {
       this.aimPoint.copy(aimHit.point);

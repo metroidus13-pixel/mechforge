@@ -187,6 +187,7 @@ export class WeaponSystem {
 
     if (s.def.projectile === 'melee') {
       m.model.triggerSwing(s.slot);
+      m.onShot?.(s.def);
       s.meleeTimer = SWING_TIME * SWING_HIT;
       m.push(m.torsoForward(new THREE.Vector3()), 3); // step into the swing
       return true;
@@ -228,6 +229,7 @@ export class WeaponSystem {
       _dir.set(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(Math.sqrt(1 - pitchY * pitchY)).setY(pitchY).normalize();
     }
 
+    m.onShot?.(def);
     const moving = m.horizontalSpeed / Math.max(1, m.stats.speed);
     const baseSpread = (1 - def.accuracy) * 0.25 * m.stats.spreadMul * s.mountAccuracy * (1 + moving * 0.35) * (m.airborne ? 1.4 : 1);
     m.model.addRecoil(s.slot, def.category === 'machinegun' ? 0.15 : def.category === 'sniper' || def.category === 'artillery' ? 1.2 : 0.6);

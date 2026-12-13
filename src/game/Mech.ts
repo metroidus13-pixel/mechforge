@@ -1,13 +1,15 @@
 import { DIFFICULTY } from '../data/difficulty';
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import type { Loadout } from '../mech/types';
+import type { Loadout, WeaponDef } from '../mech/types';
 import { computeMechStats, type MechStats } from '../mech/stats';
 import { MechModel } from '../mech/MechModel';
 import { WeaponSystem } from '../weapons/WeaponSystem';
 import type { Physics } from '../physics/Physics';
-import type { CombatContext } from './CombatContext';
+import { DMG_BREACH, DMG_HULL, DMG_LETHAL, type CombatContext } from './CombatContext';
 import { audio } from '../engine/AudioEngine';
+import { getPart } from '../data/parts';
+import { locoProfile, type LocoProfile } from '../data/locomotion';
 
 /** Per-frame intent for a mech, produced by the player controller or the AI. */
 export interface MechCommand {
@@ -18,6 +20,8 @@ export interface MechCommand {
   boost: boolean;
   jump: boolean; // edge-triggered jump / dash
   jumpHeld: boolean;
+  /** Fire these weapons (bit per weapons.states index): co-op guests replay the host's enemy fire with it. */
+  fireMask?: number;
   reload: boolean;
 }
 
@@ -26,6 +30,12 @@ export function emptyCommand(): MechCommand {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+// scratch vectors for the per-frame update (no allocations in the hot path)
+const _toAim = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _local = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _hit = new THREE.Vector3();
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
@@ -88,7 +98,37 @@ export class Mech {
   readonly netPos = new THREE.Vector3();
   netHeading = 0;
   netGrounded = true;
+  /** Seconds since the last network state for a remote frame (dead reckoning). */
+  netAge = 0;
   damageDealt = 0;
+  /** Handling character of the legs (data/locomotion.ts). */
+  readonly loco: LocoProfile;
+  /** Stagger: seconds left of a heavy-hit stumble (slower, torso slews slowly); `poiseDmg` builds toward one. */
+  staggerT = 0;
+  private poiseDmg = 0;
+  private staggerCd = 0;
+  /** Hard-landing recovery time left. */
+  private landT = 0;
+  private boostWas = false;
+  private igniteCd = 0;
+  private lastHeading = 0;
+  /** Impact strength (0..1) of a landing this frame, 0 otherwise (camera dip). */
+  landEvent = 0;
+  /** Smoothed leg yaw speed (rad/s), drives stepping on the spot. */
+  yawRate = 0;
+  /**
+   * Wind-up tell of a heavy shot or a lunge (data/telegraphs.ts): 0 = none, else 0..1 progress.
+   * Set by the AI (or the co-op stream on a guest) and drawn by effects/Telegraphs.ts.
+   */
+  telegraph = 0;
+  /** Weapon index (weapons.states) the tell belongs to. */
+  telegraphWeapon = -1;
+  /** The shot is aimed and can no longer be re-aimed (last moments of the wind-up). */
+  telegraphCommit = false;
+  /** Fired when this frame staggers (HUD / AI reactions). */
+  onStagger?: (m: Mech) => void;
+  /** Fired for every round this frame sends out (camera recoil for the pilot). */
+  onShot?: (def: WeaponDef) => void;
 
   constructor(
     readonly id: number,
@@ -102,6 +142,7 @@ export class Mech {
     scale = 1,
   ) {
     this.stats = computeMechStats(loadout);
+    this.loco = locoProfile(getPart(loadout.parts.legs).stats.legStyle);
     this.model = new MechModel(loadout, scale);
     this.weapons = new WeaponSystem(this);
     this.structure = this.stats.structure;
@@ -115,7 +156,7 @@ export class Mech {
     this.collider = pb.collider;
     this.controller = pb.controller;
     this.position.copy(spawn);
-    this.heading = this.torsoYaw = heading;
+    this.heading = this.torsoYaw = this.lastHeading = heading;
     this.model.root.position.copy(spawn);
     this.model.root.rotation.y = heading;
     this.aimPoint.copy(spawn).add(new THREE.Vector3(Math.sin(heading), 0.3, Math.cos(heading)).multiplyScalar(50));
@@ -171,7 +212,8 @@ export class Mech {
       // co-op: our hits on the host's enemies are sent to the host, who applies them
       if (this.npc && attacker?.isPlayer) ctx.onNetHit?.(this, amount * attacker.outMult * attacker.stats.damageMul);
       if (attacker) attacker.damageDealt += shown;
-      ctx.onDamage(this, shown, attacker, point);
+      ctx.onDamage(this, shown, attacker, point, this.armor <= 0 ? DMG_HULL : 0);
+      this.react(shown, point, false);
       return;
     }
     if (this.bossShield) {
@@ -193,6 +235,7 @@ export class Mech {
       this.energy -= take;
       dmg -= absorbed * (take / cost);
     }
+    const armorBefore = this.armor;
     if (this.armor > 0) {
       const toArmor = dmg * (1 - this.stats.armorResist);
       if (toArmor <= this.armor) {
@@ -210,10 +253,41 @@ export class Mech {
       this.lastAttacker = attacker;
       attacker.damageDealt += amount;
     }
-    ctx.onDamage(this, amount, attacker, point);
+    const flags = (dmg > 0.01 ? DMG_HULL : 0) | (armorBefore > 0 && this.armor <= 0 ? DMG_BREACH : 0) | (this.structure <= 0 ? DMG_LETHAL : 0);
+    ctx.onDamage(this, amount, attacker, point, flags);
     if (this.structure <= 0) {
       this.structure = 0;
       this.destroy(ctx, attacker);
+      return;
+    }
+    this.react(amount, point, true);
+  }
+
+  /**
+   * Hit reaction: the frame flinches away from the blow in proportion to how hard it was (relative to the frame's
+   * total health and its legs' poise). Blows that land close together build up and stagger it for a moment.
+   * The flinch is visual on every machine; the stagger only on the machine that owns this frame's health.
+   */
+  private react(amount: number, point: THREE.Vector3, canStagger: boolean): void {
+    const s = this.stats;
+    const frac = amount / Math.max(1, s.structure + s.armor);
+    _hit.subVectors(this.center, point).setY(0);
+    if (_hit.lengthSq() < 1e-4) _hit.set(-Math.sin(this.torsoYaw), 0, -Math.cos(this.torsoYaw));
+    _hit.normalize();
+    const lx = _hit.x * Math.cos(this.heading) - _hit.z * Math.sin(this.heading);
+    const lz = _hit.x * Math.sin(this.heading) + _hit.z * Math.cos(this.heading);
+    const big = this.model.scale > 1.5; // bosses barely rock
+    this.model.hitReact(lx, lz, Math.min(1, (frac * 9) / this.loco.poise) * (big ? 0.35 : 1));
+    if (!canStagger || big) return;
+    this.poiseDmg += frac;
+    const threshold = 0.1 * this.loco.poise * (1 + s.stability);
+    if (this.poiseDmg > threshold && this.staggerCd <= 0) {
+      this.staggerT = (0.32 + Math.min(0.3, (this.poiseDmg - threshold) * 2)) * (this.isPlayer ? 0.6 : 1);
+      this.staggerCd = 2.4;
+      this.poiseDmg = 0;
+      this.push(_hit, 2.5 * (1 - s.stability));
+      this.model.hitReact(lx, lz, 1);
+      this.onStagger?.(this);
     }
   }
 
@@ -273,6 +347,10 @@ export class Mech {
     const coolMul = this.overheated ? 1.6 : this.fireTimer > 1 ? 1.35 : 1;
     this.heat = Math.max(0, this.heat - s.cooling * coolMul * this.coolMult * dt);
     if (this.overheated && this.heat <= s.heatCapacity * 0.35) this.overheated = false;
+    this.staggerT = Math.max(0, this.staggerT - dt);
+    this.staggerCd -= dt;
+    this.poiseDmg = Math.max(0, this.poiseDmg - dt * 0.09);
+    this.igniteCd -= dt;
 
     const wantsBoost = cmd.boost && cmd.move.lengthSq() > 0.01 && !this.boostLock;
     this.boosting = wantsBoost && this.energy > 0;
@@ -290,9 +368,10 @@ export class Mech {
 
     // ── aiming ──
     this.aimPoint.copy(cmd.aimPoint);
-    const toAim = new THREE.Vector3().subVectors(this.aimPoint, this.position);
+    const toAim = _toAim.subVectors(this.aimPoint, this.position);
     const aimYaw = Math.atan2(toAim.x, toAim.z);
-    const twistSpeed = Math.max(1.6, s.turnRate * 1.8);
+    // a staggered frame slews its torso slowly
+    const twistSpeed = Math.max(1.6, s.turnRate * 1.8) * (this.staggerT > 0 ? (this.isPlayer ? 0.75 : 0.45) : 1);
     const dy = wrapAngle(aimYaw - this.torsoYaw);
     this.torsoYaw = wrapAngle(this.torsoYaw + THREE.MathUtils.clamp(dy, -twistSpeed * dt, twistSpeed * dt));
     const muzzleHeight = this.position.y + this.model.hipHeight + 1.5;
@@ -301,11 +380,17 @@ export class Mech {
     this.aimPitch += (targetPitch - this.aimPitch) * Math.min(1, dt * 10);
 
     let jetting = false;
+    this.landEvent = 0;
     if (this.remote) {
-      // follow the network state smoothly; snap if far behind (teleport, lag spike)
-      const k = Math.min(1, dt * 14);
-      if (this.position.distanceTo(this.netPos) > 12) this.position.copy(this.netPos);
-      else this.position.lerp(this.netPos, k);
+      // follow the network state: predict forward from the last packet with its velocity (dead reckoning, capped),
+      // then ease toward it; snap if far behind (teleport, lag spike)
+      this.netAge += dt;
+      const lead = Math.min(this.netAge, 0.2);
+      _p.copy(this.netPos).addScaledVector(this.velocity, lead);
+      if (this.netGrounded && _p.y < this.netPos.y) _p.y = this.netPos.y;
+      const k = Math.min(1, dt * 12);
+      if (this.position.distanceTo(_p) > 12) this.position.copy(_p);
+      else this.position.lerp(_p, k);
       this.heading = wrapAngle(this.heading + wrapAngle(this.netHeading - this.heading) * k);
       this.grounded = this.netGrounded;
       this.airborne = !this.grounded;
@@ -313,18 +398,50 @@ export class Mech {
       jetting = !this.grounded && this.velocity.y > 0;
     } else {
       // ── locomotion ──
+      // Top speed comes from the build. The legs' handling profile shapes how it gets there: speed builds along the
+      // move direction at the acceleration rate, while stopping, reversing and sideways drift are cancelled at the
+      // (higher) braking rate, so a frame answers the stick at once but still carries believable weight.
+      const L = this.loco;
+      if (this.landT > 0) this.landT -= dt;
       const overheatSlow = this.overheated ? 0.7 : 1;
-      const maxSpeed = (this.boosting ? s.boostSpeed : s.speed) * overheatSlow * this.speedMult;
+      const staggerSlow = this.staggerT > 0 ? (this.isPlayer ? 0.8 : 0.55) : 1;
+      const landSlow = this.landT > 0 ? L.landSlow + (1 - L.landSlow) * (1 - this.landT / Math.max(0.01, L.landTime * 1.5)) : 1;
+      const maxSpeed = (this.boosting ? s.boostSpeed : s.speed) * overheatSlow * this.speedMult * staggerSlow * landSlow;
       const mv = cmd.move;
       const moveLen = Math.min(1, mv.length());
-      const desired = new THREE.Vector3(mv.x, 0, mv.y);
-      if (moveLen > 0) desired.normalize().multiplyScalar(maxSpeed * moveLen);
-      const accel = s.acceleration * (this.grounded ? 1 : 0.25) * (this.boosting ? 1.4 : 1);
-      const dv = new THREE.Vector3(desired.x - this.velocity.x, 0, desired.z - this.velocity.z);
-      const dvLen = dv.length();
-      if (dvLen > 0) dv.multiplyScalar(Math.min(1, (accel * dt) / dvLen));
-      this.velocity.x += dv.x;
-      this.velocity.z += dv.z;
+      const air = this.grounded ? 1 : 0.25 * L.air;
+      const up = s.acceleration * L.accel * air * (this.boosting ? 1.4 : 1);
+      const brake = s.acceleration * L.brake * air;
+      const vx = this.velocity.x, vz = this.velocity.z;
+      if (moveLen > 0.01) {
+        const dx = mv.x / Math.max(1e-6, mv.length()), dz = mv.y / Math.max(1e-6, mv.length());
+        const target = maxSpeed * moveLen;
+        let along = vx * dx + vz * dz;
+        let px = vx - dx * along, pz = vz - dz * along;
+        // along the stick: reverse at braking rate, build at acceleration rate, overspeed bleeds off below
+        if (along < 0) along = Math.min(0, along + brake * dt);
+        else if (along < target) along = Math.min(target, along + up * dt);
+        // sideways drift from the old direction is bled off at the braking rate
+        const pl = Math.hypot(px, pz);
+        if (pl > 0) { const k = Math.max(0, pl - brake * dt) / pl; px *= k; pz *= k; }
+        this.velocity.x = dx * along + px;
+        this.velocity.z = dz * along + pz;
+        // boost ignition: the boosters kick on with a shove, so a boost reads as a burst rather than a ramp
+        if (this.boosting && !this.boostWas && this.igniteCd <= 0 && this.grounded) {
+          const gap = Math.max(0, s.boostSpeed * this.speedMult - Math.max(0, along));
+          this.velocity.x += dx * gap * L.ignition;
+          this.velocity.z += dz * gap * L.ignition;
+          this.energy = Math.max(0, this.energy - s.boostCost * 0.12);
+          this.igniteCd = 0.35;
+          ctx.effects.dust(this.position, 1.6 * this.model.scale, 6);
+          this.model.ignite();
+          audio.play('boostIgnite', this.position, this.isPlayer ? 0.55 : 0.35);
+        }
+      } else {
+        const hs = Math.hypot(vx, vz);
+        if (hs > 0) { const k = Math.max(0, hs - brake * dt) / hs; this.velocity.x *= k; this.velocity.z *= k; }
+      }
+      this.boostWas = this.boosting;
 
       // legs heading: face movement, walk backwards when moving away from aim, respect twist limit
       let targetHeading = this.heading;
@@ -336,7 +453,7 @@ export class Mech {
       const twist = wrapAngle(this.torsoYaw - targetHeading);
       if (Math.abs(twist) > s.twistLimit) targetHeading = wrapAngle(this.torsoYaw - Math.sign(twist) * s.twistLimit);
       const dh = wrapAngle(targetHeading - this.heading);
-      const turn = s.turnRate * dt * (this.grounded ? 1 : 0.4);
+      const turn = s.turnRate * L.turn * dt * (this.grounded ? 1 : 0.4);
       this.heading = wrapAngle(this.heading + THREE.MathUtils.clamp(dh, -turn, turn));
 
       // jump / dash
@@ -349,14 +466,16 @@ export class Mech {
           audio.play('jump', this.position, this.isPlayer ? 0.9 : 0.6);
           ctx.effects.dust(this.position, 2.2, 10);
         } else if (s.mobility === 'dash' && this.dashCooldown <= 0 && this.energy >= 18) {
-          const dir = moveLen > 0.1 ? new THREE.Vector3(mv.x, 0, mv.y).normalize() : new THREE.Vector3(Math.cos(this.torsoYaw), 0, -Math.sin(this.torsoYaw));
-          this.velocity.x = dir.x * s.boostSpeed * 1.9;
-          this.velocity.z = dir.z * s.boostSpeed * 1.9;
+          if (moveLen > 0.1) _dir.set(mv.x, 0, mv.y).normalize();
+          else _dir.set(Math.cos(this.torsoYaw), 0, -Math.sin(this.torsoYaw));
+          this.velocity.x = _dir.x * s.boostSpeed * 1.9;
+          this.velocity.z = _dir.z * s.boostSpeed * 1.9;
           if (this.grounded) this.velocity.y = 3.5;
           this.energy -= 18;
           this.dashCooldown = 1.1;
           audio.play('dash', this.position, this.isPlayer ? 1 : 0.6);
           ctx.effects.dust(this.position, 1.8, 8);
+          this.model.ignite();
         }
       }
       // jump jets: holding jump keeps thrusting while fuel lasts
@@ -410,10 +529,18 @@ export class Mech {
         if (wall && Math.abs(mvd.z) < Math.abs(delta.z) * 0.5) this.velocity.z *= 0.5;
       }
       if (this.grounded && this.velocity.y < 0) {
-        if (!this.wasGrounded && this.velocity.y < -8) {
-          audio.play('land', this.position, this.isPlayer ? 0.9 : 0.6);
-          ctx.effects.dust(this.position, 2.5, 12);
-          if (this.isPlayer) ctx.effects.addShake(0.25);
+        if (!this.wasGrounded && this.velocity.y < -5) {
+          // the frame takes the landing in its legs: a dip scaled by impact speed, then a short recovery
+          const landed = (this.landEvent = Math.min(1, (-this.velocity.y - 4) / 12));
+          this.model.land(landed);
+          if (this.velocity.y < -8) {
+            audio.play('land', this.position, (this.isPlayer ? 0.9 : 0.6) * (0.7 + landed * 0.5));
+            ctx.effects.dust(this.position, 2.5, 12);
+            this.landT = this.loco.landTime * Math.min(1.5, -this.velocity.y / 10);
+            const keep = 0.55 + 0.45 * this.loco.landSlow;
+            this.velocity.x *= keep;
+            this.velocity.z *= keep;
+          }
         }
         this.velocity.y = -1;
       }
@@ -426,11 +553,15 @@ export class Mech {
     if (cmd.reload) this.weapons.reloadAll();
     if (cmd.firePrimary) for (const w of this.weapons.group(true)) this.weapons.tryFire(w, ctx);
     if (cmd.fireSecondary) for (const w of this.weapons.group(false)) this.weapons.tryFire(w, ctx);
+    if (cmd.fireMask) {
+      const st = this.weapons.states;
+      for (let i = 0; i < st.length; i++) if (cmd.fireMask & (1 << i)) this.weapons.tryFire(st[i], ctx);
+    }
     this.weapons.update(dt, ctx);
 
     // missile lock: target must be in sensor range and near the aim direction
     if (this.lockTarget && this.lockTarget.alive) {
-      const to = new THREE.Vector3().subVectors(this.lockTarget.center, this.position);
+      const to = _dir.subVectors(this.lockTarget.center, this.position);
       const d = to.length();
       const ang = Math.abs(wrapAngle(Math.atan2(to.x, to.z) - aimYaw));
       const before = this.lockProgress;
@@ -445,7 +576,10 @@ export class Mech {
     // the character controller settles a few cm into flat ground: keep the feet on top of it
     if (this.grounded && root.position.y < 0 && root.position.y > -0.4) root.position.y = 0;
     root.rotation.y = this.heading;
-    const local = this.velocity.clone().applyAxisAngle(UP, -this.heading);
+    // leg yaw speed (smoothed): turning on the spot makes the frame step round instead of sliding its feet
+    if (dt > 0) this.yawRate += (wrapAngle(this.heading - this.lastHeading) / dt - this.yawRate) * Math.min(1, dt * 12);
+    this.lastHeading = this.heading;
+    const local = _local.copy(this.velocity).applyAxisAngle(UP, -this.heading);
     const boostLevel = this.boosting ? 1 : jetting ? 0.9 : this.dashCooldown > 0.8 ? 1 : 0;
     this.model.update(dt, {
       localVel: local,
@@ -454,18 +588,19 @@ export class Mech {
       twist: wrapAngle(this.torsoYaw - this.heading),
       aimPitch: this.aimPitch,
       aimDistance: toAim.length(),
+      yawRate: this.yawRate,
+      stagger: this.staggerT,
     });
     if (boostLevel > 0.2) {
-      const p = new THREE.Vector3();
       for (const tp of this.model.thrusterPoints) {
-        tp.getWorldPosition(p);
-        ctx.effects.thrust(p, this.loadout.paint.glow);
+        tp.getWorldPosition(_p);
+        ctx.effects.thrust(_p, this.loadout.paint.glow);
       }
     }
     // damage smoke / fire
     const hf = this.healthFraction;
     if (hf < 0.5 || this.overheated) {
-      const p = new THREE.Vector3();
+      const p = _p;
       const pt = this.model.smokePoints[Math.floor(Math.random() * this.model.smokePoints.length)];
       pt.getWorldPosition(p);
       if (Math.random() < dt * (hf < 0.25 ? 18 : 8)) ctx.effects.smoke(p, 1.4, 2.2, hf < 0.5);

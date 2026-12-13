@@ -231,6 +231,10 @@ export interface MechAnimInput {
   twist: number; // torso yaw relative to legs
   aimPitch: number;
   aimDistance: number;
+  /** Leg yaw speed in rad/s: turning on the spot steps the feet round. */
+  yawRate?: number;
+  /** Seconds of stagger left: the frame sags and stumbles. */
+  stagger?: number;
 }
 
 /* ───────────────────────── model ───────────────────────── */
@@ -283,6 +287,17 @@ export class MechModel {
   private sway = 0;
   private swayVel = 0;
   private moveDir = new THREE.Vector2(0, 1);
+  /** Hit flinch: damped springs on torso pitch and roll, kicked by hitReact(). */
+  private flinchP = 0;
+  private flinchPV = 0;
+  private flinchR = 0;
+  private flinchRV = 0;
+  /** Landing compression: a damped spring on pelvis height, kicked by land(). */
+  private landY = 0;
+  private landYV = 0;
+  /** Booster ignition flare (1 → 0). */
+  private igniteT = 0;
+  private staggerBlend = 0;
   private pelvisBaseY: number;
   private footH: number;
   private time = Math.random() * 10;
@@ -2254,6 +2269,30 @@ export class MechModel {
     this.spin[slot] = 1;
   }
 
+  /**
+   * A blow pushing the frame along local (x, z) (unit vector, from the hit point through the frame) with strength 0..1:
+   * the torso rocks away from it and springs back.
+   */
+  hitReact(x: number, z: number, strength: number): void {
+    if (strength <= 0.001) return;
+    const k = 2.4 * strength;
+    this.flinchPV += z * k;
+    this.flinchRV -= x * k;
+    // a hit straight from the side or behind still jolts the frame a little in pitch
+    this.flinchPV -= Math.abs(x) * k * 0.25;
+  }
+
+  /** Landing impact 0..1: the legs take the weight and the pelvis dips, then recovers. */
+  land(strength: number): void {
+    this.landYV -= (1 + strength * 3) * (this.legLength / 4.3);
+    this.flinchPV += strength * 0.8;
+  }
+
+  /** Boosters lighting: a short flare of the jets. */
+  ignite(): void {
+    this.igniteT = 1;
+  }
+
   triggerSwing(slot: WeaponSlot): void {
     const arm = slot === 'armL' ? this.arms.L : slot === 'armR' ? this.arms.R : null;
     if (!arm) return;
@@ -2300,8 +2339,9 @@ export class MechModel {
     const speed = Math.hypot(a.localVel.x, a.localVel.z);
     const legLen = this.legLength;
 
-    // gait
-    const targetWalk = a.grounded ? Math.min(1, speed / 1.2) : 0;
+    // gait (turning on the spot steps the feet round instead of sliding them)
+    const turnStep = a.grounded ? Math.min(1, Math.abs(a.yawRate ?? 0) / 1.1) * Math.max(0, 1 - speed / 2.5) : 0;
+    const targetWalk = a.grounded ? Math.max(Math.min(1, speed / 1.2), turnStep * 0.75) : 0;
     this.walkBlend += (targetWalk - this.walkBlend) * Math.min(1, dt * 8);
     this.airBlend += ((a.grounded ? 0 : 1) - this.airBlend) * Math.min(1, dt * 6);
     if (speed > 0.3) {
@@ -2311,7 +2351,8 @@ export class MechModel {
       this.moveDir.normalize();
     }
     const strideLen = legLen * (0.42 + 0.3 * Math.min(1, speed / 12));
-    if (a.grounded) this.gaitPhase += (speed * dt) / (2 * strideLen);
+    if (a.grounded) this.gaitPhase += (speed * dt) / (2 * strideLen) + turnStep * dt * 0.85;
+    const strideAmp = Math.max(Math.min(1, speed / 1.2), 0.2);
 
     // footfalls: the frame drops sharply as each foot plants and rises slowly through the stride (weight, not a sine bob)
     const ph = (this.gaitPhase * 2) % 1;
@@ -2320,7 +2361,19 @@ export class MechModel {
     // idle: slow hydraulic settling, so a standing mech is never frozen
     const idle = 1 - this.walkBlend;
     const breathe = Math.sin(this.time * 1.4) * 0.025 * idle * (1 - this.airBlend);
-    const pelvisY = this.pelvisBaseY - 0.08 * this.walkBlend + bob + breathe - this.airBlend * 0.15;
+    // springs: landing compression and hit flinch (stiff enough to read as mass, damped so they settle in ~0.4 s)
+    if (dt > 0) {
+      const sdt = Math.min(dt, 1 / 30);
+      this.landYV += (-110 * this.landY - 2 * 0.55 * 10.5 * this.landYV) * sdt;
+      this.landY = THREE.MathUtils.clamp(this.landY + this.landYV * sdt, -0.45 * (legLen / 4.3), 0.1);
+      this.flinchPV += (-200 * this.flinchP - 2 * 0.42 * 14 * this.flinchPV) * sdt;
+      this.flinchP = THREE.MathUtils.clamp(this.flinchP + this.flinchPV * sdt, -0.22, 0.22);
+      this.flinchRV += (-200 * this.flinchR - 2 * 0.42 * 14 * this.flinchRV) * sdt;
+      this.flinchR = THREE.MathUtils.clamp(this.flinchR + this.flinchRV * sdt, -0.18, 0.18);
+      this.igniteT = Math.max(0, this.igniteT - dt * 4);
+      this.staggerBlend += ((a.stagger ?? 0) > 0 ? 1 - this.staggerBlend : -this.staggerBlend) * Math.min(1, dt * 10);
+    }
+    const pelvisY = this.pelvisBaseY - 0.08 * this.walkBlend + bob + breathe - this.airBlend * 0.15 + this.landY - this.staggerBlend * 0.12 * (legLen / 4.3);
     this.pelvis.position.y = pelvisY;
     const fwd = a.localVel.z / 12, lat = a.localVel.x / 12;
     // acceleration drives a damped spring: lean into a start, pitch back and rock when stopping
@@ -2350,8 +2403,8 @@ export class MechModel {
       }
       if (leg.lastQ > 0.5 && q < 0.5 && this.walkBlend > 0.35 && a.grounded) this.onFootstep?.(leg.side);
       leg.lastQ = q;
-      let fx = this.moveDir.x * s * this.walkBlend;
-      let fz = this.moveDir.y * s * this.walkBlend;
+      let fx = this.moveDir.x * s * this.walkBlend * strideAmp;
+      let fz = this.moveDir.y * s * this.walkBlend * strideAmp;
       lift *= this.walkBlend;
       // airborne tuck
       fz = fz * (1 - this.airBlend) + legLen * 0.12 * this.airBlend;
@@ -2384,12 +2437,12 @@ export class MechModel {
     // recoil carries into the torso: heavy shots rock the frame back a little
     const kick = (this.recoil.armL + this.recoil.armR) * 0.012 + (this.recoil.shoulderL + this.recoil.shoulderR) * 0.02;
     this.torso.rotation.y = a.twist + swingTwist + Math.sin(this.time * 0.9) * 0.01 * idle;
-    this.torso.rotation.z = -this.pelvis.rotation.z * 0.6;
-    this.torso.rotation.x = swingLean - kick + Math.sin(this.time * 1.4 + 0.8) * 0.008 * idle;
+    this.torso.rotation.z = -this.pelvis.rotation.z * 0.6 + this.flinchR;
+    this.torso.rotation.x = swingLean - kick + this.flinchP + this.staggerBlend * 0.1 + Math.sin(this.time * 1.4 + 0.8) * 0.008 * idle;
 
     // aiming; the sensor head makes small scanning moves while the mech stands
     const pitch = THREE.MathUtils.clamp(a.aimPitch, -0.6, 0.75);
-    this.head.rotation.x = -pitch * 0.45;
+    this.head.rotation.x = -pitch * 0.45 + this.flinchP * 0.6;
     this.head.rotation.y = (Math.sin(this.time * 0.45) * 0.6 + Math.sin(this.time * 1.13) * 0.4) * 0.1 * idle;
     if (this.radar) this.radar.rotation.y += dt * 2.2;
     for (const key of ['L', 'R'] as const) {
@@ -2440,14 +2493,15 @@ export class MechModel {
     // thrusters
     const flick = 0.85 + Math.sin(this.time * 60) * 0.1 + Math.random() * 0.1;
     for (const f of this.flames) {
-      f.visible = a.boost > 0.02;
-      f.scale.set(0.9 + a.boost * 0.35, (0.4 + a.boost * 1.45) * flick, 0.9 + a.boost * 0.35);
+      const flare = 1 + this.igniteT * 0.7;
+      f.visible = a.boost > 0.02 || this.igniteT > 0.05;
+      f.scale.set((0.9 + a.boost * 0.35) * flare, (0.4 + Math.max(a.boost, this.igniteT) * 1.45) * flick * flare, (0.9 + a.boost * 0.35) * flare);
       // jets swing back and down when thrusting forward, like a jump-jet vectoring its exhaust
       f.rotation.x = 0.85 * Math.min(1, a.boost);
     }
     this.plumeMat.uniforms.uTime.value = this.time;
     this.plumeMat.uniforms.uBoost.value += (a.boost - this.plumeMat.uniforms.uBoost.value) * Math.min(1, dt * 12);
-    this.nozzleGlow.emissiveIntensity = 0.5 + a.boost * 6;
+    this.nozzleGlow.emissiveIntensity = 0.5 + a.boost * 6 + this.igniteT * 5;
     // engine spool: thrust (and a little walking load) drives it, with spin-up and run-down inertia
     const want = Math.max(a.boost, Math.min(1, Math.hypot(a.localVel.x, a.localVel.z) / 10) * 0.25);
     this.spool += (want - this.spool) * Math.min(1, dt * (want > this.spool ? 1.8 : 0.6));

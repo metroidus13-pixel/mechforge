@@ -223,6 +223,11 @@ export class ProjectileSystem {
     b.width = width;
   }
 
+  /** Visit every artillery shell in flight (landing markers). */
+  forEachShell(fn: (key: object, pos: THREE.Vector3, vel: THREE.Vector3, splash: number, owner: Mech, guide: Mech | null, armT: number) => void): void {
+    for (const p of this.list) if (p.active && p.kind === 'artillery') fn(p, p.pos, p.vel, p.splash, p.owner, p.guideTarget ?? null, p.armT);
+  }
+
   /** Projectiles from other mechs that will pass close to `m` within `horizon` seconds. */
   threatsTo(m: Mech, horizon = 1.0): number {
     let n = 0;

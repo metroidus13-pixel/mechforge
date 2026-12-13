@@ -6,6 +6,8 @@ import { enemyScale, frameRating } from './powerCurve';
 import { audio } from '../engine/AudioEngine';
 import { Physics, initPhysics } from '../physics/Physics';
 import { Effects } from '../effects/Effects';
+import { Telegraphs } from '../effects/Telegraphs';
+import { LUNGE, TELLS, TOKEN_CAP } from '../data/telegraphs';
 import { ProjectileSystem } from '../weapons/ProjectileSystem';
 import { buildArena, type Arena } from '../arena';
 import { DIFFICULTY } from '../data/difficulty';
@@ -23,7 +25,8 @@ import { worldWalkable, regionAt } from '../expedition/world';
 import { ScenePlayer, type SceneDef } from './Scene';
 import { BossController, PVP_MANUAL, PVP_CD } from '../ai/BossController';
 import { pvpInfo, pvpScale, tunePvpBoss, ABILITY_NAMES } from '../net/bossvs';
-import type { CombatContext } from './CombatContext';
+import { DMG_BREACH, DMG_HULL, DMG_LETHAL, type CombatContext } from './CombatContext';
+import type { WeaponDef } from '../mech/types';
 import { Store, initialHud, type HudMessage, type HudState } from './hudStore';
 import { STAR_ENEMY } from '../data/contracts';
 import { waveSpec, rollDrop, rollWaveBonus, SWARM_BREAK, SWARM_KITS, SWARM_REGEN, SWARM_REGEN_TIME, type SwarmHooks, type SwarmHud, type WaveSpec } from './swarm';
@@ -76,6 +79,13 @@ export function onlineSpawn(arena: Arena, mode: ModeId, players: RosterEntry[], 
 export interface BattleOptions { sensitivity: number; bloom: boolean; quality: QualityName; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; online?: OnlineSetup; expedition?: ExpeditionHooks; swarm?: SwarmHooks; /** Loading stages for the deploy screen (0..1, label of the stage now starting). */ onProgress?: (frac: number, stage: string) => void }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
+
+/** View punch per round fired by the pilot's own weapons (rad/s into the camera's spring), by weapon category. */
+const RECOIL_KICK: Record<WeaponDef['category'], number> = {
+  machinegun: 0.12, autocannon: 0.38, shotgun: 0.95, sniper: 1.45, energyRifle: 0.2, laser: 0.55, missile: 0.12, rocket: 0.1, artillery: 1.25, melee: 0,
+};
+const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const _ov = new THREE.Vector3();
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
 
 /**
@@ -88,6 +98,7 @@ export class Battle {
   input!: Input;
   private physics!: Physics;
   private effects!: Effects;
+  private tells!: Telegraphs;
   private projectiles!: ProjectileSystem;
   private arena!: Arena;
   private rig!: CameraRig;
@@ -124,6 +135,11 @@ export class Battle {
   private overlay!: HTMLDivElement;
   private bracket!: HTMLDivElement;
   private markers = new Map<number, HTMLDivElement>();
+  /** Bar elements of each marker, looked up once instead of every frame. */
+  private markerBars = new Map<number, { armor: HTMLDivElement; struct: HTMLDivElement; targeted: boolean; shown: boolean }>();
+  /** Where the torso (and so the guns) actually points while it is still turning toward the crosshair. */
+  private torsoMark!: HTMLDivElement;
+  private aimClamped = false;
   private floats: FloatText[] = [];
   private indicators: HitIndicator[] = [];
   private hitmarker!: HTMLDivElement;
@@ -191,6 +207,7 @@ export class Battle {
     this.effects = new Effects(scene);
     this.effects.shakeScale = this.opts.shake ? 1 : 0;
     this.projectiles = new ProjectileSystem(scene);
+    this.tells = new Telegraphs(scene);
     let jamMsgT = -10;
     this.projectiles.onJam = (target, shooter) => {
       const now = performance.now() / 1000;
@@ -221,7 +238,7 @@ export class Battle {
       projectiles: this.projectiles,
       mechs: this.mechs,
       get time() { return self.time; },
-      onDamage: (t, amt, attacker, point) => this.onDamage(t, amt, attacker, point),
+      onDamage: (t, amt, attacker, point, flags) => this.onDamage(t, amt, attacker, point, flags ?? 0),
       onDestroyed: (t, attacker) => this.onDestroyed(t, attacker),
       onNetHit: (t, amt) => { if (t.netId >= 0) this.opts.online?.net.send({ t: 'hit', i: t.netId, amt: Math.round(amt * 10) / 10 }); },
     };
@@ -372,6 +389,8 @@ export class Battle {
       const nav = leash ? this.arena.navPoints.filter((p) => p.distanceTo(sp.pos) < leash) : this.arena.navPoints;
       const ai = new AIController(m, { ...def.ai, aimError: def.ai.aimError * DIFFICULTY.aimError, reaction: def.ai.reaction + DIFFICULTY.reactionDelay }, def.id, nav.length ? nav : [sp.pos.clone()], this.arena.half);
       if (leash) { ai.home = sp.pos.clone(); ai.leash = leash * 1.8; ai.aggroRange = cfg?.aggro ?? ai.aggroRange; }
+      // big attacks come in turns; later Swarm waves and 4-5 star bounties let a third frame join in. Bosses are exempt.
+      ai.tokenCap = bossInfo ? 0 : TOKEN_CAP + ((this.swarm && this.swarm.spec.level >= 2) || (this.mission.stars ?? 0) >= 4 ? 1 : 0);
       this.ais.push(ai);
       if (late) { this.addMarker(m); this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn'); }
       if (at) this.addMarker(m);
@@ -388,6 +407,7 @@ export class Battle {
     if (b) { b.dispose(); this.bosses = this.bosses.filter((x) => x !== b); }
     this.markers.get(m.id)?.remove();
     this.markers.delete(m.id);
+    this.markerBars.delete(m.id);
     this.archOf.delete(m);
     if (this.player && this.player.lockTarget === m) this.player.lockTarget = null;
     m.model.root.removeFromParent();
@@ -403,6 +423,16 @@ export class Battle {
       const heavy = this.player.stats.totalWeight > 75;
       audio.play(heavy ? 'heavyStep' : 'step', this.player.position, 0.7);
       if (heavy) this.effects.addShake(0.08);
+    };
+    // the pilot's own weapons kick the view (visual only: the aim ray ignores the punch)
+    this.player.onShot = (def) => {
+      const k = RECOIL_KICK[def.category] ?? 0;
+      if (k > 0 && this.rig) this.rig.kick(k * (0.85 + Math.random() * 0.3), (Math.random() - 0.5) * k * 0.35);
+    };
+    this.player.onStagger = () => {
+      audio.play('stagger', undefined, 0.8);
+      this.effects.addShake(0.45);
+      this.pushMessage('Staggered', 'warn');
     };
   }
 
@@ -440,6 +470,10 @@ export class Battle {
   private addMech(m: Mech): void {
     // expedition: invisible walls keep every frame inside the world, even over the cliffs with jump jets
     if (this.mission.expedition) m.confine = (x, z) => worldWalkable(x, z, 0);
+    if (!m.isPlayer) m.onStagger = (t) => {
+      audio.play('stagger', t.center, 0.9);
+      if (t.lastAttacker === this.player) this.floatText('STAGGER', t.center, 'dmg-number tag');
+    };
     this.mechs.push(m);
     this.renderer.scene.add(m.model.root);
   }
@@ -454,6 +488,7 @@ export class Battle {
   playScene(def: SceneDef): void {
     if (this.scene) this.endScene();
     this.scene = new ScenePlayer(def);
+    this.rig?.resetFov();
     this.input.releaseVirtual();
     this.overlay?.classList.add('hidden');
     this.publishHud(true);
@@ -500,6 +535,9 @@ export class Battle {
     this.hitmarker = document.createElement('div');
     this.hitmarker.className = 'hitmarker';
     o.appendChild(this.hitmarker);
+    this.torsoMark = document.createElement('div');
+    this.torsoMark.className = 'torso-mark';
+    o.appendChild(this.torsoMark);
     for (const m of this.mechs) if (m.team !== 0) this.addMarker(m);
   }
 
@@ -508,13 +546,18 @@ export class Battle {
     if (!this.overlay || this.markers.has(m.id)) return;
     const el = document.createElement('div');
     el.className = 'enemy-marker';
+    el.style.display = 'none';
     el.innerHTML = '<div class="em-diamond"></div><div class="em-bar"><div class="em-armor"></div><div class="em-struct"></div></div>';
     this.overlay.appendChild(el);
     this.markers.set(m.id, el);
+    this.markerBars.set(m.id, { armor: el.querySelector('.em-armor') as HTMLDivElement, struct: el.querySelector('.em-struct') as HTMLDivElement, targeted: false, shown: false });
   }
 
+  private projV = new THREE.Vector3();
+  private projTop = new THREE.Vector3();
+  private projOut = { x: 0, y: 0, behind: false };
   private project(p: THREE.Vector3, out: { x: number; y: number; behind: boolean }) {
-    const v = p.clone().project(this.renderer.camera);
+    const v = this.projV.copy(p).project(this.renderer.camera);
     const w = this.container.clientWidth, h = this.container.clientHeight;
     out.x = (v.x * 0.5 + 0.5) * w;
     out.y = (-v.y * 0.5 + 0.5) * h;
@@ -523,23 +566,40 @@ export class Battle {
   }
 
   private updateOverlay(dt: number): void {
-    const pr = { x: 0, y: 0, behind: false };
+    const pr = this.projOut;
     const cam = this.renderer.camera;
     // enemy markers
     for (const m of this.mechs) {
       const el = this.markers.get(m.id);
-      if (!el) continue;
-      if (!m.alive) { el.style.display = 'none'; continue; }
-      const top = m.position.clone().setY(m.position.y + m.model.height + 1.2);
+      const bars = this.markerBars.get(m.id);
+      if (!el || !bars) continue;
+      const hide = () => { if (bars.shown) { el.style.display = 'none'; bars.shown = false; } };
+      if (!m.alive) { hide(); continue; }
+      const top = this.projTop.copy(m.position).setY(m.position.y + m.model.height + 1.2);
       this.project(top, pr);
       const d = m.position.distanceTo(this.player.position);
-      if (pr.behind || d > this.player.stats.sensorRange || (this.exp && d > 70 && m.lockTarget !== this.player && this.player.lockTarget !== m)) { el.style.display = 'none'; continue; }
-      el.style.display = 'block';
+      if (pr.behind || d > this.player.stats.sensorRange || (this.exp && d > 70 && m.lockTarget !== this.player && this.player.lockTarget !== m)) { hide(); continue; }
+      if (!bars.shown) { el.style.display = 'block'; bars.shown = true; }
       el.style.transform = `translate(${pr.x}px, ${pr.y}px)`;
-      (el.querySelector('.em-armor') as HTMLDivElement).style.width = `${(m.armor / m.stats.armor) * 100}%`;
-      (el.querySelector('.em-struct') as HTMLDivElement).style.width = `${m.healthFraction * 100}%`;
-      el.classList.toggle('targeted', this.player.lockTarget === m);
+      bars.armor.style.width = `${(m.armor / m.stats.armor) * 100}%`;
+      bars.struct.style.width = `${m.healthFraction * 100}%`;
+      const tg = this.player.lockTarget === m;
+      if (tg !== bars.targeted) { el.classList.toggle('targeted', tg); bars.targeted = tg; }
     }
+    // torso aim marker: while the torso is still swinging round to the crosshair, show where the guns really point.
+    // Past the 0.5 rad firing cone the shots are clamped to it, so the crosshair dims to say "not yet".
+    const p = this.player;
+    let off = 0;
+    if (p.alive && !this.spectate && !this.scene) off = wrapA(Math.atan2(p.aimPoint.x - p.position.x, p.aimPoint.z - p.position.z) - p.torsoYaw);
+    if (Math.abs(off) > 0.06) {
+      const reach = Math.max(12, Math.hypot(p.aimPoint.x - p.position.x, p.aimPoint.z - p.position.z));
+      _ov.set(p.position.x + Math.sin(p.torsoYaw) * reach, p.aimPoint.y, p.position.z + Math.cos(p.torsoYaw) * reach);
+      this.project(_ov, pr);
+      this.torsoMark.style.display = pr.behind ? 'none' : 'block';
+      this.torsoMark.style.transform = `translate(${pr.x}px, ${pr.y}px)`;
+    } else this.torsoMark.style.display = 'none';
+    const clamped = Math.abs(off) > 0.5;
+    if (clamped !== this.aimClamped) { this.aimClamped = clamped; this.container.classList.toggle('aim-clamped', clamped); this.torsoMark.classList.toggle('clamped', clamped); }
     // target bracket
     const t = this.player.lockTarget;
     if (t && t.alive) {
@@ -582,27 +642,69 @@ export class Battle {
 
   /* ───────── combat events ───────── */
 
-  private onDamage(target: Mech, amount: number, attacker: Mech | null, point: THREE.Vector3): void {
+  private lastHurtSfx = 0;
+
+  private floatText(text: string, at: THREE.Vector3, cls: string): void {
+    if (!this.overlay) return;
+    const el = document.createElement('div');
+    el.className = cls;
+    el.textContent = text;
+    this.overlay.appendChild(el);
+    this.floats.push({ el, pos: at.clone().add(new THREE.Vector3(0, 1.5, 0)), t: 0 });
+    // never let a long fight pile up DOM nodes
+    while (this.floats.length > 40) this.floats.shift()?.el.remove();
+  }
+
+  private flashHitmarker(kind: '' | 'hull' | 'kill'): void {
+    const h = this.hitmarker;
+    h.classList.remove('show', 'hull', 'kill');
+    void h.offsetWidth;
+    h.classList.add('show');
+    if (kind) h.classList.add(kind);
+  }
+
+  private onDamage(target: Mech, amount: number, attacker: Mech | null, point: THREE.Vector3, flags = 0): void {
+    const hull = (flags & DMG_HULL) !== 0, breach = (flags & DMG_BREACH) !== 0, lethal = (flags & DMG_LETHAL) !== 0;
     if (attacker === this.player && target !== this.player) {
+      // damage number: white on armour, orange once it reaches the hull
       const el = document.createElement('div');
-      el.className = 'dmg-number' + (amount >= 60 ? ' big' : '');
+      el.className = 'dmg-number' + (amount >= 60 ? ' big' : '') + (hull ? ' hull' : '');
       el.textContent = String(Math.round(amount));
       this.overlay.appendChild(el);
       this.floats.push({ el, pos: point.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.5, 1, 0)), t: 0 });
-      this.hitmarker.classList.remove('show');
-      void this.hitmarker.offsetWidth;
-      this.hitmarker.classList.add('show');
-      audio.play('hitmarker');
+      while (this.floats.length > 40) this.floats.shift()?.el.remove();
+      this.flashHitmarker(lethal ? 'kill' : hull ? 'hull' : '');
+      audio.play(lethal ? 'hitKill' : hull ? 'hitHull' : 'hitmarker');
+      if (breach && !lethal) {
+        audio.play('armorBreak', point, 0.9);
+        this.effects.sparks(point, _ov.set(0, 1, 0), 24, '#ffe2a0', 16);
+        this.floatText('ARMOUR BREACHED', target.center, 'dmg-number tag breach');
+      }
       if (!this.player.lockTarget) this.player.lockTarget = target;
     }
     if (target === this.player) {
       this.damageTaken += amount;
+      const s = this.player.stats;
+      const k = Math.min(1, amount / Math.max(1, (s.structure + s.armor) * 0.06));
       this.effects.addShake(Math.min(0.5, amount / 120));
       if (attacker && attacker !== this.player) {
         const el = document.createElement('div');
-        el.className = 'hit-indicator';
+        el.className = 'hit-indicator' + (hull ? ' hull' : '');
         this.overlay.appendChild(el);
         this.indicators.push({ el, from: attacker.position.clone(), t: 0 });
+        // the view flinches away from where the blow came from
+        const rel = wrapA(Math.atan2(attacker.position.x - this.player.position.x, attacker.position.z - this.player.position.z) - this.rig.yaw);
+        this.rig.kick(0.25 + 0.55 * k, Math.sin(rel) * -0.6 * k);
+      }
+      // what got hit, by ear: a ringing plate while armour holds, a deep hull thump once it's gone
+      const now = this.time;
+      if (now - this.lastHurtSfx > 0.09 || k > 0.5) {
+        this.lastHurtSfx = now;
+        audio.play(hull ? 'hullHit' : 'armorHit', undefined, 0.45 + 0.55 * k);
+      }
+      if (breach) {
+        audio.play('armorBreak', undefined, 1);
+        this.pushMessage('Armour breached: structure exposed', 'warn');
       }
       const flash = this.container.querySelector('.damage-vignette') as HTMLDivElement | null;
       if (flash) {
@@ -715,6 +817,7 @@ export class Battle {
         if (!r || r.dead) return;
         const op = r.mech;
         op.netPos.set(m.p[0], m.p[1], m.p[2]);
+        op.netAge = 0;
         op.velocity.set(m.v[0], m.v[1], m.v[2]);
         op.netHeading = m.h;
         op.netGrounded = m.g;
@@ -1021,6 +1124,7 @@ export class Battle {
         ai.mech.update(dt, cmd, ctx);
       } else {
         const cmd = ai.cmd;
+        ai.cancelTells();
         cmd.move.set(0, 0);
         cmd.firePrimary = cmd.fireSecondary = cmd.jump = false;
         cmd.aimPoint.copy(this.player.center);
@@ -1029,6 +1133,7 @@ export class Battle {
     }
 
     this.projectiles.update(dt);
+    this.tells.update(dt, this.renderer.camera.position, this.mechs, this.projectiles, this.physics, this.player);
     this.physics.step(dt);
     this.rig.update(dt, this.spectate?.alive ? this.spectate : this.player, this.physics, this.effects.shake);
     this.effects.listener.copy(this.renderer.camera.position);
@@ -1328,6 +1433,12 @@ export class Battle {
         a: [r1(m.aimPoint.x), r1(m.aimPoint.y), r1(m.aimPoint.z)], f1: !!ai?.cmd.firePrimary, f2: !!ai?.cmd.fireSecondary,
         hp: Math.round(m.structure), hm: m.stats.structure, ar: Math.round(m.armor), am: m.stats.armor, tg: ai?.target ? this.slotOf(ai.target) : -1,
       };
+      // the AI fires weapon by weapon (not by trigger group): tell the guest which ones went off, so its puppets shoot too
+      let fw = 0;
+      const st = m.weapons.states;
+      for (let i = 0; i < st.length; i++) if (this.time - st[i].lastFire < 0.3) fw |= 1 << i;
+      if (fw) e.w = fw;
+      if (m.telegraph > 0 && m.telegraphWeapon >= 0) e.tl = m.telegraphWeapon + Math.min(0.99, Math.round(m.telegraph * 100) / 100);
       // spawn details the first time (and every few seconds, in case a packet was lost)
       const last = c.seen.get(m.id) ?? -99;
       if (this.time - last > 3) {
@@ -1377,6 +1488,15 @@ export class Battle {
       }
       this.npcSeen.set(m, this.time);
       if (!m.alive) continue;
+      // the host doesn't send enemy velocity: estimate it from successive positions, so puppets walk (gait) and can be
+      // predicted between packets (no extra traffic)
+      const age = m.netAge;
+      if (age > 0.03 && age < 0.6) {
+        _ov.set((e.p[0] - m.netPos.x) / age, (e.p[1] - m.netPos.y) / age, (e.p[2] - m.netPos.z) / age);
+        if (_ov.lengthSq() > 70 * 70) _ov.set(0, 0, 0); // a teleport, not motion
+        m.velocity.lerp(_ov, 0.6);
+      } else if (age >= 0.6) m.velocity.set(0, 0, 0);
+      m.netAge = 0;
       m.netPos.set(e.p[0], e.p[1], e.p[2]);
       m.netHeading = e.h;
       (m.stats as { structure: number; armor: number }).structure = e.hm;
@@ -1387,6 +1507,14 @@ export class Battle {
       cmd.aimPoint.set(e.a[0], e.a[1], e.a[2]);
       cmd.firePrimary = e.f1;
       cmd.fireSecondary = e.f2;
+      cmd.fireMask = e.w ?? 0;
+      if (e.tl !== undefined) {
+        const idx = Math.floor(e.tl);
+        m.telegraphWeapon = idx;
+        // keep the locally advanced progress unless the host is further along (or a new tell began)
+        const p = e.tl - idx;
+        if (m.telegraph <= 0 || p > m.telegraph || m.telegraph - p > 0.5) m.telegraph = Math.max(0.01, p);
+      } else m.telegraph = 0;
       m.lockTarget = e.tg >= 0 ? this.mechOfSlot(e.tg) : null;
       m.lockProgress = m.lockTarget ? m.stats.lockTime : 0;
     }
@@ -1398,7 +1526,16 @@ export class Battle {
   private coopGuestStep(dt: number, live: boolean): void {
     for (const [m, cmd] of this.npcCmd) {
       if (!m.alive) continue;
-      if (!live) cmd.firePrimary = cmd.fireSecondary = false;
+      if (!live) { cmd.firePrimary = cmd.fireSecondary = false; cmd.fireMask = 0; }
+      // wind-up tells run on between packets (and lapse if the host stops streaming this frame)
+      if (m.telegraph > 0 && this.time - (this.npcSeen.get(m) ?? 0) > 0.5) m.telegraph = 0;
+      if (m.telegraph > 0) {
+        const w = m.weapons.states[m.telegraphWeapon];
+        const spec = w ? TELLS[w.def.category] : undefined;
+        const windup = spec ? spec.windup : LUNGE.windup;
+        m.telegraph = Math.min(1, m.telegraph + dt / windup);
+        m.telegraphCommit = spec ? spec.commit > 0 && (1 - m.telegraph) * windup <= spec.commit : m.telegraph > 0.7;
+      } else m.telegraphCommit = false;
       m.update(dt, cmd, this.ctx);
     }
     // wrecks of the last wave go when the next lands
@@ -1628,6 +1765,7 @@ export class Battle {
     for (const b of this.bosses) b.dispose();
     for (const m of this.mechs) m.dispose(this.physics);
     this.effects?.dispose();
+    this.tells?.dispose();
     this.arena?.dispose();
     this.overlay?.remove();
     this.renderer.dispose();
