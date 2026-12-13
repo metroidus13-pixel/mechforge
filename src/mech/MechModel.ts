@@ -9,7 +9,7 @@ import { ContactShadow } from './contactShadow';
 import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
-import { actuator, boltCircle, boltRow, cable, hatch, jointHub, lens, V, vent } from './kit';
+import { abdomen, actuator, bellows, boltCircle, boltRow, cable, dome, gorget, hatch, jointHub, lens, V, vent } from './kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bladedRotor, blurAlpha, blurDisc, compressorStage, containmentRing, coreLitMetal, ductLip, fingerGuard, hub, impeller, spinner, statorRing, wallRing } from './turbine';
 
@@ -580,7 +580,8 @@ export class MechModel {
     const light = style === 'reverse';
     // femur beam and the root casting round the hip bearing
     thigh.add(mesh(rbox(t * 0.46, L1 * 0.9, t * 0.46, 0.05), K.frame, 0, -L1 * 0.5, -kz * t * 0.05));
-    thigh.add(mesh(rbox(t * 0.86, t * 0.78, t * 0.86, 0.1), secondary, 0, -t * 0.25, 0));
+    // rounded hip ball casting (was a box) that the thigh shell grows out of
+    { const ball = mesh(sphere(t * 0.47, 18), secondary, 0, -t * 0.22, 0); ball.scale.set(1, 0.92, 1); thigh.add(ball); }
     // main shell: wide at the hip, narrowing towards the knee
     const shell = mesh(plate(t * (heavy ? 1.16 : light ? 0.9 : 1.06), L1 * 0.56, t * 0.42, 0.16, 0.24), primary, 0, -L1 * 0.36, kz * t * 0.25);
     shell.rotation.x = Math.PI + kz * 0.05;
@@ -645,6 +646,8 @@ export class MechModel {
     const ag = mesh(plate(t * (heavy ? 1.12 : 0.96), L2 * 0.14, 0.18, 0.08, 0.25), secondary, 0, -L2 * 0.88, kz * t * 0.34);
     ag.rotation.set(-kz * 0.25, kz < 0 ? Math.PI : 0, 0);
     knee.add(ag);
+    // rubber ankle boot between the shin and the ankle joint
+    bellows(knee, 0, -L2 * 1.0, -L2 * 0.84, 0, t * 0.33, 3);
     // ankle actuators down both sides of the calf
     for (const s of [-1, 1] as const) {
       actuator(knee, V(s * t * 0.36, -L2 * 0.42, -kz * t * 0.24), V(s * t * 0.36, -L2 * 0.92, -kz * t * 0.04), t * 0.07);
@@ -907,22 +910,16 @@ export class MechModel {
     const K = mechMats();
     const { W, D } = TD;
     g.add(mesh(ycyl(W * 0.21, W * 0.24, 0.12, 24), K.gunmetal, 0, 0.06, 0));
-    g.add(mesh(ycyl(W * 0.12, W * 0.15, 0.6, 14), K.frame, 0, 0.32, -D * 0.04));
-    g.add(mesh(rbox(W * 0.36, 0.42, D * 0.42, 0.06), K.frame, 0, 0.3, -D * 0.06));
-    if (style === 'mimic') return; // the Mimic chest carries its own segmented abdomen
-    for (let i = 0; i < 3; i++) {
-      const w = W * (0.44 - i * 0.05);
-      const ab = mesh(plate(w, 0.19, 0.2, 0.06, 0.08), i === 1 ? primary : secondary, 0, 0.47 - i * 0.16, D * 0.2 - i * 0.03);
-      ab.rotation.x = -0.12;
-      g.add(ab);
+    if (style === 'mimic') {
+      // the Mimic chest carries its own segmented abdomen over this spine
+      g.add(mesh(ycyl(W * 0.12, W * 0.15, 0.6, 14), K.frame, 0, 0.32, -D * 0.04));
+      g.add(mesh(rbox(W * 0.36, 0.42, D * 0.42, 0.06), K.frame, 0, 0.3, -D * 0.06));
+      return;
     }
-    for (const s of [-1, 1] as const) {
-      const ob = mesh(plate(D * 0.36, 0.42, 0.14, 0.08, 0.2), secondary, s * W * 0.2, 0.32, D * 0.02);
-      ob.rotation.set(Math.PI, s * Math.PI / 2, s * 0.12);
-      g.add(ob);
-      actuator(g, V(s * W * 0.16, 0.06, -D * 0.2), V(s * W * 0.22, 0.62, -D * 0.22), 0.06);
-    }
-    g.add(mesh(plate(W * 0.34, 0.4, 0.16, 0.08, 0.1), secondary, 0, 0.3, -D * 0.3).rotateY(Math.PI));
+    // armoured abdomen: three telescoping bands over a rubber core, from the slewing ring up into the chest,
+    // so the torso flows into the hips instead of standing on a post (2026-12-13)
+    abdomen(g, 0.1, 0.7, W * 0.33, D * 0.34, [secondary, primary, secondary], -D * 0.02);
+    for (const s of [-1, 1] as const) actuator(g, V(s * W * 0.2, 0.06, -D * 0.3), V(s * W * 0.26, 0.66, -D * 0.33), 0.055);
   }
 
   /**
@@ -987,6 +984,8 @@ export class MechModel {
     // yoke deck, neck socket and the back collar that guards it
     g.add(mesh(rbox(W * 0.66, 0.2, D * 0.64, 0.06), K.frame, 0, cy + H * 0.46, -D * 0.02));
     g.add(mesh(ycyl(0.3, 0.38, 0.2, 18), K.gunmetal, 0, cy + H * 0.54, D * 0.1));
+    // gorget: a flared collar round the neck socket so the head seats into the chest (2026-12-13)
+    gorget(g, 0, cy + H * 0.5, D * 0.1, 0.4, 0.24, secondary, heavy ? 1.3 : 1.15, 1);
     const collar = mesh(plate(W * (heavy ? 0.56 : 0.44), H * (heavy ? 0.32 : 0.22), 0.2, 0.1, 0.2), primary, 0, cy + H * 0.58, -D * 0.2);
     collar.rotation.x = -0.32;
     g.add(collar);
@@ -1961,6 +1960,8 @@ export class MechModel {
     const upper = group(0, 0, 0, 'upperArm');
     upper.rotation.x = restUpper;
     joint.add(upper);
+    // deltoid cap over the shoulder ball, riding with the arm, so the arm grows out of the shoulder (2026-12-13)
+    if (std) dome(upper, side * t * 0.06, t * 0.02, 0, t * 0.7, t * 0.62, t * 0.7, primary, 0.56);
     const tube = part.style === 'tube';
     const prism = part.style === 'prism';
     const human = part.style === 'mimic';

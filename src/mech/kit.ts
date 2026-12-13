@@ -153,3 +153,83 @@ export function lens(p: THREE.Object3D, x: number, y: number, z: number, r: numb
 }
 
 export { V };
+
+/*
+ * Transition pieces (2026-12-13, mete: "the parts should transition into each other better"). These bridge
+ * the gaps between rigid parts so a joint reads as one machine rather than blocks on hubs.
+ */
+
+/** World-ish UVs for lathe/cylinder shells so photo armour textures keep a steady size. */
+function shellUV(g: THREE.BufferGeometry, k = 0.35): THREE.BufferGeometry {
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    uv[i * 2] = (Math.atan2(x, z) / (Math.PI * 2)) * 4;
+    uv[i * 2 + 1] = y * k;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
+/** Rubber bellows (accordion boot) along +Y from y0 to y1, radius r, n folds. */
+export function bellows(p: THREE.Object3D, x: number, y0: number, y1: number, z: number, r: number, n = 5, sx = 1, sz = 1): THREE.Mesh {
+  const len = Math.abs(y1 - y0);
+  const geo = cachedGeo(`bellows:${r3(r)}:${r3(len)}:${n}:${isUltra() ? 1 : 0}`, () => {
+    const pts: THREE.Vector2[] = [];
+    const steps = n * 2;
+    for (let i = 0; i <= steps; i++) pts.push(new THREE.Vector2(i % 2 === 0 ? r * 0.8 : r, (i / steps) * len));
+    return shellUV(new THREE.LatheGeometry(pts, isUltra() ? 24 : 14));
+  });
+  const m = mesh(geo, mechMats().rubber, x, Math.min(y0, y1), z);
+  m.scale.set(sx, 1, sz);
+  p.add(m);
+  return m;
+}
+
+/**
+ * Armoured abdomen: overlapping elliptical bands stacked from y0 (bottom) to y1 (top), each slightly narrower
+ * than the one above so they telescope into each other, over a rubber core. a/b = top half-width/half-depth.
+ */
+export function abdomen(p: THREE.Object3D, y0: number, y1: number, a: number, b: number, mats: THREE.Material[], z = 0): void {
+  const n = mats.length;
+  const span = y1 - y0, h = (span / n) * 1.32;
+  const seg = isUltra() ? 32 : 18;
+  bellows(p, 0, y0, y1, z, 1, n * 2, a * 0.62, b * 0.62);
+  for (let i = 0; i < n; i++) {
+    const f = 1 - (i / Math.max(1, n - 1)) * 0.22; // top band widest
+    const geo = cachedGeo(`abBand:${seg}`, () => {
+      // a short barrel band: rolled top lip, straight wall, tucked bottom edge
+      const pts = [new THREE.Vector2(0.8, -0.5), new THREE.Vector2(0.93, -0.46), new THREE.Vector2(0.98, -0.3), new THREE.Vector2(1.0, 0.2), new THREE.Vector2(0.99, 0.4), new THREE.Vector2(0.94, 0.5), new THREE.Vector2(0.84, 0.52)];
+      return shellUV(new THREE.LatheGeometry(pts, seg));
+    });
+    const yc = y1 - (span / n) * (i + 0.5);
+    const m = mesh(geo, mats[i], 0, yc, z);
+    m.scale.set(a * f, h, b * f);
+    p.add(m);
+  }
+}
+
+/** Gorget: a flared armour collar around a neck socket, open in the middle. r = inner radius at the top. */
+export function gorget(p: THREE.Object3D, x: number, y: number, z: number, r: number, h: number, mat: THREE.Material, sx = 1, sz = 1): THREE.Mesh {
+  const geo = cachedGeo(`gorget:${isUltra() ? 1 : 0}`, () => {
+    const pts = [new THREE.Vector2(0.86, 1.0), new THREE.Vector2(1.0, 0.96), new THREE.Vector2(1.12, 0.6), new THREE.Vector2(1.3, 0.1), new THREE.Vector2(1.34, 0.0), new THREE.Vector2(1.2, -0.04)];
+    return shellUV(new THREE.LatheGeometry(pts, isUltra() ? 32 : 18));
+  });
+  const m = mesh(geo, mat, x, y, z);
+  m.scale.set(r * sx, h, r * sz);
+  p.add(m);
+  return m;
+}
+
+/** Domed cap (upper part of a sphere, thetaLength of the polar range) scaled to rx/ry/rz; covers ball joints. */
+export function dome(p: THREE.Object3D, x: number, y: number, z: number, rx: number, ry: number, rz: number, mat: THREE.Material, cover = 0.62): THREE.Mesh {
+  const geo = cachedGeo(`dome:${r3(cover)}:${isUltra() ? 1 : 0}`, () => {
+    const g = new THREE.SphereGeometry(1, isUltra() ? 28 : 16, isUltra() ? 14 : 8, 0, Math.PI * 2, 0, Math.PI * cover);
+    return shellUV(g, 0.6);
+  });
+  const m = mesh(geo, mat, x, y, z);
+  m.scale.set(rx, ry, rz);
+  p.add(m);
+  return m;
+}

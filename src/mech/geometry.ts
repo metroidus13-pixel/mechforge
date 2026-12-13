@@ -13,7 +13,9 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 function hiSeg(seg: number): number { return isUltra() && seg >= 8 ? Math.min(isExtra() ? 64 : 48, Math.round(seg * (isExtra() ? 2.25 : 1.75))) : seg; }
 
 export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
-  const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
+  // bigger blocks get a bigger edge roll (2026-12-13, mete: "less blocky"): at least 11% of the smallest side,
+  // up to 13 cm, so a 1 m housing no longer has a 5 cm knife edge
+  const rr = Math.min(Math.max(radius, Math.min(0.13, Math.min(w, h, d) * 0.11)), w / 2.2, h / 2.2, d / 2.2);
   // slats, trims and lugs: a bevel this small cannot be seen, so a plain box (12 triangles, not ~300)
   if (radius <= 0.02 || Math.min(w, h, d) <= 0.05) return cachedGeo(`box:${r3(w)}:${r3(h)}:${r3(d)}`, () => worldUV(new THREE.BoxGeometry(w, h, d)));
   // Ultra: smoother bevels and world-scaled panel UVs; otherwise the original lighter box
@@ -45,39 +47,46 @@ export function worldUV(g: THREE.BufferGeometry, k = 0.35): THREE.BufferGeometry
  * `taper` shrinks the top edge (0..0.5) to make sloped plates.
  */
 export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0): THREE.BufferGeometry {
-  return cachedGeo(`plate${isUltra() ? 'U' : ''}:${r3(w)}:${r3(h)}:${r3(d)}:${r3(chamfer)}:${r3(taper)}`, () => {
+  return cachedGeo(`plateR${isUltra() ? 'U' : ''}:${r3(w)}:${r3(h)}:${r3(d)}:${r3(chamfer)}:${r3(taper)}`, () => {
     const c = Math.min(chamfer, w / 3, h / 3);
     const hw = w / 2, hh = h / 2, tw = hw * (1 - taper);
+    // Rounded corners (2026-12-13, mete: "less blocky"): each chamfer became a curve, so plates read as
+    // pressed armour instead of cut octagons. The top corners follow the taper.
     const s = new THREE.Shape();
     s.moveTo(-hw + c, -hh);
     s.lineTo(hw - c, -hh);
-    s.lineTo(hw, -hh + c);
+    s.quadraticCurveTo(hw, -hh, hw, -hh + c);
     s.lineTo(tw, hh - c);
-    s.lineTo(tw - c, hh);
+    s.quadraticCurveTo(tw, hh, tw - c, hh);
     s.lineTo(-tw + c, hh);
-    s.lineTo(-tw, hh - c);
+    s.quadraticCurveTo(-tw, hh, -tw, hh - c);
     s.lineTo(-hw, -hh + c);
-    s.closePath();
+    s.quadraticCurveTo(-hw, -hh, -hw + c, -hh);
     const hi = isUltra();
-    const bev = hi ? Math.min(0.06, d / 3.2) : Math.min(0.04, d / 4);
-    let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: hi ? 3 : 1, curveSegments: 1 });
+    // a rounder edge roll: a deeper bevel in more steps, shaded smooth below
+    const bev = hi ? Math.min(0.06, d / 3) : Math.min(0.06, d / 3);
+    let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.01, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: hi ? 3 : 1, curveSegments: hi ? 5 : 3 });
     g.translate(0, 0, -(d - bev * 2) / 2);
-    g.computeVertexNormals();
     if (hi) {
       // Medium and up: sculpted armour. Subdivide the plate, then bow it into a shallow shell (highest in the
-      // middle, flatter towards the top edge) and keep the bevels crisp with creased normals.
+      // middle, flatter towards the top edge).
       g.deleteAttribute('uv');
+      g.deleteAttribute('normal');
       const tess = new TessellateModifier(Math.max(0.2, Math.min(w, h) / 5), 4).modify(g); // extrusions are already non-indexed
       g.dispose();
       const tp = tess.attributes.position as THREE.BufferAttribute;
-      const bulge = Math.min(w, h) * 0.075;
+      const bulge = Math.min(w, h) * 0.055;
       for (let i = 0; i < tp.count; i++) {
         const nx = THREE.MathUtils.clamp(tp.getX(i) / hw, -1, 1), ny = THREE.MathUtils.clamp(tp.getY(i) / hh, -1, 1);
         tp.setZ(i, tp.getZ(i) + bulge * (1 - nx * nx) * (1 - 0.55 * ny * ny));
       }
       tess.deleteAttribute('normal');
-      g = toCreasedNormals(tess, Math.PI / 5.5);
+      g = tess;
+    } else {
+      g.deleteAttribute('normal');
     }
+    // smooth across the rounded corners and the edge roll; only the sharp back edge stays creased
+    g = toCreasedNormals(g, Math.PI / 3.2);
     // Planar UVs scaled to world size so panel textures stay consistent.
     const pos = g.attributes.position as THREE.BufferAttribute;
     const uv = new Float32Array(pos.count * 2);
@@ -86,7 +95,7 @@ export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0
       uv[i * 2 + 1] = (pos.getY(i) + pos.getZ(i) * 0.3) * 0.35;
     }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    g.userData.plate = { w, h, d, chamfer: c, taper, bulge: hi ? Math.min(w, h) * 0.075 : 0 };
+    g.userData.plate = { w, h, d, chamfer: c, taper, bulge: hi ? Math.min(w, h) * 0.055 : 0 };
     return g;
   });
 }

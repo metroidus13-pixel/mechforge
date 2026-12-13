@@ -283,7 +283,8 @@ float wxEdge = 0.0;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
   {
     vec3 wn = normalize(vWxNor);
-    float curv = clamp(length(fwidth(wn)) / max(length(fwidth(vWxPos)), 1e-4) * 0.09, 0.0, 1.0);
+    // tight edges only: a rolled plate edge (radius ~6 cm) should not read as bare metal all round
+    float curv = clamp(length(fwidth(wn)) / max(length(fwidth(vWxPos)), 1e-4) * 0.025, 0.0, 1.0);
     float chip = smoothstep(0.35, 0.75, wxNoise(vWxPos * 9.0)) ;
     wxEdge = smoothstep(0.25, 0.7, curv) * (0.35 + 0.65 * chip);
     float n = wxNoise(vWxPos * 1.7) * 0.6 + wxNoise(vWxPos * 5.3) * 0.4;
