@@ -3,6 +3,49 @@ import { canvasTexture, mats } from '../engine/materials';
 import { isUltra } from '../engine/gfxTier';
 
 /**
+ * Paints four irregular spill shapes into the quadrants of an atlas: a wandering chain of soft blobs
+ * (the main pool), a few drips trailing off it and a speckled rim. `rgba` is a colour prefix such as
+ * 'rgba(18,16,14,'; `core` is the alpha at a blob's centre; `hard` (0..1) keeps more of the alpha up to the edge.
+ */
+function spillAtlas(g: CanvasRenderingContext2D, s: number, rgba: string, core: number, hard = 0): void {
+  const h = s / 2;
+  for (let c = 0; c < 4; c++) {
+    const ox = (c % 2) * h, oy = Math.floor(c / 2) * h;
+    g.save();
+    g.beginPath(); g.rect(ox, oy, h, h); g.clip();
+    const blob = (x: number, y: number, r: number, a: number) => {
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `${rgba}${a})`);
+      if (hard > 0) gr.addColorStop(hard, `${rgba}${a * 0.92})`);
+      gr.addColorStop(1, `${rgba}0)`);
+      g.fillStyle = gr;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    };
+    let x = ox + h / 2, y = oy + h / 2, dir = Math.random() * Math.PI * 2;
+    const n = 9 + Math.floor(Math.random() * 9);
+    for (let i = 0; i < n; i++) {
+      const r = h * (0.07 + Math.random() * 0.13) * (1 - (i / n) * 0.4);
+      blob(x, y, r, core * (0.75 + Math.random() * 0.25));
+      dir += (Math.random() - 0.5) * 1.4;
+      x = Math.min(ox + h * 0.8, Math.max(ox + h * 0.2, x + Math.cos(dir) * r * 0.8));
+      y = Math.min(oy + h * 0.8, Math.max(oy + h * 0.2, y + Math.sin(dir) * r * 0.8));
+      // the odd drip running off the edge of the pool
+      if (Math.random() < 0.2) {
+        let dx = x, dy = y;
+        const dd = Math.random() * Math.PI * 2;
+        for (let k = 0; k < 5; k++) { dx += Math.cos(dd) * h * 0.035; dy += Math.sin(dd) * h * 0.035; blob(dx, dy, h * 0.025 * (1 - k * 0.12), core * 0.7); }
+      }
+    }
+    // speckled rim: tiny splashes around the main pool
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2, d = h * (0.2 + Math.random() * 0.25);
+      blob(ox + h / 2 + Math.cos(a) * d, oy + h / 2 + Math.sin(a) * d, h * (0.008 + Math.random() * 0.02), core * 0.55);
+    }
+    g.restore();
+  }
+}
+
+/**
  * Detail kit for High / Ultra arenas: small non-colliding props (ladders, railings, flanges,
  * barrels, pallets, stains…) built from shared materials so mergeStatic folds them into a
  * handful of draw calls. Nothing here touches physics or AI navigation.
@@ -31,16 +74,11 @@ export class Detailer {
     this.window = std({ color: night ? '#1a1d22' : '#2d3a46', roughness: 0.35, metalness: 0.5, emissive: '#ffc982', emissiveIntensity: night ? 0.9 : 0 });
     this.lamp = std({ color: '#fff3d6', emissive: '#ffe2a8', emissiveIntensity: night ? 3 : 1.2 });
     this.barrelMats = ['#2f5d7a', '#8c3b2a', '#3f6b45', '#b08a2a'].map((c) => std({ color: c, roughness: 0.55, metalness: 0.5 }));
-    const stainTex = canvasTexture(128, (g, s) => {
+    // 2x2 atlas of irregular spill shapes (each decal picks a cell): a random walk of soft blobs with
+    // drips and a mottled rim, so stains and pools never repeat as identical round discs
+    const stainTex = canvasTexture(256, (g, s) => {
       g.clearRect(0, 0, s, s);
-      for (let i = 0; i < 14; i++) {
-        const r = s * (0.12 + Math.random() * 0.22), x = s / 2 + (Math.random() - 0.5) * s * 0.4, y = s / 2 + (Math.random() - 0.5) * s * 0.4;
-        const grad = g.createRadialGradient(x, y, 0, x, y, r);
-        grad.addColorStop(0, 'rgba(18,16,14,0.32)');
-        grad.addColorStop(1, 'rgba(18,16,14,0)');
-        g.fillStyle = grad;
-        g.fillRect(0, 0, s, s);
-      }
+      spillAtlas(g, s, 'rgba(18,16,14,', 0.3);
     });
     this.disposables.push(stainTex);
     this.stain = new THREE.MeshBasicMaterial({ map: stainTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
@@ -49,17 +87,9 @@ export class Detailer {
       // Medium and up, daylight: standing water. (At night the sky fill and lamp glare turned smooth pools into
       // pale patches without real reflections to show, so night keeps the dark wet stain.) A crisp-edged pool shape, near-mirror smooth and non-metallic, so it
       // picks up the sky and lights through the environment map with proper Fresnel (stronger at grazing angles)
-      const poolTex = canvasTexture(128, (g, sz) => {
+      const poolTex = canvasTexture(256, (g, sz) => {
         g.clearRect(0, 0, sz, sz);
-        for (let i = 0; i < 9; i++) {
-          const r = sz * (0.1 + Math.random() * 0.16), x = sz / 2 + (Math.random() - 0.5) * sz * 0.36, y = sz / 2 + (Math.random() - 0.5) * sz * 0.36;
-          const grad = g.createRadialGradient(x, y, 0, x, y, r);
-          grad.addColorStop(0, 'rgba(255,255,255,1)');
-          grad.addColorStop(0.7, 'rgba(255,255,255,0.95)');
-          grad.addColorStop(1, 'rgba(255,255,255,0)');
-          g.fillStyle = grad;
-          g.fillRect(0, 0, sz, sz);
-        }
+        spillAtlas(g, sz, 'rgba(255,255,255,', 1, 0.75);
       }, false);
       this.disposables.push(poolTex);
       // physical, so the Fresnel peak can be toned down a little (full strength reads as white paint)
@@ -208,7 +238,12 @@ export class Detailer {
   }
 
   decal(x: number, z: number, size: number, mat: THREE.Material, y = 0.03): void {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size * (0.6 + Math.random() * 0.6)), mat);
+    const geo = new THREE.PlaneGeometry(size, size * (0.6 + Math.random() * 0.6));
+    // one of the four atlas shapes, sometimes mirrored
+    const cx = Math.random() < 0.5 ? 0 : 0.5, cy = Math.random() < 0.5 ? 0 : 0.5, flip = Math.random() < 0.5;
+    const uv = geo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, cx + (flip ? 1 - uv.getX(i) : uv.getX(i)) * 0.5, cy + uv.getY(i) * 0.5);
+    const m = new THREE.Mesh(geo, mat);
     m.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
     m.position.set(x, y, z);
     this.add(m, false);

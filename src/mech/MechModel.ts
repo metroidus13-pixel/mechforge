@@ -11,6 +11,7 @@ import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
 import { actuator, boltCircle, boltRow, cable, hatch, jointHub, lens, V, vent } from './kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bladedRotor, blurAlpha, blurDisc, compressorStage, containmentRing, coreLitMetal, ductLip, fingerGuard, hub, impeller, spinner, statorRing, wallRing } from './turbine';
 
 /** The hull material set under the names the builders use (see mechMaterials for the actual finishes). */
 function mats() {
@@ -259,8 +260,11 @@ export class MechModel {
   private arms: Record<'L' | 'R', ArmRig>;
   private shoulderMounts: Record<'L' | 'R', THREE.Group | null> = { L: null, R: null };
   private flames: THREE.Mesh[] = [];
-  /** Engine animation: intake fans and the pulsing core. */
-  private fans: THREE.Object3D[] = [];
+  /** Spinning machinery (engine fans, compressor stages, reactor rings): each with its axis, direction and speeds. */
+  private rotors: { obj: THREE.Object3D; axis: 'y' | 'z'; dir: number; idle: number; boost: number; maxStep: number }[] = [];
+  /** Engine spool 0..1: follows thrust with inertia (spins up quickly, runs down slowly). */
+  private spool = 0;
+  private blurMat: THREE.MeshStandardMaterial | null = null;
   private coreGlow: THREE.MeshStandardMaterial | null = null;
   private coreBase = 2.4;
   private nozzleGlow: THREE.MeshStandardMaterial;
@@ -1217,19 +1221,17 @@ export class MechModel {
       g.add(mesh(zcyl(0.54, 0.58, 0.3, 28), M.darkMetal, 0, ry, rz - 0.12));
       g.add(mesh(torusZ(0.52, 0.06), M.chrome, 0, ry, rz + 0.04));
       g.add(tagPower(mesh(zcyl(0.42, 0.42, 0.04, 28), glowMaterial((coreCol ?? '#56d4ff'), 5), 0, ry, rz + 0.02, false)));
-      const fan = group(0, ry, rz + 0.07);
-      for (let i = 0; i < 8; i++) {
-        const blade = mesh(rbox(0.08, 0.34, 0.03, 0.01), M.darkMetal, 0, 0, 0, false);
-        const a = (i / 8) * Math.PI * 2;
-        blade.position.set(Math.cos(a) * 0.22, Math.sin(a) * 0.22, 0);
-        blade.rotation.z = a - Math.PI / 2 + 0.5;
-        fan.add(blade);
-      }
-      fan.add(mesh(sphere(0.1, 10), M.chrome, 0, 0, 0.02, false));
-      fan.userData.noMerge = true;
-      for (const c of fan.children) c.userData.noMerge = true;
+      // turbine over the core: a stator ring the glow shines through and a swept rotor on a spinner hub
+      g.add(mesh(statorRing(12, 0.09, 0.43, 0.045, 0.5), M.darkMetal, 0, ry, rz + 0.05, false));
+      const fan = group(0, ry, rz + 0.085);
+      fan.add(mesh(bladedRotor({ blades: 9, rIn: 0.08, rOut: 0.42, chord: 0.15, taper: 0.6, thick: 0.018, pitchRoot: 0.95, pitchTip: 0.4, sweep: 0.08, camber: 0.12 }), M.gunmetal, 0, 0, 0, false));
+      fan.add(mesh(hub(0.09, 0.06), M.darkMetal, 0, 0, 0, false));
+      fan.add(mesh(spinner(0.09, 0.12), M.chrome, 0, 0, 0.03, false));
       g.add(fan);
-      this.fans.push(fan);
+      this.addRotor(fan, 'z', 1, 3, 24, 9);
+      const blur = this.blurDisc(0.09, 0.42, 0);
+      blur.position.set(0, ry, rz + 0.11);
+      g.add(blur);
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
         g.add(mesh(sphere(0.045, 6), M.chrome, Math.cos(a) * 0.57, ry + Math.sin(a) * 0.57, rz + 0.04, false));
@@ -1693,6 +1695,20 @@ export class MechModel {
     }
   }
 
+  private addRotor(obj: THREE.Object3D, axis: 'y' | 'z', dir: number, idle: number, boost: number, blades: number): void {
+    obj.userData.noMerge = true;
+    this.rotors.push({ obj, axis, dir, idle, boost, maxStep: ((Math.PI * 2) / blades) * 0.4 });
+  }
+
+  /** Translucent disc over a fast fan that fades in as the engine spools up (the eye's motion blur). */
+  private blurDisc(rIn: number, rOut: number, z: number): THREE.Mesh {
+    this.blurMat ??= new THREE.MeshStandardMaterial({ color: '#8a939b', metalness: 0.7, roughness: 0.45, transparent: true, opacity: 0, depthWrite: false, alphaMap: blurAlpha(), visible: false });
+    const m = mesh(blurDisc(rIn, rOut), this.blurMat, 0, 0, z, false);
+    m.userData.noMerge = true;
+    m.receiveShadow = false;
+    return m;
+  }
+
   private buildEngine(style: string, TD: { W: number; H: number; D: number }, primary: THREE.Material, secondary: THREE.Material): THREE.Group {
     const M = mats();
     // sit flush against the torso's back plate (core box back face is at -0.41·D), not hovering behind it
@@ -1705,71 +1721,141 @@ export class MechModel {
     this.coreGlow = core;
     this.coreBase = 2.4;
     if (style === 'twin') {
-      // EX-6 Ion Burner: two ion pods wound with glowing coils, domed emitters, a braced spine
+      // EX-6 Ion Burner: two ion pods, each with an open compressor bay showing three counter-rotating
+      // axial stages on a glowing drum (no stators: the stages straighten each other's swirl)
+      const ph = H * 0.95, yb = -ph / 2;
+      const bladeMat = coreLitMetal('#a3abb3', '#58d6ff', 0.1, 0.3);
+      const winLo = yb + ph * 0.42, winHi = yb + ph * 0.75;
       for (const s of [-1, 1]) {
-        const x = s * 0.55;
-        g.add(mesh(ycyl(0.38, 0.42, H * 0.95, 16), secondary, x, 0, -0.1));
-        for (let i = 0; i < 4; i++) g.add(mesh(torusZ(0.43, 0.035), core, x, -H * 0.3 + i * H * 0.17, -0.1, false).rotateX(Math.PI / 2));
-        g.add(mesh(torusZ(0.41, 0.05), M.chrome, x, H * 0.36, -0.1).rotateX(Math.PI / 2));
-        const dome = mesh(sphere(0.37, 14), primary, x, H * 0.47, -0.1);
+        const x = s * 0.55, z = -0.1;
+        // lower housing with field coils, a machined flange under the bay
+        g.add(mesh(ycyl(0.4, 0.43, winLo - yb, 18), secondary, x, (yb + winLo) / 2, z));
+        for (const f of [0.25, 0.6]) g.add(mesh(torusZ(0.44, 0.032), core, x, yb + (winLo - yb) * f, z, false).rotateX(Math.PI / 2));
+        g.add(mesh(ycyl(0.43, 0.43, 0.05, 18), M.gunmetal, x, winLo, z));
+        // upper housing, collar and domed emitter
+        const topHi = yb + ph * 0.87;
+        g.add(mesh(ycyl(0.4, 0.4, topHi - winHi, 18), secondary, x, (winHi + topHi) / 2, z));
+        g.add(mesh(ycyl(0.43, 0.43, 0.05, 18), M.gunmetal, x, winHi, z));
+        g.add(mesh(torusZ(0.41, 0.05), M.chrome, x, topHi, z).rotateX(Math.PI / 2));
+        const dome = mesh(sphere(0.37, 14), primary, x, topHi + 0.04, z);
         dome.scale.y = 0.55;
         g.add(dome);
-        g.add(mesh(ycyl(0.03, 0.05, 0.45, 8), M.chrome, x, H * 0.47 + 0.3, -0.1));
-        g.add(mesh(sphere(0.06, 8), core, x, H * 0.47 + 0.54, -0.1, false));
-        for (const a of [0.6, 2.2, 3.6]) g.add(mesh(rbox(0.06, H * 0.8, 0.06, 0.02), M.frame, x + Math.cos(a) * 0.42 * s, 0, -0.1 - Math.sin(a) * 0.42));
+        g.add(mesh(ycyl(0.03, 0.05, 0.45, 8), M.chrome, x, topHi + 0.34, z));
+        g.add(mesh(sphere(0.06, 8), core, x, topHi + 0.58, z, false));
+        // compressor bay: four cage posts around a drum with glowing field bands between the stages
+        const bay = winHi - winLo;
+        for (let i = 0; i < 4; i++) {
+          const a = Math.PI / 4 + (i * Math.PI) / 2;
+          g.add(mesh(rbox(0.06, bay, 0.07, 0.02), M.frame, x + Math.sin(a) * 0.4, (winLo + winHi) / 2, z + Math.cos(a) * 0.4));
+        }
+        g.add(mesh(ycyl(0.15, 0.15, bay, 14), M.gunmetal, x, (winLo + winHi) / 2, z));
+        for (const f of [0.33, 0.66]) g.add(mesh(torusZ(0.155, 0.012), core, x, winLo + bay * f, z, false).rotateX(Math.PI / 2));
+        // the bay is open to the back and outboard side only: a casing shroud closes the side facing the spine
+        const shroudSpan = 3.4, shroudMid = Math.atan2(-s * 0.7, 1);
+        g.add(mesh(wallRing(0.385, 0.41, bay, shroudMid - shroudSpan / 2, shroudSpan), M.darkMetal, x, (winLo + winHi) / 2, z));
+        for (let k = 0; k < 4; k++) {
+          const holder = group(x, winLo + bay * (0.14 + k * 0.24), z);
+          holder.rotation.x = -Math.PI / 2; // rotor axis +Z -> pod axis +Y
+          const st = group();
+          st.add(mesh(compressorStage(21, 0.15, 0.375, 0.1, 0.85), bladeMat, 0, 0, 0, false));
+          st.add(mesh(hub(0.17, 0.05), M.gunmetal, 0, 0, 0, false));
+          holder.add(st);
+          g.add(holder);
+          this.addRotor(st, 'z', (k % 2 ? -1 : 1) * s, 3.2, 26, 21);
+        }
       }
       g.add(mesh(plate(TD.W * 0.6, H * 0.7, 0.3, 0.1), primary, 0, 0.05, 0.15));
-      g.add(mesh(xcyl(0.07, 1.1, 10), M.chrome, 0, H * 0.25, -0.1));
+      g.add(mesh(xcyl(0.07, 1.1, 10), M.chrome, 0, yb + ph * 0.81, -0.1));
       g.add(mesh(xcyl(0.07, 1.1, 10), M.chrome, 0, -H * 0.2, -0.1));
       g.add(mesh(rbox(0.3, H * 0.5, 0.12, 0.03), M.gunmetal, 0, 0, -0.08));
       g.add(mesh(rbox(0.16, 0.05, 0.03), core, 0, H * 0.12, -0.15, false));
       nozzles.push([-0.55, -0.1], [0.55, -0.1]);
     } else if (style === 'reactor') {
-      // RX-12 Leviathan: caged reactor drum with a glowing core window, radiator wings and vent stacks
-      g.add(mesh(ycyl(0.75, 0.75, H * 0.9, 20), secondary, 0, 0, -0.25));
-      for (let i = 0; i < 3; i++) g.add(mesh(torusZ(0.77, 0.05), core, 0, -H * 0.3 + i * H * 0.3, -0.25, false).rotateX(Math.PI / 2));
+      // RX-12 Leviathan: an armoured drum with a slotted inspection window onto the glowing core column and
+      // its three counter-rotating magnetic containment rings; a coolant impeller turns under the top grille
+      const cz = -0.25, dh = H * 0.9, gap = 1.25; // window width (rad) facing back (-Z)
+      g.add(mesh(wallRing(0.6, 0.75, dh, Math.PI + gap / 2, Math.PI * 2 - gap), secondary, 0, 0, cz));
+      for (const s of [-1, 1]) {
+        const a = Math.PI + (s * gap) / 2;
+        const jamb = mesh(rbox(0.08, dh, 0.22, 0.02), M.gunmetal, Math.sin(a) * 0.68, 0, cz + Math.cos(a) * 0.68);
+        jamb.rotation.y = a;
+        g.add(jamb);
+      }
+      // glowing rings around the drum stop at the window jambs
+      const ringGeo = cachedGeo(`reactorBand:${gap}:${isUltra() ? 1 : 0}`, () => {
+        const t = new THREE.TorusGeometry(0.77, 0.045, isUltra() ? 10 : 6, isUltra() ? 40 : 24, Math.PI * 2 - gap);
+        t.rotateZ(gap / 2 - Math.PI / 2);
+        t.rotateX(Math.PI / 2);
+        return t;
+      });
+      for (let i = 0; i < 3; i++) g.add(mesh(ringGeo, core, 0, -H * 0.3 + i * H * 0.3, cz, false));
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
         if (Math.abs(Math.sin(a)) > 0.85 && Math.cos(a) > -0.2) continue; // leave the sides for the radiators
-        g.add(mesh(rbox(0.07, H * 0.92, 0.07, 0.02), M.frame, Math.sin(a) * 0.82, 0, -0.25 - Math.cos(a) * 0.82));
+        if (Math.cos(a) > 0.9) continue; // keep the inspection window clear
+        g.add(mesh(rbox(0.07, H * 0.92, 0.07, 0.02), M.frame, Math.sin(a) * 0.82, 0, cz - Math.cos(a) * 0.82));
       }
-      g.add(mesh(rbox(0.22, H * 0.6, 0.06, 0.03), core, 0, 0, -0.25 - 0.76, false));
-      g.add(mesh(rbox(0.36, H * 0.66, 0.05, 0.02), M.gunmetal, 0, 0, -0.25 - 0.74));
-      const lid = mesh(ycyl(0.6, 0.78, 0.22, 20), primary, 0, H * 0.45 + 0.1, -0.25);
-      g.add(lid);
+      // inside: floor, core column with end caps, and the containment rings
+      g.add(mesh(ycyl(0.62, 0.62, 0.05, 20), M.frame, 0, -dh / 2 + 0.03, cz));
+      g.add(mesh(ycyl(0.17, 0.17, dh * 0.82, 16), core, 0, 0, cz, false));
+      // clamp collars break the core column into cells
+      for (let i = 0; i < 4; i++) g.add(mesh(ycyl(0.2, 0.2, 0.035, 16), M.frame, 0, (i - 1.5) * dh * 0.27, cz));
       for (const s of [-1, 1]) {
-        g.add(mesh(ycyl(0.13, 0.15, 0.6, 12), M.gunmetal, s * 0.3, H * 0.45 + 0.45, -0.35));
-        g.add(mesh(torusZ(0.13, 0.03), core, s * 0.3, H * 0.45 + 0.76, -0.35, false).rotateX(Math.PI / 2));
+        g.add(mesh(ycyl(0.24, 0.26, 0.1, 16), M.gunmetal, 0, s * dh * 0.43, cz));
+        g.add(mesh(torusZ(0.2, 0.025), M.chrome, 0, s * dh * 0.37, cz).rotateX(Math.PI / 2));
+      }
+      for (let k = 0; k < 3; k++) {
+        const ring = mesh(containmentRing(0.42, 0.17, 8), coreLitMetal('#8f7c68', '#ff7b2a', 0.1, 0.32), 0, (k - 1) * dh * 0.27, cz, false);
+        g.add(ring);
+        this.addRotor(ring, 'y', k % 2 ? -1 : 1, 0.55, 2.4, 8);
+      }
+      // top: deck, coolant impeller under a guard grille in an open lid ring
+      const top = dh / 2;
+      g.add(mesh(ycyl(0.6, 0.6, 0.04, 20), M.frame, 0, top + 0.01, cz));
+      g.add(mesh(wallRing(0.44, 0.78, 0.22), primary, 0, top + 0.11, cz));
+      const imp = mesh(impeller(10, 0.1, 0.42, 0.12, 0.02), M.steel, 0, top + 0.05, cz, false);
+      g.add(imp);
+      this.addRotor(imp, 'y', 1, 4, 22, 10);
+      g.add(mesh(fingerGuard(0.44, 3, 8, 0.012), M.frame, 0, top + 0.21, cz).rotateX(Math.PI / 2));
+      for (const s of [-1, 1]) {
+        // vent stacks on the lid ring, front quarter
+        const vx = s * 0.46, vz = cz + 0.39;
+        g.add(mesh(ycyl(0.11, 0.13, 0.55, 12), M.gunmetal, vx, top + 0.45, vz));
+        g.add(mesh(torusZ(0.11, 0.028), core, vx, top + 0.73, vz, false).rotateX(Math.PI / 2));
         g.add(mesh(rbox(0.4, H * 0.8, 0.6), primary, s * 0.95, 0, -0.1));
         for (let i = 0; i < 6; i++) g.add(mesh(rbox(0.28, 0.04, 0.5, 0.01), M.gunmetal, s * 1.25, -H * 0.3 + i * H * 0.12, -0.1));
         g.add(mesh(xcyl(0.06, 0.5, 8), M.chrome, s * 0.62, H * 0.25, 0.05));
       }
-      g.add(mesh(ycyl(0.78, 0.78, 0.1, 20), M.hazard, 0, -H * 0.42, -0.25));
+      g.add(mesh(ycyl(0.78, 0.78, 0.1, 20), M.hazard, 0, -H * 0.42, cz));
       nozzles.push([-0.5, -0.4], [0.5, -0.4], [-0.95, -0.1], [0.95, -0.1]);
     } else {
-      // E-400 Drumfire: armoured pack with a spinning intake fan, heat-sink fins and side vents
+      // E-400 Drumfire: armoured pack with a ducted intake fan (swept, twisted blades on a spinner hub,
+      // a stator ring and a finger guard), heat-sink fins and side vents
       const W = TD.W * 0.7;
       g.add(mesh(rbox(W, H * 0.85, 0.75, 0.1), secondary, 0, 0, 0));
       g.add(mesh(plate(TD.W * 0.6, H * 0.6, 0.2, 0.1), primary, 0, 0.05, -0.42));
       const r = Math.min(TD.W * 0.22, H * 0.22);
-      const fy = 0.08;
-      g.add(mesh(zcyl(r * 1.05, r * 1.05, 0.06, 18), M.rubber, 0, fy, -0.53));
-      g.add(mesh(torusZ(r * 1.08, 0.05), M.chrome, 0, fy, -0.56));
-      g.add(mesh(torusZ(r * 0.92, 0.02), core, 0, fy, -0.55, false));
-      const fan = group(0, fy, -0.57, 'fan');
-      fan.userData.noMerge = true;
-      for (let i = 0; i < 7; i++) {
-        const b = mesh(rbox(r * 0.16, r * 0.9, 0.02, 0.01), M.chrome, 0, 0, 0);
-        b.geometry = b.geometry.clone().translate(0, r * 0.48, 0);
-        b.rotation.set(0, 0.35, (i / 7) * Math.PI * 2, 'ZYX');
-        b.userData.noMerge = true;
-        fan.add(b);
-      }
-      const hub = mesh(zcyl(r * 0.22, r * 0.3, 0.08, 12), M.chrome, 0, 0, -0.02);
-      hub.userData.noMerge = true;
-      fan.add(hub);
-      g.add(fan);
-      this.fans.push(fan);
+      const fy = 0.08, dd = 0.2;
+      // the nacelle is modelled facing +Z and turned to face backwards; its base sits on the back plate
+      const fa = group(0, fy, -0.52, 'intake');
+      fa.rotation.y = Math.PI;
+      fa.add(mesh(ductLip(r, r * 1.2, dd), M.gunmetal, 0, 0, dd));
+      fa.add(mesh(zcyl(r * 1.02, r * 1.02, 0.012, 24), M.rubber, 0, 0, 0.006, false));
+      fa.add(mesh(torusZ(r * 0.6, 0.014), core, 0, 0, 0.02, false));
+      fa.add(mesh(statorRing(13, r * 0.26, r * 1.0, 0.06, 0.45), M.frame, 0, 0, 0.05, false));
+      fa.add(mesh(zcyl(r * 0.27, r * 0.3, 0.07, 14), M.gunmetal, 0, 0, 0.045));
+      // mounting flange on the back plate, bolted round
+      fa.add(mesh(zcyl(r * 1.34, r * 1.38, 0.035, 24), primary, 0, 0, 0.017));
+      boltCircle(fa, V(0, 0, 0.04), r * 1.28, 10, 'z', 0.022);
+      const rot = group(0, 0, 0.13);
+      rot.add(mesh(bladedRotor({ blades: 11, rIn: r * 0.27, rOut: r * 0.95, chord: r * 0.46, taper: 0.62, thick: 0.022, pitchRoot: 1.0, pitchTip: 0.42, sweep: r * 0.2, camber: 0.12 }), M.steel, 0, 0, 0, false));
+      rot.add(mesh(hub(r * 0.28, 0.1), M.gunmetal, 0, 0, 0, false));
+      rot.add(mesh(spinner(r * 0.28, r * 0.42), M.chrome, 0, 0, 0.05, false));
+      fa.add(rot);
+      this.addRotor(rot, 'z', 1, 5, 38, 11);
+      fa.add(this.blurDisc(r * 0.3, r * 0.95, 0.15));
+      fa.add(mesh(fingerGuard(r * 1.0, 3, 6, 0.007), M.frame, 0, 0, dd + 0.02, false));
+      g.add(fa);
       for (let i = 0; i < 6; i++) g.add(mesh(rbox(0.04, 0.18, 0.62, 0.01), M.gunmetal, -W * 0.35 + i * W * 0.14, H * 0.43 + 0.08, 0));
       for (const s of [-1, 1]) {
         g.add(mesh(rbox(0.12, H * 0.7, 0.6, 0.04), primary, s * (W / 2 + 0.05), 0, -0.02));
@@ -2361,8 +2447,19 @@ export class MechModel {
     this.plumeMat.uniforms.uTime.value = this.time;
     this.plumeMat.uniforms.uBoost.value += (a.boost - this.plumeMat.uniforms.uBoost.value) * Math.min(1, dt * 12);
     this.nozzleGlow.emissiveIntensity = 0.5 + a.boost * 6;
-    for (const f of this.fans) f.rotation.z += dt * (6 + a.boost * 30);
-    if (this.coreGlow) this.coreGlow.emissiveIntensity = this.coreBase * (0.8 + 0.2 * Math.sin(this.time * 2.6)) + a.boost * 3;
+    // engine spool: thrust (and a little walking load) drives it, with spin-up and run-down inertia
+    const want = Math.max(a.boost, Math.min(1, Math.hypot(a.localVel.x, a.localVel.z) / 10) * 0.25);
+    this.spool += (want - this.spool) * Math.min(1, dt * (want > this.spool ? 1.8 : 0.6));
+    for (const r of this.rotors) {
+      // a step larger than ~0.4 blade pitches per frame reads as the blades turning backwards (wagon-wheel
+      // aliasing): cap it, and let the blur disc carry the extra speed
+      r.obj.rotation[r.axis] += r.dir * Math.min((r.idle + this.spool * r.boost) * dt, r.maxStep);
+    }
+    if (this.blurMat) {
+      this.blurMat.opacity = Math.max(0, this.spool - 0.25) * 0.55;
+      this.blurMat.visible = this.blurMat.opacity > 0.01;
+    }
+    if (this.coreGlow) this.coreGlow.emissiveIntensity = this.coreBase * (0.8 + 0.2 * Math.sin(this.time * 2.6)) + this.spool * 3;
   }
 
   private tmpV = new THREE.Vector3();
@@ -2401,6 +2498,7 @@ export class MechModel {
     this.nozzleGlow.dispose();
     this.plumeMat.dispose();
     this.coreGlow?.dispose();
+    this.blurMat?.dispose();
     for (const f of this.flames) (f.material as THREE.Material).dispose();
     this.root.removeFromParent();
   }

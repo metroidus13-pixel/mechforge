@@ -67,7 +67,7 @@ export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0
       // Medium and up: sculpted armour. Subdivide the plate, then bow it into a shallow shell (highest in the
       // middle, flatter towards the top edge) and keep the bevels crisp with creased normals.
       g.deleteAttribute('uv');
-      const tess = new TessellateModifier(Math.max(0.2, Math.min(w, h) / 5), 4).modify(g.toNonIndexed());
+      const tess = new TessellateModifier(Math.max(0.2, Math.min(w, h) / 5), 4).modify(g); // extrusions are already non-indexed
       g.dispose();
       const tp = tess.attributes.position as THREE.BufferAttribute;
       const bulge = Math.min(w, h) * 0.075;
