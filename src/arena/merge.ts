@@ -14,7 +14,8 @@ export function mergeStatic(group: THREE.Group): { before: number; after: number
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     before++;
-    if (m.userData.dynamic || Array.isArray(m.material) || m.children.length) return;
+    // instanced meshes are already one draw call; merging would keep only the base shape at the origin
+    if (m.userData.dynamic || (m as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || m.children.length) return;
     const mat = m.material as THREE.Material;
     if ((mat as THREE.ShaderMaterial).isShaderMaterial) return;
     const g = m.geometry.index ? m.geometry : mergeVertices(m.geometry);

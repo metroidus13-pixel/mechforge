@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture, mats } from '../engine/materials';
+import { isUltra } from '../engine/gfxTier';
 
 /**
  * Detail kit for High / Ultra arenas: small non-colliding props (ladders, railings, flanges,
@@ -43,7 +44,29 @@ export class Detailer {
     });
     this.disposables.push(stainTex);
     this.stain = new THREE.MeshBasicMaterial({ map: stainTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
-    this.puddle = std({ color: night ? '#0c1016' : '#3a3c3e', roughness: 0.3, metalness: 0.4, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, alphaMap: stainTex });
+    const dullPuddle = (): THREE.MeshStandardMaterial => std({ color: night ? '#0c1016' : '#3a3c3e', roughness: 0.3, metalness: 0.4, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, alphaMap: stainTex });
+    if (isUltra() && !night) {
+      // Medium and up, daylight: standing water. (At night the sky fill and lamp glare turned smooth pools into
+      // pale patches without real reflections to show, so night keeps the dark wet stain.) A crisp-edged pool shape, near-mirror smooth and non-metallic, so it
+      // picks up the sky and lights through the environment map with proper Fresnel (stronger at grazing angles)
+      const poolTex = canvasTexture(128, (g, sz) => {
+        g.clearRect(0, 0, sz, sz);
+        for (let i = 0; i < 9; i++) {
+          const r = sz * (0.1 + Math.random() * 0.16), x = sz / 2 + (Math.random() - 0.5) * sz * 0.36, y = sz / 2 + (Math.random() - 0.5) * sz * 0.36;
+          const grad = g.createRadialGradient(x, y, 0, x, y, r);
+          grad.addColorStop(0, 'rgba(255,255,255,1)');
+          grad.addColorStop(0.7, 'rgba(255,255,255,0.95)');
+          grad.addColorStop(1, 'rgba(255,255,255,0)');
+          g.fillStyle = grad;
+          g.fillRect(0, 0, sz, sz);
+        }
+      }, false);
+      this.disposables.push(poolTex);
+      // physical, so the Fresnel peak can be toned down a little (full strength reads as white paint)
+      const pool = new THREE.MeshPhysicalMaterial({ color: '#1c1a18', roughness: 0.12, metalness: 0, specularIntensity: 0.6, envMapIntensity: 1.1, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, alphaMap: poolTex });
+      this.disposables.push(pool);
+      this.puddle = pool;
+    } else this.puddle = dullPuddle();
     this.disposables.push(this.stain);
   }
 

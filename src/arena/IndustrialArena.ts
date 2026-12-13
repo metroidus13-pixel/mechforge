@@ -7,6 +7,7 @@ import { canvasTexture, glowMaterial, mats } from '../engine/materials';
 import { mergeStatic } from './merge';
 import { worldUV } from '../mech/geometry';
 import { isUltra, isDetailed } from '../engine/gfxTier';
+import { blob, grassClumps, grassMaterial, instanced, rockMatrix } from './scatter';
 import { Detailer, groundGrime } from './props';
 import { buildAtmosphere } from './atmosphere';
 
@@ -693,6 +694,30 @@ export function buildIndustrialArena(scene: THREE.Scene, physics: Physics, opts:
     for (let i = 0; i < (night ? 34 : 22); i++) { const p = freeSpot(1); if (p) D.decal(p[0], p[1], 2.5 + Math.random() * 6, D.puddle, 0.035); }
     // jersey barriers get scuffs: concrete rubble chunks at their ends
     for (const [x, z] of barriers) for (let k = 0; k < 3; k++) D.box(x + (Math.random() - 0.5) * 9, 0.18, z + (Math.random() - 0.5) * 3, 0.3 + Math.random() * 0.5, 0.3, 0.3 + Math.random() * 0.4, D.concrete, Math.random() * 3, true);
+
+    // Medium and up: grit and broken concrete collected against walls, and weeds pushing through the slab joints
+    if (isUltra()) {
+      const R = Math.random;
+      const chunk = new THREE.DodecahedronGeometry(1, 0);
+      disposables.push(chunk);
+      const rubble: THREE.Matrix4[] = [], grit: THREE.Matrix4[] = [], weeds: [number, number][] = [];
+      for (let i = 0; i < 90; i++) {
+        const p = nearObstacle(); if (!p) continue;
+        for (let k = 0; k < 5; k++) rubble.push(rockMatrix(p[0] + blob(R, 1.2), p[1] + blob(R, 1.2), 0.12 + R() * R() * 0.4, R));
+        for (let k = 0; k < 14; k++) grit.push(rockMatrix(p[0] + blob(R, 1.8), p[1] + blob(R, 1.8), 0.04 + R() * 0.08, R));
+        if (R() < 0.6) weeds.push([p[0] + blob(R, 0.8), p[1] + blob(R, 0.8)]);
+      }
+      // weeds along the slab joints out in the open yard (the floor grid is 8 m)
+      for (let i = 0; i < 60; i++) {
+        const p = freeSpot(1); if (!p) continue;
+        weeds.push(R() < 0.5 ? [Math.round(p[0] / 8) * 8, p[1]] : [p[0], Math.round(p[1] / 8) * 8]);
+      }
+      instanced(group, chunk, D.concrete, rubble, true);
+      instanced(group, chunk, M.darkMetal, grit, false);
+      const weed = grassMaterial(night ? '#1f2617' : '#3d4a22', night ? '#3a4428' : '#8a8a46');
+      disposables.push(weed);
+      grassClumps(group, weed, weeds, R, 5, 0.7);
+    }
   }
 
   // distant city blocks outside the walls (High / Ultra): window-grid facades, rooftop plant and beacon masts

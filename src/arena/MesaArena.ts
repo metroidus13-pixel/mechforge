@@ -7,6 +7,7 @@ import type { Arena } from './IndustrialArena';
 import { skyDome } from './IndustrialArena';
 import { isUltra, isDetailed } from '../engine/gfxTier';
 import { Detailer, groundGrime } from './props';
+import { blob, grassClumps, grassMaterial, instanced, patchMaterial, rockMatrix } from './scatter';
 import { buildAtmosphere } from './atmosphere';
 import { mergeStatic } from './merge';
 
@@ -371,6 +372,67 @@ export function buildMesaArena(scene: THREE.Scene, physics: Physics, opts: { sha
       D.box(x + 0.4, 1.9, z, 1.8, 0.9, 2.0, burnt, r, true);
       for (let k = 0; k < 5; k++) { const p = D.box(x + (dr() - 0.5) * 9, 0.1, z + (dr() - 0.5) * 9, 0.6 + dr() * 1.4, 0.08, 0.4 + dr(), burnt, dr() * 3, true); p.rotation.x = (dr() - 0.5) * 0.4; }
       D.decal(x, z, 9, D.stain);
+    }
+
+    // Medium and up: instanced ground scatter (talus at the pillar feet, gravel beds, dry grass,
+    // wind-blown sand drifts). Own random stream; nothing here collides.
+    if (isUltra()) {
+      const sr = rng(4242);
+      const stone = new THREE.DodecahedronGeometry(1, 0);
+      const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+      disposables.push(stone, plane);
+      const talusA: THREE.Matrix4[] = [], talusB: THREE.Matrix4[] = [], gravel: THREE.Matrix4[] = [];
+      for (const [px, pz, r] of pillars) {
+        // a fan of fallen blocks heaped against the pillar, biggest closest in
+        for (let k = 0; k < 16 + r * 2; k++) {
+          const a = sr() * Math.PI * 2, d = r * (0.85 + sr() * sr() * 0.7) + 0.5;
+          const x = px + Math.cos(a) * d, z = pz + Math.sin(a) * d;
+          const sz = (0.35 + sr() * 1.1) * (1.4 - (d - r) / (r * 0.7 + 1));
+          (sr() < 0.5 ? talusA : talusB).push(rockMatrix(x, z, Math.max(0.2, sz), sr));
+        }
+      }
+      // gravel beds: clumps of small stones out on the open floor
+      const beds: [number, number][] = [];
+      for (let i = 0; i < 60; i++) {
+        const x = (sr() - 0.5) * HALF * 1.85, z = (sr() - 0.5) * HALF * 1.85;
+        if (!clear(x, z, 2)) continue;
+        beds.push([x, z]);
+        const rad = 2 + sr() * 4;
+        for (let k = 0; k < 40; k++) {
+          const gx = x + blob(sr, rad), gz = z + blob(sr, rad);
+          if (!clear(gx, gz, 0.2)) continue;
+          gravel.push(rockMatrix(gx, gz, 0.1 + sr() * sr() * 0.35, sr));
+        }
+      }
+      instanced(group, stone, rockMat, talusA, true);
+      instanced(group, stone, rockDark, talusB, true);
+      instanced(group, stone, rockDark, gravel, false);
+      // dry grass in the lee of pillars and boulders, and in a few open hollows
+      const grass = grassMaterial('#6d5a34', '#c9a86a');
+      disposables.push(grass);
+      const tufts: [number, number][] = [];
+      for (const [px, pz, r] of pillars) for (let k = 0; k < 4; k++) {
+        const a = sr() * Math.PI * 2, d = r + 2 + sr() * 5;
+        if (clear(px + Math.cos(a) * d, pz + Math.sin(a) * d, 0.4)) tufts.push([px + Math.cos(a) * d, pz + Math.sin(a) * d]);
+      }
+      for (let i = 0; i < 70; i++) {
+        const x = (sr() - 0.5) * HALF * 1.85, z = (sr() - 0.5) * HALF * 1.85;
+        if (clear(x, z, 1)) tufts.push([x, z]);
+      }
+      grassClumps(group, grass, tufts, sr, 8, 0.9);
+      // large soft drifts of pale wind-blown sand and darker gravel wash across the quarry floor
+      const drift = patchMaterial('236,196,150', 0.35), wash = patchMaterial('92,52,32', 0.3);
+      disposables.push(drift, wash);
+      const dl: THREE.Matrix4[] = [], wl: THREE.Matrix4[] = [];
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < 46; i++) {
+        const x = (sr() - 0.5) * HALF * 1.9, z = (sr() - 0.5) * HALF * 1.9, w = 12 + sr() * 26;
+        q.setFromAxisAngle(up, sr() * Math.PI);
+        sc.set(w, 1, w * (0.35 + sr() * 0.5));
+        (i % 3 === 0 ? wl : dl).push(m4.compose(ps.set(x, 0.02 + i * 0.0003, z), q, sc).clone());
+      }
+      for (const m of [instanced(group, plane, drift, dl, false), instanced(group, plane, wash, wl, false)]) if (m) m.renderOrder = 1;
+      void beds;
     }
   }
 
