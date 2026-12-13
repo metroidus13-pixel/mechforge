@@ -73,7 +73,7 @@ export function onlineSpawn(arena: Arena, mode: ModeId, players: RosterEntry[], 
   const spots = [P, E[0].pos, E[3]?.pos ?? E[1].pos, E[1].pos];
   return face(spots[i % spots.length].clone());
 }
-export interface BattleOptions { sensitivity: number; bloom: boolean; quality: QualityName; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; online?: OnlineSetup; expedition?: ExpeditionHooks; swarm?: SwarmHooks }
+export interface BattleOptions { sensitivity: number; bloom: boolean; quality: QualityName; invertY: boolean; shake: boolean; babyMode?: boolean; keyFire?: boolean; online?: OnlineSetup; expedition?: ExpeditionHooks; swarm?: SwarmHooks; /** Loading stages for the deploy screen (0..1, label of the stage now starting). */ onProgress?: (frac: number, stage: string) => void }
 
 interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 interface HitIndicator { el: HTMLDivElement; from: THREE.Vector3; t: number }
@@ -145,7 +145,15 @@ export class Battle {
   ) {}
 
   async start(): Promise<void> {
+    // report a stage, then give the browser a frame to paint the deploy screen before the next heavy step
+    const stage = async (frac: number, label: string) => {
+      this.opts.onProgress?.(frac, label);
+      await new Promise<void>((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    };
+    await stage(0.04, 'Initialising physics core');
     await initPhysics();
+    if (this.disposed) return;
+    await stage(0.14, 'Powering render systems');
     if (this.disposed) return;
     const q = this.opts.quality;
     const T = applyTier(q);
@@ -190,7 +198,11 @@ export class Battle {
       if (target === this.player) { jamMsgT = now; this.pushMessage('Jammer: incoming missile lost lock', 'good'); }
       else if (shooter === this.player) { jamMsgT = now; this.pushMessage(`${target.callsign} ECM jammed your missile`, 'warn'); }
     };
+    await stage(0.24, 'Surveying terrain and structures');
+    if (this.disposed) return;
     this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality);
+    await stage(0.62, 'Assembling frames and hostiles');
+    if (this.disposed) return;
     if (T.shadowMap >= 4096) {
       // Ultra: a tighter sun shadow box around the player for crisp contact shadows
       const sc = this.arena.sun.shadow.camera;
@@ -264,6 +276,12 @@ export class Battle {
     });
 
     this.buildOverlay();
+    // compile every material's shaders now, behind the deploy screen, instead of stalling the first frames
+    await stage(0.8, 'Calibrating optics (compiling shaders)');
+    if (this.disposed) return;
+    try { await this.renderer.renderer.compileAsync(scene, this.renderer.camera); } catch { /* compiled on first draw instead */ }
+    if (this.disposed) return;
+    this.opts.onProgress?.(1, 'Drop link established');
     this.phase = 'intro';
     this.countdown = 3;
     this.pushMessage(`Mission: ${this.mission.name}`, 'info');
@@ -1589,15 +1607,16 @@ export class Battle {
     cancelAnimationFrame(this.raf);
     audio.stopLoops();
     if (!this.renderer) return;
-    this.input.dispose();
-    this.projectiles.clear();
+    // start() may still be loading (deploy screen closed mid-drop): only some systems exist yet
+    this.input?.dispose();
+    this.projectiles?.clear();
     this.unsubNet?.();
     for (const b of this.bosses) b.dispose();
     for (const m of this.mechs) m.dispose(this.physics);
-    this.effects.dispose();
-    this.arena.dispose();
+    this.effects?.dispose();
+    this.arena?.dispose();
     this.overlay?.remove();
     this.renderer.dispose();
-    this.physics.dispose();
+    this.physics?.dispose();
   }
 }
