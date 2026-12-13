@@ -161,7 +161,6 @@ export class Battle {
       bloom: this.opts.bloom && T.bloom,
       shadows: T.shadows,
       shadowMapSize: T.shadowMap,
-      softShadows: T.softShadows,
       pixelRatioCap: T.pixelRatioCap,
       ao: T.ao,
       msaa: T.msaa,
@@ -204,6 +203,8 @@ export class Battle {
     this.arena = buildArena(this.mission.arena, scene, this.physics, this.opts.quality);
     await stage(0.62, 'Assembling frames and hostiles');
     if (this.disposed) return;
+    // softer penumbrae up the presets (radius is in shadow-map texels)
+    this.arena.sun.shadow.radius = T.shadowSoft;
     if (T.shadowMap >= 4096) {
       // Ultra: a tighter sun shadow box around the player for crisp contact shadows
       const sc = this.arena.sun.shadow.camera;
