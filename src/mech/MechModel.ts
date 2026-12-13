@@ -4,7 +4,8 @@ import type { Loadout, PartDef, WeaponDef, WeaponSlot } from './types';
 import { WEAPON_SLOTS } from './types';
 import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, cachedGeo } from '../engine/materials';
-import { isUltra } from '../engine/gfxTier';
+import { contactShadowStrength, isUltra } from '../engine/gfxTier';
+import { ContactShadow } from './contactShadow';
 import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
@@ -403,6 +404,8 @@ export class MechModel {
       }
     });
     this.mergeRigid();
+    this.contact = new ContactShadow(Math.max(TD.W, LD.hipW + 0.6) * 0.62, Math.max(TD.W, LD.hipW + 0.6) * 0.5, 0.55, LD.footH, contactShadowStrength());
+    this.root.add(this.contact.mesh);
     this.update(0, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 60 });
     if (scale !== 1) {
       this.root.scale.setScalar(scale);
@@ -412,6 +415,8 @@ export class MechModel {
   }
 
   private mergedGeos: THREE.BufferGeometry[] = [];
+  private contact?: ContactShadow;
+  private footList: THREE.Object3D[] = [];
 
   /**
    * Performance: a frame is built from ~400 small meshes. Meshes that sit on the same bone, share a
@@ -2269,6 +2274,10 @@ export class MechModel {
       const fy = -(hipWorldY - this.footH) + lift;
       this.solveLeg(leg, fx * 0.5, fy, fz, lift);
     }
+    if (this.contact) {
+      if (this.footList.length !== this.legs.length) this.footList = this.legs.map((l) => l.foot);
+      this.contact.update(this.root, this.footList, this.airBlend);
+    }
 
     // melee body motion: the whole frame turns and leans into the swing
     let swingTwist = 0, swingLean = 0;
@@ -2388,6 +2397,7 @@ export class MechModel {
   dispose(): void {
     for (const k of ['L', 'R'] as const) this.arms[k].trail?.dispose();
     for (const g of this.mergedGeos) g.dispose();
+    this.contact?.dispose();
     this.nozzleGlow.dispose();
     this.plumeMat.dispose();
     this.coreGlow?.dispose();

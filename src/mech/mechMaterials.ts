@@ -273,12 +273,25 @@ export function mechMats(): MechMats {
   const brushed = brushedTexture();
   const m: MechMats = {
     frame: markShared(new THREE.MeshStandardMaterial({ color: '#2b2e31', metalness: 0.78, roughness: 0.58, roughnessMap: P.rough })),
-    gunmetal: markShared(new THREE.MeshStandardMaterial({ color: '#43474b', metalness: 0.9, roughness: 0.42, roughnessMap: brushed })),
-    steel: markShared(new THREE.MeshStandardMaterial({ color: '#8d9297', metalness: 1.0, roughness: 0.36, roughnessMap: brushed })),
-    chrome: markShared(new THREE.MeshStandardMaterial({ color: '#c4c8cc', metalness: 1.0, roughness: 0.16 })),
-    rubber: markShared(new THREE.MeshStandardMaterial({ color: '#161718', metalness: 0.05, roughness: 0.88 })),
+    // Medium and up: machined and brushed metals are physical materials with anisotropic highlights (light
+    // streaks along the machining direction), so bare steel reads clearly apart from painted armour
+    gunmetal: markShared(hi
+      ? new THREE.MeshPhysicalMaterial({ color: '#43474b', metalness: 0.92, roughness: 0.4, roughnessMap: brushed, anisotropy: 0.45, envMapIntensity: 1.2 })
+      : new THREE.MeshStandardMaterial({ color: '#43474b', metalness: 0.9, roughness: 0.42, roughnessMap: brushed })),
+    steel: markShared(hi
+      ? new THREE.MeshPhysicalMaterial({ color: '#9aa0a6', metalness: 1.0, roughness: 0.3, roughnessMap: brushed, anisotropy: 0.75, envMapIntensity: 1.3 })
+      : new THREE.MeshStandardMaterial({ color: '#8d9297', metalness: 1.0, roughness: 0.36, roughnessMap: brushed })),
+    chrome: markShared(hi
+      ? new THREE.MeshPhysicalMaterial({ color: '#d2d6da', metalness: 1.0, roughness: 0.1, anisotropy: 0.3, envMapIntensity: 1.5 })
+      : new THREE.MeshStandardMaterial({ color: '#c4c8cc', metalness: 1.0, roughness: 0.16 })),
+    // rubber and recesses: dull, faintly grained, hardly reflective
+    rubber: markShared(new THREE.MeshStandardMaterial({ color: '#17181a', metalness: 0.02, roughness: 0.9, envMapIntensity: 0.35,
+      ...(isDetailed() ? { normalMap: realTex('concrete', 'nor', 1024), normalScale: new THREE.Vector2(0.35, 0.35) } : {}) })),
     void: null as unknown as THREE.MeshStandardMaterial,
-    glass: markShared(new THREE.MeshStandardMaterial({ color: '#0b1014', metalness: 0.6, roughness: 0.06 })),
+    // sensor glass: a hard clear coat over a dark tinted lens
+    glass: markShared(hi
+      ? new THREE.MeshPhysicalMaterial({ color: '#0b1014', metalness: 0.2, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.4 })
+      : new THREE.MeshStandardMaterial({ color: '#0b1014', metalness: 0.6, roughness: 0.06 })),
     hazard: markShared(new THREE.MeshStandardMaterial({ map: wornHazard(), metalness: 0.25, roughness: 0.66 })),
     bolt: null as unknown as THREE.MeshStandardMaterial,
   };

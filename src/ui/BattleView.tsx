@@ -10,6 +10,7 @@ import { HUD } from './HUD';
 import { ExpeditionOverlay } from './ExpeditionOverlay';
 import { TouchControls } from './TouchControls';
 import { isTouchDevice } from '../engine/Input';
+import { DeployScreen, type DeployProgress } from './DeployScreen';
 
 const TOUCH = isTouchDevice();
 import { initialHud, Store, type HudState } from '../game/hudStore';
@@ -36,12 +37,20 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
   const [battle, setBattle] = useState<Battle | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runId, setRunId] = useState(0);
+  const [progress, setProgress] = useState<DeployProgress>({ frac: 0, stage: 'Linking drop telemetry', log: [] });
   const store = battle?.hud ?? emptyStore;
   const s = useSyncExternalStore(store.subscribe, store.get);
 
   useEffect(() => {
-    const b = new Battle(ref.current!, mission, loadout, { ...settings, online: duel, expedition, swarm }, onFinish);
     let alive = true;
+    const t0 = performance.now();
+    setProgress({ frac: 0, stage: 'Linking drop telemetry', log: [] });
+    const onProgress = (frac: number, stage: string) => {
+      if (!alive) return;
+      const t = (performance.now() - t0) / 1000;
+      setProgress((p) => ({ frac, stage, log: p.stage && p.frac < frac ? [...p.log, { stage: p.stage, t }].slice(-5) : p.log }));
+    };
+    const b = new Battle(ref.current!, mission, loadout, { ...settings, online: duel, expedition, swarm, onProgress }, onFinish);
     b.start()
       .then(() => {
         if (alive) setBattle(b);
@@ -82,12 +91,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
         </div>
       )}
       {battle && TOUCH && s.started && !s.paused && !s.expedition?.menu && !s.scene && (s.phase === 'intro' || s.phase === 'fighting') && <TouchControls battle={battle} s={s} />}
-      {!battle && !error && (
-        <div className="overlay-center loading">
-          <div className="spinner" />
-          <div>Deploying to {mission.name}…</div>
-        </div>
-      )}
+      {!battle && !error && <DeployScreen mission={mission} loadout={loadout} progress={progress} expedition={expedition?.state} />}
       {error && <div className="overlay-center"><h2>Failed to start</h2><p>{error}</p><button className="btn" onClick={onQuit}>Back</button></div>}
       {battle && s.phase === 'intro' && s.locked && (
         <div className="countdown"><span>{s.countdown}</span><small>SYSTEMS ONLINE</small></div>
@@ -95,6 +99,7 @@ export function BattleView({ mission, loadout, settings, onFinish, onQuit, onTut
       {showStart && (
         <div className="overlay-center click-start" onClick={() => { battle.requestLock(); if (!settings.tutorialSeen) onTutorialSeen(); }}>
           <div className={`cs-box ${!settings.tutorialSeen ? 'wide' : ''}`}>
+            <div className="cs-kicker"><b className="blink">●</b> {expedition ? 'DROP COMPLETE · EXPEDITION' : swarm ? 'DROP COMPLETE · SWARM RUSH' : duel ? 'LINK ESTABLISHED' : 'DROP COMPLETE · SYSTEMS READY'}</div>
             <h2>{mission.name}</h2>
             <p>{mission.briefing}</p>
             {!settings.tutorialSeen && TOUCH && (

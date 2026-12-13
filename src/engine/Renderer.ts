@@ -6,6 +6,30 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+
+/**
+ * Hides everything that must not cast ambient occlusion (glows, tracers, particles, sky: anything without
+ * depth write, and sprites) for the passes between a `hide` and the matching `restore` pass. Uses only public
+ * API, so the AO pass needs no patching of three.js internals.
+ */
+class AOVisibilityPass extends Pass {
+  constructor(private scene: THREE.Scene, private hidden: THREE.Object3D[], private hide: boolean) {
+    super();
+    this.needsSwap = false;
+  }
+  render(): void {
+    if (!this.hide) { for (const o of this.hidden) o.visible = true; this.hidden.length = 0; return; }
+    this.hidden.length = 0;
+    this.scene.traverseVisible((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if ((o as THREE.Sprite).isSprite || (mat && !Array.isArray(mat) && !mat.depthWrite)) this.hidden.push(o);
+    });
+    for (const o of this.hidden) o.visible = false;
+  }
+}
 
 /** Final colour grade in display space: gentle contrast S-curve, saturation, warm/cool split and vignette. */
 const GradeShader = {
@@ -89,6 +113,8 @@ export interface RenderOptions {
   lens?: boolean;
   /** Build the image-based light from the arena's own sky (Medium and up). */
   skyEnv?: boolean;
+  /** Post-process anti-aliasing when MSAA is off. */
+  postAA?: 'smaa' | 'fxaa' | 'none';
 }
 
 /** Owns the WebGL renderer, post-processing chain and resize handling. */
@@ -118,10 +144,12 @@ export class Renderer {
   private skyEnvRT: THREE.WebGLRenderTarget | null = null;
   private skyEnvKey: THREE.Object3D | null = null;
   private time = 0;
+  private smaaPass: SMAAPass | null = null;
+  private fxaaPass: ShaderPass | null = null;
 
   constructor(private container: HTMLElement, opts: Partial<RenderOptions> = {}) {
     this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, softShadows: false, grade: false, ...opts };
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.opts.pixelRatioCap));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -152,18 +180,12 @@ export class Renderer {
       const setSize = ao.setSize.bind(ao);
       ao.setSize = (w: number, h: number) => setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
       ao.blendIntensity = 0.85;
-      // only solid geometry casts AO: glows, tracers, particles and the sky (no depth write) must not darken the image
-      const self = ao as unknown as { _overrideVisibility(): void; _visibilityCache: THREE.Object3D[] };
-      const base = self._overrideVisibility.bind(ao);
-      self._overrideVisibility = () => {
-        base();
-        this.scene.traverse((o) => {
-          const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
-          if (o.visible && ((o as THREE.Sprite).isSprite || (mat && !Array.isArray(mat) && !mat.depthWrite))) { o.visible = false; self._visibilityCache.push(o); }
-        });
-      };
       this.aoPass = ao;
+      // only solid geometry casts AO: glows, tracers, particles and the sky are hidden around the AO pass
+      const hidden: THREE.Object3D[] = [];
+      this.composer.addPass(new AOVisibilityPass(this.scene, hidden, true));
       this.composer.addPass(ao);
+      this.composer.addPass(new AOVisibilityPass(this.scene, hidden, false));
     }
     // safety net: one bad pixel (NaN / Inf from an extreme highlight) would be smeared by bloom into
     // black blocks across the screen, so scrub them before bloom
@@ -173,6 +195,10 @@ export class Renderer {
     this.composer.addPass(this.bloomPass);
     if (this.opts.shafts) { this.shaftPass = new ShaderPass(ShaftShader); this.composer.addPass(this.shaftPass); }
     this.composer.addPass(new OutputPass());
+    // no MSAA (Performance, Low, Medium): edge anti-aliasing on the final, display-space image.
+    // SMAA (sharper, better on long edges) where it is affordable, FXAA (one cheap pass) on Performance.
+    if (this.opts.msaa <= 0 && this.opts.postAA === 'smaa') { this.smaaPass = new SMAAPass(); this.composer.addPass(this.smaaPass); }
+    else if (this.opts.msaa <= 0 && this.opts.postAA === 'fxaa') { this.fxaaPass = new ShaderPass(FXAAShader); this.composer.addPass(this.fxaaPass); }
     if (this.opts.grade) {
       this.gradePass = new ShaderPass(GradeShader);
       this.gradePass.uniforms.sharpen.value = this.opts.sharpen ?? 0;
@@ -205,6 +231,7 @@ export class Renderer {
     this.camera.updateProjectionMatrix();
     if (this.gradePass) this.gradePass.uniforms.px.value.set(1 / (w * this.renderer.getPixelRatio()), 1 / (h * this.renderer.getPixelRatio()));
     if (this.shaftPass) this.shaftPass.uniforms.aspect.value = w / h;
+    if (this.fxaaPass) this.fxaaPass.uniforms.resolution.value.set(1 / (w * this.renderer.getPixelRatio()), 1 / (h * this.renderer.getPixelRatio()));
   }
 
   private sunTmp = new THREE.Vector3();
@@ -294,6 +321,8 @@ export class Renderer {
     this.envRT.dispose();
     this.skyEnvRT?.dispose();
     this.aoPass?.dispose();
+    this.smaaPass?.dispose();
+    this.fxaaPass?.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
