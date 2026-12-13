@@ -14,6 +14,8 @@ function hiSeg(seg: number): number { return isUltra() && seg >= 8 ? Math.min(48
 
 export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
   const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
+  // slats, trims and lugs: a bevel this small cannot be seen, so a plain box (12 triangles, not ~300)
+  if (radius <= 0.02 || Math.min(w, h, d) <= 0.05) return cachedGeo(`box:${r3(w)}:${r3(h)}:${r3(d)}`, () => worldUV(new THREE.BoxGeometry(w, h, d)));
   // Ultra: smoother bevels and world-scaled panel UVs; otherwise the original lighter box
   if (isUltra()) return cachedGeo(`rboxU:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => worldUV(new RoundedBoxGeometry(w, h, d, 4, Math.max(rr, Math.min(0.045, w / 4, h / 4, d / 4)))));
   return cachedGeo(`rbox:${r3(w)}:${r3(h)}:${r3(d)}:${r3(rr)}`, () => new RoundedBoxGeometry(w, h, d, 2, rr));

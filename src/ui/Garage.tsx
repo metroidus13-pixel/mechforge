@@ -253,10 +253,10 @@ function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
         {/* preview + telemetry */}
         <section className="panel garage-center">
           <div className="panel-head"><span>FRAME PREVIEW</span><span className="dim">{TOUCH ? 'drag to rotate · pinch to zoom' : 'drag to rotate · scroll to zoom'}</span></div>
-          <MechPreview loadout={hoverFull ?? full} autoRotate={false} onPick={pickTag} onHoverSlot={setHoverSlot} selected={selTag} />
+          <MechPreview loadout={hoverFull ?? full} autoRotate={false} onPick={pickTag} onHoverSlot={setHoverSlot} selected={selTag} inspect />
           {hover && <div className="preview-tag">PREVIEWING CHANGE</div>}
           <div className={`pick-hint ${hoverSlot ? 'on' : ''}`}>
-            {hoverSlot ? <>Click to edit <b>{tagLabel(hoverSlot)}</b></> : <>{TOUCH ? 'Tip: tap any part of the mech to edit it' : 'Tip: click any part of the mech to edit it · hover an item to preview it before buying'}</>}
+            {hoverSlot ? <>Click to edit <b>{tagLabel(hoverSlot)}</b></> : <>{TOUCH ? 'Tip: tap any part of the mech to edit it' : 'Tip: click a part to edit it · double-click to inspect it up close · hover an item to preview it before buying'}</>}
           </div>
           <Telemetry stats={stats} cmp={cmp} />
         </section>
