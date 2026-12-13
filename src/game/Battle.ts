@@ -13,7 +13,7 @@ import { ARCHETYPES, type ArchetypeId, type BossAbility } from '../data/archetyp
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { fireGroup } from '../mech/stats';
-import { Mech, emptyCommand } from './Mech';
+import { Mech, emptyCommand, wreckWarmMesh } from './Mech';
 import type { PartyNet, Envelope, RosterEntry, NetEnemy } from '../net/PartyNet';
 import { MODES, onlineFrame, type ModeId } from '../net/modes';
 import { CameraRig } from './CameraRig';
@@ -281,7 +281,15 @@ export class Battle {
     // compile every material's shaders now, behind the deploy screen, instead of stalling the first frames
     await stage(0.8, 'Calibrating optics (compiling shaders)');
     if (this.disposed) return;
-    try { await this.renderer.renderer.compileAsync(scene, this.renderer.camera); } catch { /* compiled on first draw instead */ }
+    // every projectile look and the wreck material join in, and the start region's sky lighting is built now:
+    // anything first drawn mid-fight would otherwise compile right then and freeze the game for a moment
+    this.projectiles.warmup();
+    const wreck = wreckWarmMesh();
+    scene.add(wreck);
+    this.renderer.updateSkyEnvironment((scene.fog as THREE.Fog | null)?.color ?? '#3a3530');
+    await this.renderer.prewarm();
+    wreck.removeFromParent();
+    wreck.geometry.dispose();
     if (this.disposed) return;
     this.opts.onProgress?.(1, 'Drop link established');
     this.phase = 'intro';
@@ -418,6 +426,7 @@ export class Battle {
       player: () => self.player,
       spawn: (arch, pos, heading, o) => self.spawnEnemy(arch, 0, false, { pos, heading }, o),
       remove: (m) => self.removeMech(m),
+      pilots: () => [self.player.position, ...[...self.remotes.values()].filter((r) => r.mech.alive).map((r) => r.mech.position)],
       respawnPlayer: (pos, heading) => self.respawnPlayer(pos, heading),
       setBossEngaged: (m, on) => { const b = self.bosses.find((x) => x.mech === m); if (b) b.engaged = on; m.bossShield = !on; },
       message: (t, k) => self.pushMessage(t, k),
@@ -906,6 +915,9 @@ export class Battle {
     } else if (!this.started) {
       this.rig.update(dt, this.player, this.physics, 0);
       this.publishHud(false);
+    } else if (this.menuOpen) {
+      // resting at a beacon: keep building the frames that come back, while the world holds still
+      this.exp?.pump();
     }
     this.renderer.updateSun(this.arena?.sun);
     if ((this.skyEnvT -= 1) <= 0) { this.skyEnvT = 30; this.renderer.updateSkyEnvironment((this.scene3?.fog as THREE.Fog | null)?.color ?? '#3a3530'); }

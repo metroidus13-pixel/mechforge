@@ -378,20 +378,41 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
     ring.position.y = 5.2;
     ring.userData.dynamic = true;
     g.add(ring);
-    const light = new THREE.PointLight('#ff9a40', 0, 26, 1.6);
-    light.position.y = 5;
-    g.add(light);
     r.g.add(g);
     let spin = 0;
-    return {
+    const b = {
       def,
+      lit: false,
       setLit(lit: boolean) {
+        b.lit = lit;
         ring.material = lit ? beaconOn : beaconOff;
-        light.intensity = lit ? 30 : 0;
       },
       tick(dt: number) { spin += dt; ring.rotation.y = spin * 0.8; ring.rotation.x = Math.PI / 2 + Math.sin(spin) * 0.2; },
     };
+    return b;
   });
+  // Beacon glow comes from a fixed pool of point lights parked on the nearest lit beacons.
+  // A light per beacon inside its region group made the scene's light count change whenever a
+  // region was hidden or shown, and three.js then recompiled every lit shader (a 2-3 s freeze).
+  const beaconLights = [0, 1].map(() => {
+    const l = new THREE.PointLight('#ff9a40', 0, 26, 1.6);
+    group.add(l);
+    return l;
+  });
+  const nearLit: { d: number; b: (typeof beacons)[number] }[] = [];
+  const placeBeaconLights = (focus: THREE.Vector3) => {
+    nearLit.length = 0;
+    for (const b of beacons) {
+      if (!b.lit) continue;
+      const d = Math.hypot(b.def.x - focus.x, b.def.z - focus.z);
+      if (d < 120) nearLit.push({ d, b });
+    }
+    nearLit.sort((a, c) => a.d - c.d);
+    beaconLights.forEach((l, i) => {
+      const n = nearLit[i];
+      if (n) { l.position.set(n.b.def.x, 5, n.b.def.z); l.intensity = 30; } else l.intensity = 0;
+    });
+  };
 
   const gateMat = new THREE.MeshStandardMaterial({ color: '#2f2b29', roughness: 0.6, metalness: 0.6 });
   disposables.push(gateMat);
@@ -511,6 +532,7 @@ export function buildExpeditionArena(scene: THREE.Scene, physics: Physics, opts:
         r.g.visible = d < 560;
       }
       for (const b of beacons) b.tick(dt);
+      placeBeaconLights(focus);
       for (const r of R) (r as unknown as { dressing: { update(dt: number, t: number): void } }).dressing.update(dt, t);
       for (const m of fireMats.values()) m.opacity = 0.35 + Math.sin(t * 6) * 0.08;
     },
