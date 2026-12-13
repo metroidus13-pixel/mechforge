@@ -4,7 +4,7 @@ import type { Loadout, PartDef, WeaponDef, WeaponSlot } from './types';
 import { WEAPON_SLOTS } from './types';
 import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, cachedGeo } from '../engine/materials';
-import { isUltra } from '../engine/gfxTier';
+import { isExtra, isUltra } from '../engine/gfxTier';
 import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
@@ -395,6 +395,7 @@ export class MechModel {
         m.receiveShadow = true;
       }
     });
+    if (isExtra()) this.addFasteners();
     this.mergeRigid();
     this.update(0, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 60 });
     if (scale !== 1) {
@@ -411,6 +412,70 @@ export class MechModel {
    * material and a part tag never move relative to each other, so each such set becomes one mesh.
    * This cuts a mech's draw calls (and shadow draw calls) several times over without changing its look.
    */
+  /**
+   * Ultra only: every painted armour plate gets its fixings. Bolts follow the plate's top and bottom edges,
+   * inset from the chamfer and sitting on the bowed face, and tall plates get a row down each side.
+   * They join their bone's gunmetal mesh in mergeRigid, so this adds triangles but no draw calls.
+   */
+  private addFasteners(): void {
+    const K = mechMats();
+    const plates: THREE.Mesh[] = [];
+    const onHead = new Set<THREE.Object3D>();
+    this.head.traverse((o) => onHead.add(o));
+    this.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible || !m.parent || m.userData.noMerge || onHead.has(m)) return;
+      const P = m.geometry.userData.plate;
+      if (!P || Math.min(P.w, P.h) < 0.3 || P.d > Math.min(P.w, P.h) * 0.8) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (Array.isArray(m.material) || mat.emissiveIntensity > 0.5 && mat.emissive?.getHex()) return;
+      plates.push(m);
+    });
+    const geo = cachedGeo('fastener', () => {
+      const g = new THREE.CylinderGeometry(0.026, 0.03, 0.022, 6);
+      g.rotateX(Math.PI / 2);
+      return g;
+    });
+    const tmp = new THREE.Matrix4();
+    for (const m of plates) {
+      const { w, h, d, chamfer, taper, bulge } = m.geometry.userData.plate as { w: number; h: number; d: number; chamfer: number; taper: number; bulge: number };
+      const hw = w / 2, hh = h / 2;
+      const inset = Math.max(chamfer * 0.75, 0.065);
+      const face = (x: number, y: number) => {
+        const nx = THREE.MathUtils.clamp(x / hw, -1, 1), ny = THREE.MathUtils.clamp(y / hh, -1, 1);
+        return d / 2 + bulge * (1 - nx * nx) * (1 - 0.55 * ny * ny) + 0.004;
+      };
+      const pts: [number, number][] = [];
+      const row = (y: number, half: number) => {
+        const span = half - inset - chamfer * 0.5;
+        if (span < 0.05) return;
+        const n = THREE.MathUtils.clamp(Math.round((span * 2) / 0.3) + 1, 2, 5);
+        for (let i = 0; i < n; i++) pts.push([-span + (2 * span * i) / (n - 1), y]);
+      };
+      row(-hh + inset, hw);
+      row(hh - inset, hw * (1 - taper));
+      if (h > 1.0) {
+        const n = Math.min(4, Math.round(h / 0.45));
+        for (let i = 1; i < n; i++) {
+          const y = -hh + inset + ((h - inset * 2) * i) / n;
+          const t = (y + hh) / h;
+          const half = hw + (hw * (1 - taper) - hw) * t;
+          for (const s of [-1, 1]) pts.push([s * (half - inset - 0.01), y]);
+        }
+      }
+      m.updateMatrix();
+      for (const [x, y] of pts) {
+        const b = new THREE.Mesh(geo, K.bolt);
+        tmp.makeTranslation(x, y, face(x, y));
+        b.applyMatrix4(tmp.premultiply(m.matrix));
+        b.castShadow = false;
+        b.receiveShadow = true;
+        if (m.userData.slot) b.userData.slot = m.userData.slot;
+        m.parent!.add(b);
+      }
+    }
+  }
+
   private mergeRigid(): void {
     const groups: THREE.Object3D[] = [];
     this.root.traverse((o) => { if (!(o as THREE.Mesh).isMesh && !o.userData.noMerge) groups.push(o); });
@@ -655,11 +720,21 @@ export class MechModel {
       return;
     }
     if (style === 'tri') {
-      // triangular-section thigh with a forward knife-edge
-      thigh.add(mesh(triY(t * 0.5, t * 0.62, L1 * 0.9), secondary, 0, -L1 * 0.48, 0));
-      thigh.add(mesh(pyramid(t * 1.1, t * 0.45, t * 1.0), primary, 0, -L1 * 0.06, 0));
-      for (const f of [0.35, 0.68]) thigh.add(mesh(triY(t * 0.7, t * 0.7, L1 * 0.1), primary, 0, -L1 * f, 0));
-      thigh.add(mesh(rbox(0.05, L1 * 0.4, 0.05), glow, 0, -L1 * 0.5, t * 0.33, false));
+      // Vertex thigh: a dark frame spar under two armour plates that meet in a forward knife edge (a V in
+      // section), a rear plate and a machined hip block. Wide at the hip, narrowing to the knee.
+      const K = mechMats();
+      thigh.add(mesh(rbox(t * 0.5, L1 * 0.86, t * 0.5, 0.05), K.frame, 0, -L1 * 0.48, 0));
+      thigh.add(mesh(rbox(t * 0.92, L1 * 0.12, t * 0.82, 0.05), K.gunmetal, 0, -L1 * 0.08, 0));
+      for (const s of [-1, 1] as const) {
+        const p = mesh(plate(t * 0.62, L1 * 0.72, 0.12, 0.08, 0.3), primary, s * t * 0.2, -L1 * 0.47, t * 0.26);
+        p.rotation.set(0, s * 0.55, Math.PI);
+        thigh.add(p);
+      }
+      const rear = mesh(plate(t * 0.72, L1 * 0.5, 0.1, 0.08, 0.25), secondary, 0, -L1 * 0.42, -t * 0.3);
+      rear.rotation.set(0, Math.PI, Math.PI);
+      thigh.add(rear);
+      thigh.add(mesh(rbox(t * 0.62, L1 * 0.07, t * 0.6, 0.03), K.gunmetal, 0, -L1 * 0.88, 0));
+      thigh.add(mesh(rbox(0.05, 0.16, 0.05), glow, side * t * 0.36, -L1 * 0.2, t * 0.1, false));
       return;
     }
     if (style === 'stalker') {
@@ -710,15 +785,22 @@ export class MechModel {
       return;
     }
     if (style === 'tri') {
-      // pyramid knee cap pointing forward, inverted-triangle shin flaring to a faceted ankle guard
-      const cap = mesh(pyramid(t * 0.9, t * 0.6, t * 0.9), primary, 0, 0, t * 0.3);
-      cap.rotation.x = Math.PI / 2;
+      // Vertex shin: a raked knee plate, a frame spar with a V greave that narrows to the ankle, a calf plate
+      // and a machined ankle collar
+      const K = mechMats();
+      const cap = mesh(plate(t * 0.85, t * 0.8, 0.16, 0.12, 0.35), primary, 0, 0.02, t * 0.44);
+      cap.rotation.x = -0.25;
       knee.add(cap);
-      knee.add(mesh(triY(t * 0.42, t * 0.62, L2 * 0.82), secondary, 0, -L2 * 0.45, 0));
-      const greave = mesh(triPlate(t * 1.0, L2 * 0.55, 0.14), primary, 0, -L2 * 0.38, t * 0.36);
-      greave.rotation.x = -0.08;
-      knee.add(greave);
-      knee.add(mesh(triY(t * 0.6, t * 0.5, L2 * 0.12), M.frame, 0, -L2 * 0.88, 0));
+      knee.add(mesh(rbox(t * 0.46, L2 * 0.84, t * 0.46, 0.05), K.frame, 0, -L2 * 0.45, 0));
+      for (const s of [-1, 1] as const) {
+        const g = mesh(plate(t * 0.6, L2 * 0.62, 0.12, 0.08, 0.45), primary, s * t * 0.18, -L2 * 0.4, t * 0.26);
+        g.rotation.set(0, s * 0.55, Math.PI);
+        knee.add(g);
+      }
+      const calf = mesh(plate(t * 0.66, L2 * 0.5, 0.14, 0.08, 0.3), secondary, 0, -L2 * 0.32, -t * 0.3);
+      calf.rotation.y = Math.PI;
+      knee.add(calf);
+      knee.add(mesh(rbox(t * 0.7, L2 * 0.1, t * 0.66, 0.04), K.gunmetal, 0, -L2 * 0.88, 0));
       return;
     }
     if (style === 'stalker') {
@@ -812,11 +894,21 @@ export class MechModel {
       for (const z of [-0.45, 0.65]) foot.add(mesh(ycyl(0.06, 0.06, h * 0.7, 8), M.chrome, 0, y + 0.2, z));
       foot.add(mesh(rbox(t * 1.2, 0.08, 2.35, 0.03), M.rubber, 0, y - 0.3, 0.15));
     } else if (style === 'facet') {
-      // cut-gem sole: a flat diamond plate with a raised pyramid instep
-      const sole = mesh(diamond(t * 1.7, h * 0.55, 2.0), secondary, 0, y - 0.1, 0.2);
-      foot.add(sole);
-      foot.add(mesh(pyramid(t * 1.0, h * 0.7, 1.0), primary, 0, y + 0.12, 0.15));
-      foot.add(mesh(rbox(t * 1.3, 0.08, 1.5, 0.03), M.rubber, 0, y - 0.3, 0.2));
+      // Vertex foot: a frame sole with a pointed prow of two armour plates, a raked instep plate and a heel guard
+      const K = mechMats();
+      foot.add(mesh(rbox(t * 1.5, 0.1, 1.9, 0.03), K.rubber, 0, y - 0.3, 0.2));
+      foot.add(mesh(rbox(t * 1.3, h * 0.4, 1.6, 0.06), K.frame, 0, y - 0.14, 0.15));
+      for (const s of [-1, 1] as const) {
+        const toe = mesh(plate(t * 0.8, 0.95, 0.14, 0.1, 0.45), primary, s * t * 0.3, y + 0.02, 0.62);
+        toe.rotation.set(-Math.PI / 2 + 0.22, s * -0.32, Math.PI, 'YXZ');
+        foot.add(toe);
+      }
+      const instep = mesh(plate(t * 0.9, 0.7, 0.16, 0.1, 0.3), primary, 0, y + 0.22, 0.18);
+      instep.rotation.x = -1.0;
+      foot.add(instep);
+      const heel = mesh(plate(t * 1.0, 0.5, 0.14, 0.08, 0.3), secondary, 0, y - 0.02, -0.6);
+      heel.rotation.x = Math.PI / 2 - 0.2;
+      foot.add(heel);
     } else if (style === 'wide') {
       // anchor foot: broad split toes, a heavy heel outrigger and side stabiliser plates
       const K = mechMats();
@@ -1201,25 +1293,45 @@ export class MechModel {
       g.add(chest);
       g.add(mesh(rbox(W * 0.4, 0.05, 0.05), glow, 0, cy + H * 0.15, D * 0.46, false));
     } else if (style === 'prism') {
-      // faceted diamond core inside an inverted pyramid shell: all flat triangular faces
-      g.add(mesh(diamond(W * 0.86, H * 1.15, D * 0.92), secondary, 0, cy - H * 0.05, 0));
-      g.add(mesh(pyramid(W * 0.98, -H * 0.62, D * 0.95), primary, 0, cy + H * 0.2, 0));
-      g.add(mesh(rbox(W * 0.98, 0.12, D * 0.95, 0.03), M.frame, 0, cy + H * 0.51, 0));
-      for (const s of [-1, 1]) {
-        // tetra fins rising from the shoulders, angled out
-        const fin = mesh(triY(0.32, 0.02, H * 0.55), primary, s * W * 0.38, cy + H * 0.7, -D * 0.22);
-        fin.rotation.z = s * -0.35;
+      // Vertex Dynamics delta hull: a dark frame core wrapped in thick faceted plates. The chest is a prow of two
+      // swept plates either side of a narrow keel, over an inverted-trapezoid belly, with raked flank plates.
+      const K = mechMats();
+      g.add(mesh(rbox(W * 0.72, H * 0.86, D * 0.78, 0.1), K.frame, 0, cy, -D * 0.04));
+      for (const s of [-1, 1] as const) {
+        const pec = mesh(plate(W * 0.5, H * 0.48, 0.26, 0.16, 0.3), primary, s * W * 0.22, cy + H * 0.2, D * 0.38);
+        pec.rotation.set(-0.22, s * 0.5, s * 0.06);
+        g.add(pec);
+        const flank = mesh(plate(D * 0.66, H * 0.56, 0.2, 0.14, 0.28), secondary, s * W * 0.41, cy + H * 0.04, -D * 0.04);
+        flank.rotation.set(0, s * (Math.PI / 2 - 0.22), s * 0.1, 'ZYX');
+        g.add(flank);
+        // swept fins over the shoulder line, raked out
+        const fin = mesh(plate(0.62, H * 0.36, 0.1, 0.1, 0.6), primary, s * W * 0.34, cy + H * 0.6, -D * 0.22);
+        fin.rotation.set(0, Math.PI / 2, s * -0.32, 'ZYX');
         g.add(fin);
         g.add(mesh(xcyl(0.38, W * 0.16, 12), M.darkMetal, s * W * 0.46, 0.5 + H * 0.72, 0.05));
+        g.add(mesh(xcyl(0.3, W * 0.18, 12), K.gunmetal, s * W * 0.46, 0.5 + H * 0.72, 0.05));
+        // structural ribs visible between the prow and the flanks
+        g.add(mesh(rbox(0.1, H * 0.5, 0.12, 0.03), K.gunmetal, s * W * 0.34, cy + H * 0.08, D * 0.3));
       }
-      // triangular glow core under the chest
-      const core = mesh(triPlate(0.42, 0.36, 0.06), ventMat, 0, cy - H * 0.2, D * 0.43, false);
-      core.rotation.x = 0.5;
+      // shoulder yoke: one wide plate across the top
+      const yoke = mesh(plate(W * 0.84, D * 0.66, 0.16, 0.2, 0.3), secondary, 0, 0.5 + H * 0.93, -D * 0.04);
+      yoke.rotation.x = -Math.PI / 2;
+      g.add(yoke);
+      // belly: inverted trapezoid, tucked in at the bottom
+      const belly = mesh(plate(W * 0.48, H * 0.28, 0.2, 0.1, -0.32), secondary, 0, cy - H * 0.32, D * 0.36);
+      belly.rotation.x = 0.22;
+      g.add(belly);
+      // reactor window under the keel: a recessed delta of light in a frame
+      g.add(mesh(rbox(0.6, 0.34, 0.12, 0.03), K.void, 0, cy - H * 0.1, D * 0.45, false));
+      const core = mesh(triPlate(0.46, 0.3, 0.05), ventMat, 0, cy - H * 0.1, D * 0.5, false);
       g.add(tagPower(core));
-      // inverted triangle chest plate carrying the armour
-      chest = mesh(triPlate(W * 0.62, H * 0.52, 0.34), primary, 0, cy + H * 0.12, D * 0.5 - 0.12);
-      chest.rotation.x = -0.22;
+      // the keel carries the armour package
+      chest = mesh(plate(W * 0.26, H * 0.56, 0.34, 0.1, 0.5), primary, 0, cy + H * 0.16, D * 0.52);
+      chest.rotation.set(-0.2, 0, Math.PI);
       g.add(chest);
+      g.add(mesh(rbox(0.06, H * 0.36, 0.06), glow, 0, cy + H * 0.2, D * 0.69, false));
+      // rear power module
+      g.add(mesh(rbox(W * 0.4, H * 0.34, 0.4, 0.08), secondary, 0, cy + H * 0.28, -D * 0.46));
       g.add(mesh(ycyl(W * 0.18, W * 0.22, 0.3, 6), M.darkMetal, 0, cy + H * 0.72, D * 0.02));
     } else {
       // wedge: arrowhead hull seen from above, extruded vertically
@@ -1295,6 +1407,12 @@ export class MechModel {
       boltRow(g, V(-W * 0.3, cy + H * 0.3, D * 0.55), V(W * 0.3, cy + H * 0.3, D * 0.55), 6, 0.03);
     } else if (st === 'wedge') {
       for (const s of [-1, 1] as const) vent(g, s * (W * 0.42 + 0.04), cy - H * 0.05, -D * 0.2, D * 0.32, H * 0.3, 5, s * Math.PI / 2);
+    } else if (st === 'prism') {
+      for (const s of [-1, 1] as const) {
+        vent(g, s * (W * 0.36 + 0.05), cy - H * 0.36, D * 0.05, D * 0.3, H * 0.14, 3, s * Math.PI / 2);
+        vent(g, s * W * 0.12, cy + H * 0.28, -D * 0.46 - 0.21, W * 0.12, H * 0.2, 4, Math.PI);
+      }
+      boltRow(g, V(-W * 0.3, 0.5 + H * 0.93 + 0.09, D * 0.22), V(W * 0.3, 0.5 + H * 0.93 + 0.09, D * 0.22), 7, 0.03, 'y');
     }
     hatch(g, 0, cy - H * 0.05, -D * 0.47, W * 0.26, H * 0.2, M.frame, Math.PI);
     g.add(mesh(ycyl(0.02, 0.035, 1.6, 6), M.frame, -W * 0.25, cy + H * 0.5 + 0.8, -D * 0.3));
@@ -1368,7 +1486,7 @@ export class MechModel {
     for (let i = 0; i < 3; i++) h.add(mesh(ycyl(0.27, 0.27, 0.05, 16), K.gunmetal, 0, -0.42 + i * 0.12, 0, false));
     for (const s of [-1, 1]) h.add(mesh(ycyl(0.035, 0.035, 0.5, 6), K.rubber, s * 0.2, -0.3, -0.12));
     const newHead = style === 'visor' || style === 'mono' || style === 'crest' || style === 'dome';
-    if (isUltra() && !newHead) {
+    if (isUltra() && !newHead && style !== 'facet' && style !== 'slit' && style !== 'array') {
       for (const s of [-1, 1]) {
         h.add(mesh(zcyl(0.06, 0.07, 0.14, 10), M.gunmetal, s * 0.36, -0.08, 0.42));
         h.add(mesh(zcyl(0.04, 0.04, 0.02, 10), glow, s * 0.36, -0.08, 0.5, false));
@@ -1408,25 +1526,35 @@ export class MechModel {
         break;
       }
       case 'slit': {
-        // swept hunter helm: long wedge with a narrow angled sensor slit and back-swept horns
-        const helm = mesh(plate(0.8, 0.55, 1.2, 0.2, 0.35), primary, 0, 0.08, 0.05);
-        helm.rotation.x = 0.12;
-        h.add(helm);
-        const brow = mesh(plate(0.86, 0.2, 0.5, 0.08, 0.2), secondary, 0, 0.27, 0.42);
-        brow.rotation.x = 0.35;
-        h.add(brow);
-        for (const s of [-1, 1]) {
-          const rec = mesh(rbox(0.36, 0.1, 0.06, 0.02), mechMats().void, s * 0.17, 0.12, 0.64, false);
-          rec.rotation.z = s * 0.25;
+        // swept hunter helm: a long, low armoured wedge over a dark core. The top plate tapers to a point at the
+        // front, the sensor band is a narrow chevron slit recessed under it, and two sensor vanes sweep back.
+        const K = mechMats();
+        h.add(mesh(rbox(0.6, 0.4, 0.9, 0.08), secondary, 0, 0.06, -0.04));
+        h.add(mesh(ycyl(0.28, 0.32, 0.14, 6), K.frame, 0, -0.18, -0.02));
+        const top = mesh(plate(0.78, 1.22, 0.12, 0.16, 0.55), primary, 0, 0.32, 0.06);
+        top.rotation.x = -Math.PI / 2 + 0.12;
+        h.add(top);
+        for (const s of [-1, 1] as const) {
+          const side = mesh(plate(1.0, 0.36, 0.1, 0.12, 0.45), primary, s * 0.35, 0.06, 0.04);
+          side.rotation.set(0, s * (Math.PI / 2 - 0.2), s * 0.12, 'ZYX');
+          h.add(side);
+          const rec = mesh(rbox(0.3, 0.09, 0.08, 0.02), K.void, s * 0.14, 0.14, 0.5, false);
+          rec.rotation.set(0, s * -0.35, s * 0.22);
           h.add(rec);
-          const slit = mesh(rbox(0.3, 0.035, 0.05), glow, s * 0.17, 0.12, 0.665, false);
-          slit.rotation.z = s * 0.25;
+          const slit = mesh(rbox(0.26, 0.03, 0.05), glow, s * 0.14, 0.14, 0.53, false);
+          slit.rotation.set(0, s * -0.35, s * 0.22);
           h.add(slit);
-          const horn = mesh(plate(0.08, 0.22, 0.9, 0.03, 0.6), secondary, s * 0.36, 0.32, -0.35);
-          horn.rotation.set(0.45, 0, s * -0.4);
-          h.add(horn);
+          // sensor vanes on hinged roots
+          h.add(mesh(rbox(0.12, 0.14, 0.2, 0.03), K.gunmetal, s * 0.26, 0.36, -0.34));
+          const vane = mesh(plate(0.07, 0.2, 0.8, 0.03, 0.55), secondary, s * 0.3, 0.46, -0.6);
+          vane.rotation.set(0.32, 0, s * -0.32);
+          h.add(vane);
+          vent(h, s * 0.4, 0.0, -0.26, 0.2, 0.12, 2, s * Math.PI / 2);
         }
-        h.add(mesh(rbox(0.5, 0.22, 0.4), M.darkMetal, 0, -0.18, -0.1));
+        const chin = mesh(plate(0.46, 0.2, 0.14, 0.06, 0.4), primary, 0, -0.04, 0.42);
+        chin.rotation.set(-0.55, 0, Math.PI);
+        h.add(chin);
+        h.add(mesh(rbox(0.36, 0.22, 0.2, 0.04), K.gunmetal, 0, 0.04, -0.52));
         break;
       }
       case 'array': {
@@ -1487,20 +1615,42 @@ export class MechModel {
         break;
       }
       case 'facet': {
-        // cut-gem helm: a stretched diamond with a V-shaped visor and a pyramid crest
-        h.add(mesh(diamond(0.95, 0.85, 1.25), primary, 0, 0.12, 0.02));
-        h.add(mesh(pyramid(0.55, -0.32, 0.6), secondary, 0, -0.18, 0.05));
-        for (const s of [-1, 1]) {
-          const v = mesh(rbox(0.3, 0.05, 0.05), glow, s * 0.13, 0.15, 0.5, false);
-          v.rotation.z = s * 0.5;
-          h.add(v);
-          const cheek = mesh(triY(0.12, 0.02, 0.4), secondary, s * 0.42, 0.05, 0.1);
-          cheek.rotation.z = s * 0.9;
-          h.add(cheek);
+        // Vertex Dynamics sensor helm: a low wedge. A ridged two-plate roof sweeps back from a sharp brow, the
+        // sides are flat raked plates tight to the core, and one wide sensor slot runs across the front with
+        // an offset optics cluster (main lens plus a rangefinder pair) instead of anything like eyes.
+        const optic = glowMaterial((glow as THREE.MeshStandardMaterial).emissive.getStyle(), 3);
+        h.add(mesh(rbox(0.66, 0.46, 0.84, 0.08), secondary, 0, 0.08, -0.04));
+        h.add(mesh(ycyl(0.3, 0.34, 0.16, 6), K.frame, 0, -0.2, -0.02));
+        for (const s of [-1, 1] as const) {
+          const roof = mesh(plate(0.44, 0.98, 0.12, 0.1, 0.4), primary, s * 0.19, 0.37, -0.02);
+          roof.rotation.set(-Math.PI / 2 + 0.14, 0, s * -0.26, 'ZYX');
+          h.add(roof);
+          const side = mesh(plate(0.86, 0.4, 0.1, 0.12, 0.35), primary, s * 0.37, 0.08, -0.04);
+          side.rotation.set(0, s * (Math.PI / 2 - 0.06), s * 0.1, 'ZYX');
+          h.add(side);
+          vent(h, s * 0.43, -0.04, -0.26, 0.22, 0.14, 3, s * Math.PI / 2);
         }
-        const crest = mesh(triZ(0.14, 0.02, 0.9), secondary, 0, 0.5, -0.15);
-        crest.rotation.x = -0.25;
-        h.add(crest);
+        h.add(mesh(rbox(0.05, 0.05, 0.9, 0.02), K.steel, 0, 0.47, -0.04));
+        // sharp brow over one wide sensor slot
+        const brow = mesh(plate(0.74, 0.14, 0.16, 0.05, 0.1), primary, 0, 0.29, 0.4);
+        brow.rotation.x = 0.35;
+        h.add(brow);
+        h.add(mesh(rbox(0.66, 0.15, 0.1, 0.03), K.void, 0, 0.15, 0.38, false));
+        h.add(mesh(rbox(0.62, 0.09, 0.03), K.glass, 0, 0.15, 0.42, false));
+        lens(h, 0.15, 0.15, 0.41, 0.055, optic, 0.1);
+        h.add(mesh(rbox(0.3, 0.03, 0.02), optic, -0.12, 0.15, 0.44, false));
+        for (const dx of [-0.2, -0.06]) h.add(mesh(zcyl(0.022, 0.022, 0.04, 8), K.steel, dx, 0.2, 0.43, false));
+        // raked chin plate with an intake under it
+        const chin = mesh(plate(0.6, 0.22, 0.14, 0.07, 0.35), primary, 0, -0.02, 0.38);
+        chin.rotation.set(-0.5, 0, Math.PI);
+        h.add(chin);
+        vent(h, 0, -0.12, 0.3, 0.32, 0.08, 2);
+        // rear sensor block, swept fin and a whip antenna
+        h.add(mesh(rbox(0.4, 0.26, 0.22, 0.04), K.gunmetal, 0, 0.1, -0.5));
+        const fin = mesh(plate(0.46, 0.16, 0.05, 0.06, 0.55), secondary, 0.0, 0.5, -0.3);
+        fin.rotation.set(0, Math.PI / 2, 0);
+        h.add(fin);
+        h.add(mesh(ycyl(0.012, 0.022, 0.55, 6), K.frame, 0.24, 0.58, -0.4));
         break;
       }
       default: {

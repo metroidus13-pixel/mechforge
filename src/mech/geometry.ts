@@ -3,14 +3,14 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cachedGeo } from '../engine/materials';
-import { isUltra } from '../engine/gfxTier';
+import { isExtra, isUltra } from '../engine/gfxTier';
 
 // Procedural geometry primitives used to build mechanical forms.
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** Medium and up: rounder cylinders and spheres (6-sided shapes such as hex prisms are kept). */
-function hiSeg(seg: number): number { return isUltra() && seg >= 8 ? Math.min(48, Math.round(seg * 1.75)) : seg; }
+function hiSeg(seg: number): number { return isUltra() && seg >= 8 ? Math.min(isExtra() ? 64 : 48, Math.round(seg * (isExtra() ? 2.25 : 1.75))) : seg; }
 
 export function rbox(w: number, h: number, d: number, radius = 0.06): THREE.BufferGeometry {
   const rr = Math.min(radius, w / 2.2, h / 2.2, d / 2.2);
@@ -86,6 +86,7 @@ export function plate(w: number, h: number, d: number, chamfer = 0.15, taper = 0
       uv[i * 2 + 1] = (pos.getY(i) + pos.getZ(i) * 0.3) * 0.35;
     }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.userData.plate = { w, h, d, chamfer: c, taper, bulge: hi ? Math.min(w, h) * 0.075 : 0 };
     return g;
   });
 }
@@ -122,7 +123,7 @@ export function sphere(r: number, seg = 16): THREE.BufferGeometry {
 
 export function torusZ(r: number, tube: number): THREE.BufferGeometry {
   const hi = isUltra();
-  return cachedGeo(`torus${hi ? 'U' : ''}:${r3(r)}:${r3(tube)}`, () => new THREE.TorusGeometry(r, tube, hi ? 12 : 8, hi ? 36 : 20));
+  return cachedGeo(`torus${hi ? 'U' : ''}${isExtra() ? 'X' : ''}:${r3(r)}:${r3(tube)}`, () => new THREE.TorusGeometry(r, tube, hi ? 12 : 8, hi ? 36 : 20));
 }
 
 export function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, cast = true): THREE.Mesh {

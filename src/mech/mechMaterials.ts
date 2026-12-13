@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isUltra } from '../engine/gfxTier';
+import { isExtra, isUltra } from '../engine/gfxTier';
 import { canvasTexture, markShared, weatherPaint } from '../engine/materials';
 
 /*
@@ -18,14 +18,15 @@ function rng(seed: number) {
 }
 
 interface PaintSet { color: THREE.Texture; rough: THREE.Texture; normal: THREE.Texture | null }
-const _paint: { u: PaintSet | null; n: PaintSet | null } = { u: null, n: null };
+const _paint: { x: PaintSet | null; u: PaintSet | null; n: PaintSet | null } = { x: null, u: null, n: null };
 
 /** Colour multiplier, roughness and (Medium and up) a fine normal map for painted armour. */
 function paintSet(): PaintSet {
   const hi = isUltra();
-  const hit = hi ? _paint.u : _paint.n;
+  const ex = hi && isExtra();
+  const hit = ex ? _paint.x : hi ? _paint.u : _paint.n;
   if (hit) return hit;
-  const S = hi ? 1024 : 512;
+  const S = ex ? 2048 : hi ? 1024 : 512;
   const k = S / 512;
   const chips: [number, number, number][] = [];
   const scratches: [number, number, number, number][] = [];
@@ -33,6 +34,27 @@ function paintSet(): PaintSet {
     const r = rng(9001);
     for (let i = 0; i < 70; i++) chips.push([r() * S, r() * S, (0.5 + r() * r() * 2.2) * k]);
     for (let i = 0; i < 90; i++) { const x = r() * S, y = r() * S, a = r() * Math.PI, l = (6 + r() * 34) * k; scratches.push([x, y, x + Math.cos(a) * l, y + Math.sin(a) * l * 0.35]); }
+  }
+  // Ultra: scribed service panels and rivet lines. They are sparse and small, so they read as access covers
+  // and repair doublers on the plates, not as a grid laid over the whole hull.
+  const panels: [number, number, number, number][] = [];
+  const rivets: [number, number][] = [];
+  if (ex) {
+    const r = rng(4242);
+    for (let i = 0; i < 16; i++) {
+      const w = (60 + r() * 150) * k, h = (40 + r() * 110) * k;
+      const x = r() * (S - w), y = r() * (S - h);
+      panels.push([x, y, w, h]);
+      if (r() < 0.35) {
+        const n = Math.max(3, Math.round(w / (26 * k)));
+        for (let j = 0; j < n; j++) { const t = (j + 0.5) / n; rivets.push([x + w * t, y + 6 * k], [x + w * t, y + h - 6 * k]); }
+      } else for (const [cx, cy] of [[x + 6 * k, y + 6 * k], [x + w - 6 * k, y + 6 * k], [x + 6 * k, y + h - 6 * k], [x + w - 6 * k, y + h - 6 * k]]) rivets.push([cx, cy]);
+    }
+    for (let i = 0; i < 5; i++) {
+      // long rivet seams where plates were joined
+      const vert = r() < 0.5, x = r() * S, y = r() * S, len = (200 + r() * 400) * k, n = Math.round(len / (30 * k));
+      for (let j = 0; j < n; j++) rivets.push(vert ? [x, y + j * 30 * k] : [x + j * 30 * k, y]);
+    }
   }
   const color = canvasTexture(S, (g, s) => {
     const r = rng(77);
@@ -66,6 +88,12 @@ function paintSet(): PaintSet {
     }
     g.strokeStyle = 'rgba(205,205,200,0.55)'; g.lineWidth = 0.8 * k;
     for (const [a, b, c, d] of scratches) { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+    if (ex) {
+      // dirt collects in the scribe lines; rivet heads are slightly worn bright on top
+      g.strokeStyle = 'rgba(60,56,50,0.35)'; g.lineWidth = 1.2 * k;
+      for (const [x, y, w, h] of panels) g.strokeRect(x, y, w, h);
+      for (const [x, y] of rivets) { g.fillStyle = 'rgba(70,66,60,0.22)'; g.beginPath(); g.arc(x, y, 2.4 * k, 0, Math.PI * 2); g.fill(); }
+    }
   });
   const rough = canvasTexture(S, (g, s) => {
     const r = rng(78);
@@ -82,6 +110,11 @@ function paintSet(): PaintSet {
     for (const [x, y, rad] of chips) { g.fillStyle = 'rgba(60,60,60,0.95)'; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill(); }
     g.strokeStyle = 'rgba(90,90,90,0.6)'; g.lineWidth = 0.8 * k;
     for (const [a, b, c, d] of scratches) { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+    if (ex) {
+      g.strokeStyle = 'rgba(245,245,245,0.6)'; g.lineWidth = 1.6 * k; // grime-filled scribes are rougher
+      for (const [x, y, w, h] of panels) g.strokeRect(x, y, w, h);
+      for (const [x, y] of rivets) { g.fillStyle = 'rgba(120,120,120,0.7)'; g.beginPath(); g.arc(x, y, 2.6 * k, 0, Math.PI * 2); g.fill(); }
+    }
   }, false);
   let normal: THREE.Texture | null = null;
   if (hi) {
@@ -90,10 +123,20 @@ function paintSet(): PaintSet {
     const h = c.getContext('2d')!;
     const r = rng(79);
     h.fillStyle = 'rgb(128,128,128)'; h.fillRect(0, 0, S, S);
-    for (let i = 0; i < 16000; i++) { const v = 118 + r() * 20; h.fillStyle = `rgba(${v},${v},${v},0.5)`; h.fillRect(r() * S, r() * S, 2, 2); }
+    for (let i = 0; i < 16000 * k * k; i++) { const v = 118 + r() * 20; h.fillStyle = `rgba(${v},${v},${v},0.5)`; h.fillRect(r() * S, r() * S, 2 * k, 2 * k); }
     for (const [x, y, rad] of chips) { h.fillStyle = 'rgb(96,96,96)'; h.beginPath(); h.arc(x, y, rad, 0, Math.PI * 2); h.fill(); }
-    h.strokeStyle = 'rgb(100,100,100)'; h.lineWidth = 1.2;
+    h.strokeStyle = 'rgb(100,100,100)'; h.lineWidth = 1.2 * k;
     for (const [a, b, cc, d] of scratches) { h.beginPath(); h.moveTo(a, b); h.lineTo(cc, d); h.stroke(); }
+    if (ex) {
+      // scribe lines are cut grooves, rivets are domed heads
+      h.strokeStyle = 'rgb(70,70,70)'; h.lineWidth = 2.2 * k;
+      for (const [x, y, w, hh] of panels) h.strokeRect(x, y, w, hh);
+      for (const [x, y] of rivets) {
+        const gr = h.createRadialGradient(x, y, 0, x, y, 2.6 * k);
+        gr.addColorStop(0, 'rgb(200,200,200)'); gr.addColorStop(1, 'rgba(128,128,128,0)');
+        h.fillStyle = gr; h.beginPath(); h.arc(x, y, 2.6 * k, 0, Math.PI * 2); h.fill();
+      }
+    }
     const hd = h.getImageData(0, 0, S, S).data;
     const out = h.createImageData(S, S);
     const H = (x: number, y: number) => hd[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
@@ -111,7 +154,7 @@ function paintSet(): PaintSet {
     normal = markShared(t);
   }
   const set = { color, rough, normal };
-  if (hi) _paint.u = set; else _paint.n = set;
+  if (ex) _paint.x = set; else if (hi) _paint.u = set; else _paint.n = set;
   return set;
 }
 
@@ -154,16 +197,19 @@ const paintCache = new Map<string, THREE.MeshStandardMaterial>();
  */
 export function armourPaint(color: string, finish: PaintFinish = 'armour'): THREE.MeshStandardMaterial {
   const hi = isUltra();
-  const key = `${color}|${finish}|${hi ? 'u' : ''}`;
+  const ex = hi && isExtra();
+  const key = `${color}|${finish}|${hi ? 'u' : ''}${ex ? 'x' : ''}`;
   let m = paintCache.get(key);
   if (m) return m;
   const P = paintSet();
   const metal = finish === 'armour' ? 0.22 : 0.35;
   const rough = finish === 'armour' ? 0.72 : 0.62;
-  m = markShared(new THREE.MeshStandardMaterial({
+  const opts = {
     color, metalness: metal, roughness: rough, map: P.color, roughnessMap: P.rough,
-    ...(P.normal ? { normalMap: P.normal, normalScale: new THREE.Vector2(0.55, 0.55) } : {}),
-  }));
+    ...(P.normal ? { normalMap: P.normal, normalScale: new THREE.Vector2(ex ? 0.8 : 0.55, ex ? 0.8 : 0.55) } : {}),
+  };
+  // Ultra: a thin, satin topcoat (sheen on the plate curvature without turning the matte paint glossy)
+  m = markShared(ex ? new THREE.MeshPhysicalMaterial({ ...opts, clearcoat: 0.18, clearcoatRoughness: 0.55 }) : new THREE.MeshStandardMaterial(opts));
   if (hi) weatherPaint(m, finish === 'armour' ? 0.3 : 0.38);
   paintCache.set(key, m);
   return m;
@@ -189,10 +235,11 @@ export interface MechMats {
   bolt: THREE.MeshStandardMaterial;
 }
 
-const _mm: { u: MechMats | null; n: MechMats | null } = { u: null, n: null };
+const _mm: { x: MechMats | null; u: MechMats | null; n: MechMats | null } = { x: null, u: null, n: null };
 export function mechMats(): MechMats {
   const hi = isUltra();
-  const hit = hi ? _mm.u : _mm.n;
+  const ex = hi && isExtra();
+  const hit = ex ? _mm.x : hi ? _mm.u : _mm.n;
   if (hit) return hit;
   const P = paintSet();
   const brushed = brushedTexture();
@@ -210,6 +257,6 @@ export function mechMats(): MechMats {
   m.void = m.rubber; // recesses and hoses are both near-black matte: one draw call per bone
   m.bolt = m.gunmetal; // fasteners share the machined finish (and its draw call)
   if (hi) for (const k of ['frame', 'gunmetal', 'steel'] as const) weatherPaint(m[k], 0.25);
-  if (hi) _mm.u = m; else _mm.n = m;
+  if (ex) _mm.x = m; else if (hi) _mm.u = m; else _mm.n = m;
   return m;
 }
