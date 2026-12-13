@@ -341,11 +341,12 @@ export class ProjectileSystem {
 
     if (p.splash > 0) {
       const big = p.splash >= 3;
-      ctx.effects.explosion(point, p.splash * 0.55);
+      ctx.effects.explosion(point, p.splash * 0.55, p.kind === 'shell' ? 'shell' : p.kind === 'artillery' ? 'artillery' : p.kind === 'missile' || p.kind === 'rocket' ? 'missile' : 'he');
       audio.play(big ? 'explosionLarge' : 'explosionSmall', point, big ? 1 : 0.7);
       splashDamage(ctx, point, p.splash, p.damage * (p.kind === 'shell' ? 0.4 : 0.6), p.owner, target);
     } else if (p.kind === 'bolt') {
       ctx.effects.impact(point, normal, 'energy', 1, p.color);
+      if (!target) ctx.effects.groundGlow(point, 1.2, p.color, 1.2);
       audio.play('impactEnergy', point, 0.6);
     } else {
       ctx.effects.impact(point, normal, target ? 'ballistic' : 'ground', p.kind === 'slug' ? 2.5 : p.kind === 'pellet' ? 0.5 : 0.8, target ? '#ffcf8a' : '#ffb35a');

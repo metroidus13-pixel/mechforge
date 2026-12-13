@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture, softParticleTexture } from '../engine/materials';
-import { isUltra } from '../engine/gfxTier';
+import { isDetailed, isUltra } from '../engine/gfxTier';
 
 /* ───────────────────────── GPU point particles ───────────────────────── */
 
@@ -320,7 +320,7 @@ interface Timed {
   obj: THREE.Mesh;
   life: number;
   max: number;
-  kind: 'flash' | 'ring' | 'decal' | 'streak';
+  kind: 'flash' | 'ring' | 'decal' | 'streak' | 'glow';
   sx?: number;
   scale: number;
 }
@@ -342,6 +342,8 @@ export class Effects {
   private ringPool: THREE.Mesh[] = [];
   private decalPool: THREE.Mesh[] = [];
   private decalCursor = 0;
+  private glowPool: THREE.Mesh[] = [];
+  private glowCursor = 0;
   shake = 0;
   /** 0 disables camera shake (setting). */
   shakeScale = 1;
@@ -422,6 +424,25 @@ export class Effects {
       m.renderOrder = 1;
       scene.add(m);
       this.decalPool.push(m);
+    }
+    // Low and up: blast scorches keep a hot, glowing core for a few seconds as they cool
+    if (isDetailed()) {
+      const glowTex = canvasTexture(64, (g, sz) => {
+        const grad = g.createRadialGradient(sz / 2, sz / 2, 0, sz / 2, sz / 2, sz / 2);
+        grad.addColorStop(0, 'rgba(255,190,120,0.85)');
+        grad.addColorStop(0.2, 'rgba(255,130,50,0.55)');
+        grad.addColorStop(0.55, 'rgba(200,60,10,0.18)');
+        grad.addColorStop(1, 'rgba(255,60,0,0)');
+        g.fillStyle = grad;
+        g.fillRect(0, 0, sz, sz);
+      }, false);
+      for (let i = 0; i < 12; i++) {
+        const m = new THREE.Mesh(decalGeo, new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, toneMapped: false }));
+        m.visible = false;
+        m.renderOrder = 2;
+        scene.add(m);
+        this.glowPool.push(m);
+      }
     }
   }
 
@@ -573,16 +594,26 @@ export class Effects {
     }
   }
 
-  explosion(pos: THREE.Vector3, radius: number): void {
+  /**
+   * style: 'he' generic blast; 'shell' a kinetic HE round (sharp flash, dirt geyser, little fire);
+   * 'artillery' a heavy shell (tall dirt column and a smoke pillar); 'missile' a fuel-rich fireball.
+   */
+  explosion(pos: THREE.Vector3, radius: number, style: 'he' | 'shell' | 'artillery' | 'missile' = 'he'): void {
     const s = radius;
+    const grounded = pos.y < s + 1.5;
+    if (style !== 'he') this.blastStyle(pos, s, style, grounded);
+    if (grounded) this.groundGlow(pos, s * (style === 'artillery' ? 2.6 : 1.9), style === 'missile' ? '#ff7a2a' : '#ff9440', style === 'artillery' ? 4 : 2.5);
     // blasts right on top of the camera (rockets raining on the player) get thinner, so stacked fireballs never white out the view
     const near = Math.min(1, Math.max(0.12, (pos.distanceTo(this.listener) - 4) / 22));
-    for (let i = 0; i < (18 + s * 5) * near; i++) {
+    // kinetic shells burn less and throw more ground; missiles are fuel-rich
+    const fireMul = style === 'shell' ? 0.45 : style === 'artillery' ? 0.6 : style === 'missile' ? 1.25 : 1;
+    for (let i = 0; i < (18 + s * 5) * near * fireMul; i++) {
       this.v.copy(this.rand(this.p, 1)).normalize().multiplyScalar(s * (1.5 + Math.random() * 3));
       this.v.y = Math.abs(this.v.y) * 0.8 + 1;
       this.add.emit(pos, this.v, 0.35 + Math.random() * 0.35, s * 1.3, s * 0.5, FIRE0, FIRE1, near, -2, 2.5);
     }
-    for (let i = 0; i < 8 + s * 3; i++) {
+    const smokeMul = style === 'shell' ? 0.4 : 1;
+    for (let i = 0; i < (8 + s * 3) * smokeMul; i++) {
       this.p.copy(pos).add(this.rand(this.v, s * 0.4));
       this.v.copy(this.rand(this.v, s * 0.8));
       this.v.y = Math.abs(this.v.y) + 1.5;
@@ -599,13 +630,13 @@ export class Effects {
     if (pos.y < 1.5) this.decal(pos, s * 1.6);
     if (this.debris) {
       // rolling fireball core and a dark billowing plume
-      for (let i = 0; i < (10 + s * 4) * near; i++) {
+      for (let i = 0; i < (10 + s * 4) * near * fireMul; i++) {
         this.p.copy(pos).add(this.rand(this.v, s * 0.5));
         this.v.copy(this.rand(this.v, s * 0.9)); this.v.y = Math.abs(this.v.y) + s * 0.8;
         this.add.emit(this.p, this.v, 0.55 + Math.random() * 0.45, s * 2.0, s * 1.1, FIRE0, FIRE1, 0.42 * near, -1.2, 2.2);
       }
       this.tmpC.set('#3a3632'); this.tmpC2.set('#1d1c1b');
-      for (let i = 0; i < 6 + s * 2; i++) {
+      for (let i = 0; i < (6 + s * 2) * smokeMul; i++) {
         this.p.copy(pos).add(this.rand(this.v, s * 0.5)); this.p.y += s * 0.4;
         this.v.copy(this.rand(this.v, s * 0.6)); this.v.y = Math.abs(this.v.y) + 2 + s * 0.6;
         this.alpha.emit(this.p, this.v, 3 + Math.random() * 2.5, s * 1.4, s * 4.5, this.tmpC, this.tmpC2, 0.7, -0.15, 0.7);
@@ -635,6 +666,62 @@ export class Effects {
       this.timed.push({ obj: fl, life: 0.12, max: 0.12, kind: 'flash', scale: s * 4 });
     }
     this.addShake(0.25 * s, pos);
+  }
+
+  private blastStyle(pos: THREE.Vector3, s: number, style: 'shell' | 'artillery' | 'missile', grounded: boolean): void {
+    const near = Math.min(1, Math.max(0.12, (pos.distanceTo(this.listener) - 4) / 22));
+    if (style === 'missile') {
+      // fuel-rich: a second, slower rolling fireball and a hot white core
+      for (let i = 0; i < (8 + s * 3) * near; i++) {
+        this.p.copy(pos).add(this.rand(this.v, s * 0.35));
+        this.v.copy(this.rand(this.v, s * 1.2)); this.v.y = Math.abs(this.v.y) * 0.6 + s * 0.5;
+        this.add.emit(this.p, this.v, 0.8 + Math.random() * 0.6, s * 1.8, s * 2.2, this.tmpC2.set('#ff8a2a'), FIRE1, 0.6 * near, -1.8, 2.6);
+      }
+      this.add.emit(pos, this.v.set(0, 0, 0), 0.12, s * 2.6, s * 0.8, this.tmpC.set('#fffaf0'), FIRE0, near);
+      return;
+    }
+    // kinetic shells throw the ground up: a narrow geyser of dirt clods and dust that falls back
+    if (grounded) {
+      const big = style === 'artillery';
+      const n = Math.round((big ? 44 : 30) + s * 8);
+      this.tmpC.set('#c4a382'); this.tmpC2.set('#8a7660');
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, r = Math.random() * (big ? 0.4 : 0.28);
+        this.v.set(Math.cos(a) * r, 1, Math.sin(a) * r).normalize().multiplyScalar(s * (big ? 11 : 8.5) * (0.45 + Math.random() * 0.8));
+        this.p.copy(pos).setY(0.3);
+        this.alpha.emit(this.p, this.v, 1.1 + Math.random() * 0.9, s * 0.9, s * 2.6, this.tmpC, this.tmpC2, 0.9, 12, 0.9);
+      }
+      // clods: small dark chunks arcing out
+      this.tmpC.set('#2e2720');
+      for (let i = 0; i < 8 + s * 4; i++) {
+        this.v.copy(this.rand(this.p, s * 3)); this.v.y = s * (4 + Math.random() * 6);
+        this.alpha.emit(pos, this.v, 1.0 + Math.random() * 0.6, 0.35 + s * 0.12, 0.3, this.tmpC, this.tmpC, 1, 18, 0.15);
+      }
+    }
+    if (style === 'artillery') {
+      // a slow pillar of dark smoke that stands over the impact point
+      this.tmpC.set('#4a4540'); this.tmpC2.set('#211f1d');
+      for (let i = 0; i < 10 + s * 2; i++) {
+        this.p.copy(pos).add(this.rand(this.v, s * 0.3)); this.p.y += i * s * 0.25;
+        this.v.set((Math.random() - 0.5) * 0.8, 2.5 + Math.random() * 2, (Math.random() - 0.5) * 0.8);
+        this.alpha.emit(this.p, this.v, 4 + Math.random() * 2.5, s * 1.2, s * 4, this.tmpC, this.tmpC2, 0.6, -0.1, 0.5);
+      }
+    }
+  }
+
+  /** A hot glowing patch on the ground that cools over `life` seconds (no-op on Performance). */
+  groundGlow(pos: THREE.Vector3, size: number, color: string, life = 2.5): void {
+    if (!this.glowPool.length || pos.y > 1.5) return;
+    const m = this.glowPool[this.glowCursor];
+    this.glowCursor = (this.glowCursor + 1) % this.glowPool.length;
+    const old = this.timed.findIndex((t) => t.obj === m);
+    if (old >= 0) this.timed.splice(old, 1);
+    m.visible = true;
+    m.position.set(pos.x, 0.05, pos.z);
+    m.rotation.y = Math.random() * Math.PI * 2;
+    m.scale.setScalar(size);
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    this.timed.push({ obj: m, life, max: life, kind: 'glow', scale: size });
   }
 
   decal(pos: THREE.Vector3, size: number): void {
@@ -669,6 +756,9 @@ export class Effects {
       } else if (t.kind === 'streak') {
         t.obj.scale.set((t.sx ?? 1) * (1 - k * 0.5), t.scale * (0.7 + k * 0.5), 1);
         mat.opacity = (1 - k) * Math.min(1, Math.max(0, (t.obj.position.distanceTo(camera.position) - 2) / 6));
+      } else if (t.kind === 'glow') {
+        mat.opacity = 0.75 * Math.pow(1 - k, 1.6);
+        t.obj.scale.setScalar(t.scale * (1 - k * 0.35));
       } else if (t.kind === 'ring') {
         t.obj.scale.setScalar(t.scale * (0.2 + k));
         mat.opacity = (1 - k) * 0.8;
