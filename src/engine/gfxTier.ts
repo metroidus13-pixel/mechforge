@@ -14,18 +14,18 @@ export const isDetailed = (): boolean => detailed;
 export function setDetailed(v: boolean): void { detailed = v; }
 
 export type QualityName = 'performance' | 'low' | 'medium' | 'high' | 'ultra';
-export interface TierSpec { skyEnv: boolean; shafts: boolean; sharpen: number; lens: boolean; ultraMats: boolean; detailed: boolean; bloom: boolean; shadows: boolean; shadowMap: number; softShadows: boolean; pixelRatioCap: number; ao: boolean; msaa: number; grade: boolean; extra: boolean; postAA: 'smaa' | 'fxaa' | 'none' }
+export interface TierSpec { skyEnv: boolean; shafts: boolean; sharpen: number; lens: boolean; ultraMats: boolean; detailed: boolean; bloom: boolean; shadows: boolean; shadowMap: number; /** PCF filter radius in shadow-map texels (three 0.187 removed PCFSoftShadowMap; softness now comes from shadow.radius) */ shadowSoft: number; pixelRatioCap: number; ao: boolean; msaa: number; grade: boolean; extra: boolean; postAA: 'smaa' | 'fxaa' | 'none' }
 /**
  * Quality ladder (mete, 2026-12-11: "make low graphics the current high"). Every tier moved up one step:
  * Performance = the old Low, Low = the old High, Medium = old High + detailed materials,
  * High = the old Ultra, Ultra = old Ultra + the extra effects of the late-2026 graphics pass (`extra`).
  */
 export const TIERS: Record<QualityName, TierSpec> = {
-  performance: { skyEnv: false, shafts: false, sharpen: 0, lens: false, ultraMats: false, detailed: false, bloom: false, shadows: false, shadowMap: 1024, softShadows: false, pixelRatioCap: 1, ao: false, msaa: 0, grade: false, extra: false, postAA: 'fxaa' },
-  low: { skyEnv: false, shafts: false, sharpen: 0, lens: false, ultraMats: false, detailed: true, bloom: true, shadows: true, shadowMap: 2048, softShadows: false, pixelRatioCap: 1.75, ao: false, msaa: 0, grade: false, extra: false, postAA: 'smaa' },
-  medium: { skyEnv: true, shafts: false, sharpen: 0.5, lens: false, ultraMats: true, detailed: true, bloom: true, shadows: true, shadowMap: 2048, softShadows: false, pixelRatioCap: 1.75, ao: false, msaa: 0, grade: true, extra: false, postAA: 'smaa' },
-  high: { skyEnv: true, shafts: true, sharpen: 0.6, lens: false, ultraMats: true, detailed: true, bloom: true, shadows: true, shadowMap: 2048, softShadows: true, pixelRatioCap: 2, ao: true, msaa: 4, grade: true, extra: false, postAA: 'none' },
-  ultra: { skyEnv: true, shafts: true, sharpen: 0.7, lens: true, ultraMats: true, detailed: true, bloom: true, shadows: true, shadowMap: 4096, softShadows: true, pixelRatioCap: 2, ao: true, msaa: 4, grade: true, extra: true, postAA: 'none' },
+  performance: { skyEnv: false, shafts: false, sharpen: 0, lens: false, ultraMats: false, detailed: false, bloom: false, shadows: false, shadowMap: 1024, shadowSoft: 1, pixelRatioCap: 1, ao: false, msaa: 0, grade: false, extra: false, postAA: 'fxaa' },
+  low: { skyEnv: false, shafts: false, sharpen: 0, lens: false, ultraMats: false, detailed: true, bloom: true, shadows: true, shadowMap: 2048, shadowSoft: 1, pixelRatioCap: 1.75, ao: false, msaa: 0, grade: false, extra: false, postAA: 'smaa' },
+  medium: { skyEnv: true, shafts: false, sharpen: 0.5, lens: false, ultraMats: true, detailed: true, bloom: true, shadows: true, shadowMap: 2048, shadowSoft: 1.6, pixelRatioCap: 1.75, ao: false, msaa: 0, grade: true, extra: false, postAA: 'smaa' },
+  high: { skyEnv: true, shafts: true, sharpen: 0.6, lens: false, ultraMats: true, detailed: true, bloom: true, shadows: true, shadowMap: 2048, shadowSoft: 2.6, pixelRatioCap: 2, ao: true, msaa: 4, grade: true, extra: false, postAA: 'none' },
+  ultra: { skyEnv: true, shafts: true, sharpen: 0.7, lens: true, ultraMats: true, detailed: true, bloom: true, shadows: true, shadowMap: 4096, shadowSoft: 4, pixelRatioCap: 2, ao: true, msaa: 4, grade: true, extra: true, postAA: 'none' },
 };
 export const tierOf = (q: string | undefined): TierSpec => TIERS[(q as QualityName)] ?? TIERS.low;
 

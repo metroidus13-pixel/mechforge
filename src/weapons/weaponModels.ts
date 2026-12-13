@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { WeaponDef, WeaponTuning } from '../mech/types';
-import { glowMaterial, mats } from '../engine/materials';
+import { cachedGeo, glowMaterial, mats } from '../engine/materials';
 import { group, mesh, plate, rbox, sphere, torusZ, xcyl, zcyl } from '../mech/geometry';
+import { mechMats } from '../mech/mechMaterials';
 
 export interface WeaponModel {
   group: THREE.Group;
@@ -146,23 +147,14 @@ export function buildWeaponModel(w: WeaponDef, paint: THREE.Material, tuning?: W
         blade.add(sheath);
         muzzle.position.set(0, 0, 3.6);
       } else {
-        const shape = new THREE.Shape();
-        shape.moveTo(-0.08, 0);
-        shape.lineTo(0.08, 0);
-        shape.lineTo(0.42, 2.6);
-        shape.lineTo(0.0, 3.1);
-        shape.lineTo(-0.12, 2.6);
-        shape.closePath();
-        const bg = new THREE.ExtrudeGeometry(shape, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1 });
-        bg.rotateX(Math.PI / 2);
-        bg.rotateZ(Math.PI / 2);
-        const bm = new THREE.Mesh(bg, M.chrome);
+        // forged cleaver: thick spine, flat sides, a polished ground bevel and a heated cutting edge
+        const bm = new THREE.Mesh(cleaverGeometry(), [mechMats().gunmetal, mechMats().steel, glow]);
         bm.castShadow = true;
+        bm.receiveShadow = true;
         blade.add(bm);
-        // glowing heated edge
-        const edge = mesh(rbox(0.05, 0.05, 2.5), glow, 0.0, 0.2, 1.3);
-        edge.rotation.x = -0.13;
-        blade.add(edge);
+        // guard block and tang bolts where the blade enters the housing
+        blade.add(mesh(rbox(0.22, 0.66, 0.24, 0.05), M.gunmetal, 0, 0.03, 0.02));
+        for (const y of [-0.12, 0.18]) blade.add(mesh(xcyl(0.035, 0.26, 8), M.chrome, 0, y, 0.02, false));
         muzzle.position.set(0, 0, 2.8);
       }
       barrel.add(blade);
@@ -226,4 +218,54 @@ function bodyExtents(g: THREE.Group): { minX: number; maxX: number; minY: number
   });
   if (!isFinite(B.minX)) return { minX: -0.2, maxX: 0.2, minY: -0.2, maxY: 0.2 };
   return B;
+}
+
+/**
+ * Cleaver blade lofted from cross-sections along +Z (base at z = 0, tip at z = 3.15). Each section is a
+ * spine, two flat sides, a ground bevel and a narrow edge strip; material groups: 0 sides/spine, 1 bevel,
+ * 2 cutting edge. Flat-shaded, so every facet catches the light like forged steel.
+ */
+function cleaverGeometry(): THREE.BufferGeometry {
+  return cachedGeo('cleaver2', () => {
+    //               u,    yLow,  yHigh, thickness
+    const st: [number, number, number, number][] = [
+      [0, -0.1, 0.16, 0.12], [0.1, -0.1, 0.21, 0.12], [0.3, -0.105, 0.29, 0.11], [0.55, -0.11, 0.38, 0.095],
+      [0.75, -0.12, 0.45, 0.08], [0.86, -0.115, 0.42, 0.06], [0.94, -0.07, 0.29, 0.04], [1, 0.0, 0.0, 0.01],
+    ];
+    const L = 3.15;
+    const section = ([u, lo, hi, t]: (typeof st)[number]) => {
+      const z = u * L, g = lo + (hi - lo) * 0.45, e = hi - Math.min(0.05, (hi - lo) * 0.2), te = Math.min(0.014, t / 2);
+      return [
+        [t / 2, lo, z], [t / 2, g, z], [te, e, z], [0, hi, z], [-te, e, z], [-t / 2, g, z], [-t / 2, lo, z],
+      ] as [number, number, number][];
+    };
+    const secs = st.map(section);
+    // faces between consecutive section points j -> j+1 (wrapping 6 -> 0 is the spine); material per face band
+    const band = [0, 1, 2, 2, 1, 0, 0];
+    const pos: number[][] = [[], [], []];
+    const tri = (m: number, a: number[], b: number[], c: number[]) => pos[m].push(...a, ...b, ...c);
+    for (let i = 0; i < secs.length - 1; i++) {
+      const A = secs[i], B = secs[i + 1];
+      for (let j = 0; j < 7; j++) {
+        const k = (j + 1) % 7;
+        // winding: outward when viewed from outside (sections run counter-clockwise seen from +Z... flip to match)
+        tri(band[j], A[j], B[k], B[j]);
+        tri(band[j], A[j], A[k], B[k]);
+      }
+    }
+    // base cap (inside the guard, but closed for shadows)
+    const b0 = secs[0];
+    for (let j = 1; j < 6; j++) tri(0, b0[0], b0[j + 1], b0[j]);
+    const geo = new THREE.BufferGeometry();
+    const all = [...pos[0], ...pos[1], ...pos[2]];
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(all, 3));
+    // side-projected UVs (length x height): brushed and anisotropic finishes need real texture directions
+    const uv = new Float32Array((all.length / 3) * 2);
+    for (let i = 0; i < all.length / 3; i++) { uv[i * 2] = all[i * 3 + 2] * 0.5; uv[i * 2 + 1] = all[i * 3 + 1] * 0.5 + all[i * 3] * 0.5; }
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    let start = 0;
+    for (let m = 0; m < 3; m++) { geo.addGroup(start, pos[m].length / 3, m); start += pos[m].length / 3; }
+    geo.computeVertexNormals();
+    return geo;
+  });
 }

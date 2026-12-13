@@ -77,6 +77,7 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
     scene.fog = new THREE.Fog('#151a1f', 24, 60);
     const hangar = buildHangar();
     scene.add(hangar.group);
+    scene.fog = new THREE.Fog('#1b1f25', 30, 110); // a little hall haze for depth
 
     let model: MechModel | null = null;
     // ── part picking ──
@@ -208,7 +209,7 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
       else if (curView !== 'full') { const f = framing(curView); goTo(f.target, f.az, f.el, f.dist); }
     };
     api.current = { setLoadout, view };
-    if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__preview = { get model() { return model; }, camera, renderer, selBox };
+    if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__preview = { get model() { return model; }, camera, renderer, selBox, controls, scene };
     void initPhysics();
     setLoadout(loadout);
 
@@ -238,6 +239,9 @@ export function MechPreview({ loadout, autoRotate = true, onPick, onHoverSlot, s
         if (tween.t >= 1) tween = null;
       }
       controls.update();
+      // keep the eye inside the hall: past a wall the camera would see the building from outside
+      if (!hangar.bounds.containsPoint(camera.position)) { hangar.bounds.clampPoint(camera.position, camera.position); controls.update(); }
+      hangar.update(camera.position, dt);
       model?.update(dt, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: Math.sin(t * 0.5) * 0.15, aimPitch: Math.sin(t * 0.3) * 0.1, aimDistance: 60 });
       updateSelection();
       renderer.render(scene, camera);

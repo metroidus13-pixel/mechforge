@@ -115,9 +115,15 @@ export function terrainize(mat: THREE.MeshStandardMaterial, o: TerrainOpts): voi
   diffuseColor.rgb *= mix(1.0 - tFoot, 1.0, smoothstep(0.0, tFootH, vTWorld.y));
   tPuddle = 0.0;
   if (tWet > 0.0) {
-    float pn = tNoise(vTWorld.xz * 0.045) * 0.7 + tNoise(vTWorld.xz * 0.19 + 11.0) * 0.3;
-    tPuddle = smoothstep(0.56, 0.62, pn) * tWet * smoothstep(0.6, 0.9, tN.y);
-    diffuseColor.rgb *= 1.0 - 0.45 * tPuddle;
+    // domain-warped so pools follow irregular, elongated low spots instead of round noise peaks;
+    // a damp halo darkens the concrete around each pool before the glossy water itself
+    vec2 wp = vTWorld.xz;
+    wp += (vec2(tNoise(wp * 0.031 + 7.0), tNoise(wp * 0.031 + 19.0)) - 0.5) * 22.0;
+    float pn = tNoise(wp * 0.05) * 0.6 + tNoise(wp * 0.17 + 11.0) * 0.28 + tNoise(wp * 0.63 + 5.0) * 0.12;
+    float tFlat = smoothstep(0.6, 0.9, tN.y);
+    float damp = smoothstep(0.5, 0.6, pn) * tWet * tFlat;
+    tPuddle = smoothstep(0.585, 0.61, pn) * tWet * tFlat;
+    diffuseColor.rgb *= 1.0 - 0.22 * damp - 0.25 * tPuddle;
   }
 `)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>

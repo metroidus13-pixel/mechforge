@@ -102,7 +102,6 @@ export interface RenderOptions {
   ao: boolean;
   /** Multisample anti-aliasing samples for the post-processing chain (0 = off). */
   msaa: number;
-  softShadows: boolean;
   /** Ultra colour grade pass (contrast, saturation, vignette). */
   grade: boolean;
   /** Sun shafts (High and up). */
@@ -148,14 +147,15 @@ export class Renderer {
   private fxaaPass: ShaderPass | null = null;
 
   constructor(private container: HTMLElement, opts: Partial<RenderOptions> = {}) {
-    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, softShadows: false, grade: false, ...opts };
+    this.opts = { bloom: true, shadows: true, pixelRatioCap: 1.75, shadowMapSize: 2048, ao: false, msaa: 4, grade: false, ...opts };
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.opts.pixelRatioCap));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = this.opts.grade ? 0.92 : 1.0;
     this.renderer.shadowMap.enabled = this.opts.shadows;
-    this.renderer.shadowMap.type = this.opts.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    // three 0.187: PCFSoftShadowMap was removed (it falls back to PCF with a warning); per-light shadow.radius sets the softness
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.className = 'game-canvas';
     container.appendChild(this.renderer.domElement);
 
