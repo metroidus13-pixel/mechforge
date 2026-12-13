@@ -4,7 +4,7 @@ import type { Loadout, PartDef, WeaponDef, WeaponSlot } from './types';
 import { WEAPON_SLOTS } from './types';
 import { resolveParts, resolveWeapons } from './stats';
 import { glowMaterial, cachedGeo } from '../engine/materials';
-import { isExtra, isUltra } from '../engine/gfxTier';
+import { isUltra } from '../engine/gfxTier';
 import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
@@ -395,7 +395,6 @@ export class MechModel {
         m.receiveShadow = true;
       }
     });
-    if (isExtra()) this.addFasteners();
     this.mergeRigid();
     this.update(0, { localVel: new THREE.Vector3(), grounded: true, boost: 0, twist: 0, aimPitch: 0, aimDistance: 60 });
     if (scale !== 1) {
@@ -412,70 +411,6 @@ export class MechModel {
    * material and a part tag never move relative to each other, so each such set becomes one mesh.
    * This cuts a mech's draw calls (and shadow draw calls) several times over without changing its look.
    */
-  /**
-   * Ultra only: every painted armour plate gets its fixings. Bolts follow the plate's top and bottom edges,
-   * inset from the chamfer and sitting on the bowed face, and tall plates get a row down each side.
-   * They join their bone's gunmetal mesh in mergeRigid, so this adds triangles but no draw calls.
-   */
-  private addFasteners(): void {
-    const K = mechMats();
-    const plates: THREE.Mesh[] = [];
-    const onHead = new Set<THREE.Object3D>();
-    this.head.traverse((o) => onHead.add(o));
-    this.root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh || !m.visible || !m.parent || m.userData.noMerge || onHead.has(m)) return;
-      const P = m.geometry.userData.plate;
-      if (!P || Math.min(P.w, P.h) < 0.3 || P.d > Math.min(P.w, P.h) * 0.8) return;
-      const mat = m.material as THREE.MeshStandardMaterial;
-      if (Array.isArray(m.material) || mat.emissiveIntensity > 0.5 && mat.emissive?.getHex()) return;
-      plates.push(m);
-    });
-    const geo = cachedGeo('fastener', () => {
-      const g = new THREE.CylinderGeometry(0.026, 0.03, 0.022, 6);
-      g.rotateX(Math.PI / 2);
-      return g;
-    });
-    const tmp = new THREE.Matrix4();
-    for (const m of plates) {
-      const { w, h, d, chamfer, taper, bulge } = m.geometry.userData.plate as { w: number; h: number; d: number; chamfer: number; taper: number; bulge: number };
-      const hw = w / 2, hh = h / 2;
-      const inset = Math.max(chamfer * 0.75, 0.065);
-      const face = (x: number, y: number) => {
-        const nx = THREE.MathUtils.clamp(x / hw, -1, 1), ny = THREE.MathUtils.clamp(y / hh, -1, 1);
-        return d / 2 + bulge * (1 - nx * nx) * (1 - 0.55 * ny * ny) + 0.004;
-      };
-      const pts: [number, number][] = [];
-      const row = (y: number, half: number) => {
-        const span = half - inset - chamfer * 0.5;
-        if (span < 0.05) return;
-        const n = THREE.MathUtils.clamp(Math.round((span * 2) / 0.3) + 1, 2, 5);
-        for (let i = 0; i < n; i++) pts.push([-span + (2 * span * i) / (n - 1), y]);
-      };
-      row(-hh + inset, hw);
-      row(hh - inset, hw * (1 - taper));
-      if (h > 1.0) {
-        const n = Math.min(4, Math.round(h / 0.45));
-        for (let i = 1; i < n; i++) {
-          const y = -hh + inset + ((h - inset * 2) * i) / n;
-          const t = (y + hh) / h;
-          const half = hw + (hw * (1 - taper) - hw) * t;
-          for (const s of [-1, 1]) pts.push([s * (half - inset - 0.01), y]);
-        }
-      }
-      m.updateMatrix();
-      for (const [x, y] of pts) {
-        const b = new THREE.Mesh(geo, K.bolt);
-        tmp.makeTranslation(x, y, face(x, y));
-        b.applyMatrix4(tmp.premultiply(m.matrix));
-        b.castShadow = false;
-        b.receiveShadow = true;
-        if (m.userData.slot) b.userData.slot = m.userData.slot;
-        m.parent!.add(b);
-      }
-    }
-  }
-
   private mergeRigid(): void {
     const groups: THREE.Object3D[] = [];
     this.root.traverse((o) => { if (!(o as THREE.Mesh).isMesh && !o.userData.noMerge) groups.push(o); });
