@@ -8,7 +8,7 @@ import { isUltra } from '../engine/gfxTier';
 import { diamond, group, mesh, plate, pyramid, rbox, sphere, torusZ, triPlate, triY, triZ, xcyl, ycyl, zcyl } from './geometry';
 import { buildWeaponModel, type WeaponModel } from '../weapons/weaponModels';
 import { armourPaint, mechMats } from './mechMaterials';
-import { actuator, boltRow, cable, hatch, jointHub, lens, V, vent } from './kit';
+import { actuator, boltCircle, boltRow, cable, hatch, jointHub, lens, V, vent } from './kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** The hull material set under the names the builders use (see mechMaterials for the actual finishes). */
@@ -504,7 +504,6 @@ export class MechModel {
     secondary: THREE.Material,
     glow: THREE.Material,
   ): LegRig {
-    const M = mats();
     const { L1, L2, t } = LD;
     const reverse = style === 'reverse' || style === 'stalker';
     const shaped = style === 'stalker' || style === 'pillar' || style === 'tri' || style === 'mimic';
@@ -521,15 +520,18 @@ export class MechModel {
     const knee = group(0, -L1, 0, 'knee');
     thigh.add(knee);
     if (shaped) {
-      knee.add(mesh(xcyl(t * 0.42, t * 0.95), M.frame, 0, 0, 0));
-      knee.add(mesh(xcyl(t * 0.25, t * 1.1), M.chrome, 0, 0, 0));
+      jointHub(knee, 0, 0, 0, t * 0.42, t * 1.0, side);
       this.buildShapedShin(knee, style, side, L2, t, primary, secondary, glow);
+      // ankle actuators either side of the shin and a hose bundle down the thigh, as on the plated legs
+      const kz = reverse ? -1 : 1;
+      const ax = style === 'pillar' ? 0.66 : style === 'mimic' ? 0.46 : style === 'tri' ? 0.52 : 0.36;
+      for (const s of [-1, 1] as const) actuator(knee, V(s * t * ax, -L2 * 0.4, -kz * t * 0.2), V(s * t * (ax - 0.06), -L2 * 0.93, -kz * t * 0.02), t * 0.065);
+      cable(thigh, `ths${style}${t}${L1}`, [V(side * t * 0.24, -t * 0.2, -kz * t * 0.4), V(side * t * 0.34, -L1 * 0.5, -kz * t * 0.46), V(side * t * 0.24, -L1 * 0.94, -kz * t * 0.28)], t * 0.05);
     } else this.buildStdShin(knee, style, side, L2, t, primary, secondary, glow);
 
     const ankle = group(0, -L2, 0, 'ankle');
     knee.add(ankle);
-    if (shaped) ankle.add(mesh(sphere(t * 0.36, 12), M.frame, 0, 0, 0));
-    else {
+    {
       // ankle: a universal-joint block between two yoke cheeks
       const K = mechMats();
       ankle.add(mesh(sphere(t * 0.3, 12), K.gunmetal, 0, 0, 0));
@@ -732,12 +734,13 @@ export class MechModel {
       knee.add(greave);
       knee.add(mesh(rbox(0.05, L2 * 0.4, 0.05), glow, side * t * 0.28, -L2 * 0.4, 0, false));
     } else {
-      const cap = new THREE.Mesh(cachedGeo('pillarKnee', () => new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), primary);
-      cap.scale.set(t * 0.55, t * 0.5, t * 0.55);
-      cap.rotation.x = Math.PI / 2;
-      cap.position.set(0, 0.02, t * 0.3);
-      cap.castShadow = true;
+      // armoured knee: a thick cap plate over a short upper guard, both bolted to the knee hub
+      const cap = mesh(plate(t * 0.96, t * 0.92, 0.3, 0.18, 0.28), primary, 0, -0.04, t * 0.5);
+      cap.rotation.x = 0.1;
       knee.add(cap);
+      const kg = mesh(plate(t * 0.7, t * 0.34, 0.2, 0.08, 0.2), secondary, 0, t * 0.44, t * 0.44);
+      kg.rotation.x = 0.5;
+      knee.add(kg);
       knee.add(mesh(ycyl(t * 0.34, t * 0.34, L2 * 0.3, 16), secondary, 0, -L2 * 0.15, 0));
       // flared greave: wider at the ankle, like a column base
       knee.add(mesh(ycyl(t * 0.42, t * 0.6, L2 * 0.68, 18), primary, 0, -L2 * 0.62, 0));
@@ -1270,8 +1273,30 @@ export class MechModel {
       const tube = new THREE.Mesh(cachedGeo(`cableS:${W}:${H}:${D}:${s}`, () => new THREE.TubeGeometry(curve, 12, 0.06, 6)), M.rubber);
       tube.castShadow = true;
       g.add(tube);
-      if (isUltra()) g.add(mesh(ycyl(0.11, 0.13, H * 0.5, 10), M.gunmetal, s * W * 0.25, cy + H * 0.45, -D * 0.36));
+      g.add(mesh(ycyl(0.11, 0.13, H * 0.5, 12), M.gunmetal, s * W * 0.25, cy + H * 0.45, -D * 0.36));
+      g.add(mesh(ycyl(0.08, 0.08, 0.03, 12), M.rubber, s * W * 0.25, cy + H * 0.7 + 0.01, -D * 0.36, false));
+      cable(g, `tcs2${W}${H}${D}${s}`, [V(s * W * 0.18, cy + H * 0.28, -D * 0.44), V(s * W * 0.4, cy + H * 0.08, -D * 0.5), V(s * (W * 0.48 + 0.1), 0.5 + H * 0.64, -D * 0.18)], 0.04, M.gunmetal);
     }
+    // per-shape engineering: straps, vents and fasteners that suit each hull
+    const st = this.torsoStyle;
+    const hubEnd: Record<string, number> = { orb: 0.55, prism: 0.54, wedge: 0.53, breaker: 0.55, mimic: 0.52 };
+    if (hubEnd[st]) for (const s of [-1, 1] as const) boltCircle(g, V(s * (W * hubEnd[st] + 0.01), 0.5 + H * 0.72, 0.05), 0.24, 6, 'x', 0.03);
+    if (st === 'orb') {
+      // steel reinforcing straps over the pressure hull
+      for (const s of [-1, 1] as const) {
+        const strap = mesh(torusZ(1, 0.045), M.steel, s * W * 0.2, cy, 0);
+        strap.rotation.y = Math.PI / 2;
+        strap.scale.set(D * 0.52 * 0.9 + 0.03, H * 0.58 * 0.9 + 0.03, 1);
+        g.add(strap);
+      }
+      for (const s of [-1, 1] as const) vent(g, s * W * 0.36, cy - H * 0.12, D * 0.3, W * 0.14, H * 0.16, 3, s * 0.75);
+    } else if (st === 'hex') {
+      for (const s of [-1, 1] as const) vent(g, s * W * 0.44, cy - H * 0.05, D * 0.3, D * 0.2, H * 0.24, 5, s * (Math.PI / 2 - Math.PI / 6));
+      boltRow(g, V(-W * 0.3, cy + H * 0.3, D * 0.55), V(W * 0.3, cy + H * 0.3, D * 0.55), 6, 0.03);
+    } else if (st === 'wedge') {
+      for (const s of [-1, 1] as const) vent(g, s * (W * 0.42 + 0.04), cy - H * 0.05, -D * 0.2, D * 0.32, H * 0.3, 5, s * Math.PI / 2);
+    }
+    hatch(g, 0, cy - H * 0.05, -D * 0.47, W * 0.26, H * 0.2, M.frame, Math.PI);
     g.add(mesh(ycyl(0.02, 0.035, 1.6, 6), M.frame, -W * 0.25, cy + H * 0.5 + 0.8, -D * 0.3));
     g.add(mesh(sphere(0.06, 6), glow, -W * 0.25, cy + H * 0.5 + 1.6, -D * 0.3, false));
     // markings ride on the chest plate (its front face is at local z = 0.19)
@@ -1391,7 +1416,10 @@ export class MechModel {
         brow.rotation.x = 0.35;
         h.add(brow);
         for (const s of [-1, 1]) {
-          const slit = mesh(rbox(0.32, 0.05, 0.05), glow, s * 0.17, 0.12, 0.66, false);
+          const rec = mesh(rbox(0.36, 0.1, 0.06, 0.02), mechMats().void, s * 0.17, 0.12, 0.64, false);
+          rec.rotation.z = s * 0.25;
+          h.add(rec);
+          const slit = mesh(rbox(0.3, 0.035, 0.05), glow, s * 0.17, 0.12, 0.665, false);
           slit.rotation.z = s * 0.25;
           h.add(slit);
           const horn = mesh(plate(0.08, 0.22, 0.9, 0.03, 0.6), secondary, s * 0.36, 0.32, -0.35);
@@ -1406,10 +1434,7 @@ export class MechModel {
         h.add(mesh(xcyl(0.42, 0.95, 20), primary, 0, 0.1, 0));
         for (const s of [-1, 1]) h.add(mesh(xcyl(0.46, 0.1, 20), M.frame, s * 0.45, 0.1, 0));
         h.add(mesh(rbox(0.7, 0.5, 0.18, 0.05), M.darkMetal, 0, 0.1, 0.38));
-        for (const [x, y] of [[0, 0.27], [-0.17, 0.1], [0.17, 0.1], [0, -0.07]] as const) {
-          h.add(mesh(zcyl(0.07, 0.08, 0.1, 12), M.chrome, x, y, 0.48));
-          h.add(mesh(zcyl(0.05, 0.05, 0.02, 12), glow, x, y, 0.54, false));
-        }
+        for (const [x, y] of [[0, 0.27], [-0.17, 0.1], [0.17, 0.1], [0, -0.07]] as const) lens(h, x, y, 0.5, 0.055, glow, 0.1);
         for (const s of [-1, 1]) h.add(mesh(ycyl(0.025, 0.04, 0.6, 6), M.frame, s * 0.52, 0.5, -0.1));
         break;
       }
@@ -1745,8 +1770,8 @@ export class MechModel {
       joint.add(mesh(sphere(t * 0.5, 14), mechMats().gunmetal, 0, 0, 0));
       jointHub(joint, -side * t * 0.42, 0, 0, t * 0.4, t * 0.7, side);
     } else {
-      joint.add(mesh(sphere(t * 0.55, 14), M.frame, 0, 0, 0));
-      joint.add(mesh(xcyl(t * 0.35, t * 1.4), M.chrome, -side * t * 0.4, 0, 0));
+      joint.add(mesh(sphere(t * 0.52, 14), mechMats().gunmetal, 0, 0, 0));
+      jointHub(joint, -side * t * 0.44, 0, 0, t * 0.38, t * 0.66, side);
     }
 
     const restUpper = -0.32;
@@ -1786,7 +1811,7 @@ export class MechModel {
     const elbow = group(0, -U, 0, 'elbow');
     elbow.rotation.x = -restUpper;
     upper.add(elbow);
-    if (!std) elbow.add(mesh(xcyl(t * 0.4, t * 0.9), M.frame, 0, 0, 0));
+    if (!std) jointHub(elbow, 0, 0, 0, t * 0.4, t * 0.92, side);
     // forearm extends forward (+Z)
     if (brk) {
       const glow = (this.root.userData.glow as THREE.Material | undefined) ?? glowMaterial('#56d4ff', 4);
@@ -1833,13 +1858,19 @@ export class MechModel {
       const fin = mesh(plate(t * 0.12, t * 0.5, F * 0.7, 0.04, 0.3), primary, 0, t * 0.5, F * 0.42);
       elbow.add(fin);
     } else this.buildStdForearm(elbow, part.style, side, F, t, primary, secondary);
-    if (!std && isUltra()) {
-      // forearm cooling slits, wrist collar and an elbow guard
-      for (let i = 0; i < 4; i++) elbow.add(mesh(rbox(t * 0.06, t * 0.4, 0.05), M.darkMetal, -side * (t * 0.42), 0, F * (0.25 + i * 0.09), false));
-      elbow.add(mesh(rbox(t * 0.95, t * 0.9, 0.14, 0.04), M.frame, 0, -0.02, F * 0.82));
-      const guard = mesh(plate(t * 0.8, t * 0.6, 0.14, 0.1, 0.2), primary, 0, 0.05, -t * 0.42);
-      guard.rotation.x = Math.PI * 0.55;
-      elbow.add(guard);
+    if (!std) {
+      // the same engineered hardware as the plated arms: elbow guard, wrist actuator, weapon cradle and feed line
+      const K = mechMats();
+      const cw = part.style === 'mimic' ? 0.8 : 0.92;
+      if (!brk) {
+        const guard = mesh(plate(t * 0.8, t * 0.6, 0.14, 0.1, 0.2), primary, 0, 0.05, -t * 0.42);
+        guard.rotation.x = Math.PI * 0.55;
+        elbow.add(guard);
+      }
+      if (!human) actuator(elbow, V(-side * t * (cw * 0.5 + 0.06), t * 0.12, F * 0.12), V(-side * t * (cw * 0.5 + 0.06), t * 0.06, F * 0.8), t * 0.075);
+      for (const s of [-1, 1] as const) elbow.add(mesh(rbox(0.07, t * 0.62, F * 0.3, 0.02), K.frame, s * t * (cw * 0.5 + 0.08), -t * 0.32, F * 0.7));
+      cable(elbow, `ffs${part.style}${t}${F}`, [V(0, -t * 0.34, F * 0.18), V(0, -t * 0.64, F * 0.42), V(0, -t * 0.4, F * 0.64)], t * 0.07);
+      vent(elbow, -side * t * (cw * 0.5 + 0.02), 0, F * 0.42, F * 0.3, t * 0.4, 4, -side * Math.PI / 2);
     }
     const mount = group(0, -t * 0.2, F * 0.75, 'mount');
     elbow.add(mount);
