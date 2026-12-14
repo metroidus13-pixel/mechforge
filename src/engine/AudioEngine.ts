@@ -1,5 +1,28 @@
 import * as THREE from 'three';
 import { Music } from './Music';
+import { SfxBank, type SfxSample } from './sfx/bank';
+
+const _dir = new THREE.Vector3();
+
+/** Sample voices that may sound at once. Past this, a new sound takes the place of the least audible one, or is dropped. */
+const MAX_VOICES = 64;
+
+interface Voice { gain: number; start: number; len: number; dry: AudioBufferSourceNode; tail: AudioBufferSourceNode; gd: GainNode; gt: GainNode }
+
+/** Bus compressor (glues the mix) then a fast peak limiter in front of the output, so stacked blasts never clip. */
+function masterChain(ctx: BaseAudioContext): AudioNode {
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -16;
+  comp.ratio.value = 5;
+  const lim = ctx.createDynamicsCompressor();
+  lim.threshold.value = -4;
+  lim.knee.value = 0;
+  lim.ratio.value = 20;
+  lim.attack.value = 0.001;
+  lim.release.value = 0.12;
+  comp.connect(lim).connect(ctx.destination);
+  return comp;
+}
 
 export type SfxKind =
   | 'machinegun' | 'autocannon' | 'shotgun' | 'sniper' | 'energyRifle' | 'laser' | 'missile' | 'rocket' | 'artillery' | 'melee'
@@ -10,6 +33,9 @@ export type SfxKind =
 /**
  * Procedural sound effects synthesised with the Web Audio API.
  * No external audio files: every sound is built from oscillators and filtered noise.
+ * Weapons, impacts, explosions and gun handling come from a bank rendered once at start-up (sfx/bank.ts): layered,
+ * with variants and an echo tail, played back with distance muffling. The rest (and anything not rendered yet) is
+ * synthesised live.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -27,18 +53,18 @@ export class AudioEngine {
   private musicEngine: Music | null = null;
   private wantTrack = '';
   private _musicVol = 0.5;
+  private bank = new SfxBank();
+  /** Sample voices currently sounding (capped, so big fights neither turn to mush nor load the audio thread). */
+  private active = new Set<Voice>();
 
   /** Must be called from a user gesture. */
   resume(): void {
     if (!this.ctx) {
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctor();
-      const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -16;
-      comp.ratio.value = 5;
       this.master = this.ctx.createGain();
       this.master.gain.value = this.volume;
-      this.master.connect(comp).connect(this.ctx.destination);
+      this.master.connect(masterChain(this.ctx));
       const len = this.ctx.sampleRate * 2;
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noise.getChannelData(0);
@@ -47,6 +73,9 @@ export class AudioEngine {
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = this._musicVol * 0.6;
       this.musicGain.connect(this.master);
+      // render the sound bank in the background (audio thread); live synth covers anything not ready yet. Never above
+      // 48 kHz: a 96/192 kHz device would only multiply its memory, and playback resamples it anyway
+      void this.bank.build(Math.min(48000, this.ctx.sampleRate));
     }
     if (this.musicMode !== this.wantMode) this.startMusic(this.wantMode);
     if (this.ctx.state === 'suspended') void this.ctx.resume();
@@ -64,7 +93,8 @@ export class AudioEngine {
     this.boostFilter.frequency.setTargetAtTime(400 + level * 1400, t, 0.1);
   }
 
-  play(kind: SfxKind, pos?: THREE.Vector3, vol = 1): void {
+  /** `rate` shifts a sample's pitch and speed (a heavier or lighter weapon of the same family). */
+  play(kind: SfxKind, pos?: THREE.Vector3, vol = 1, rate = 1): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     // Throttle identical sounds so rapid-fire weapons don't stack into noise.
@@ -76,12 +106,19 @@ export class AudioEngine {
 
     let gain = vol;
     let pan = 0;
+    let dist = 0;
     if (pos) {
-      const dist = pos.distanceTo(this.listenerPos);
+      dist = pos.distanceTo(this.listenerPos);
       gain *= 1 / (1 + dist * 0.025);
       if (gain < 0.02) return;
-      const dir = pos.clone().sub(this.listenerPos).normalize();
+      const dir = _dir.subVectors(pos, this.listenerPos).normalize();
       pan = THREE.MathUtils.clamp(dir.dot(this.listenerRight), -1, 1) * 0.8;
+    }
+    const sample = this.bank.pick(kind);
+    if (sample) {
+      if (this.active.size >= MAX_VOICES && !this.steal(ctx, gain)) { this.voiceStats.dropped++; return; }
+      this.voice(ctx, this.master, sample, now, gain, pan, dist, rate, true);
+      return;
     }
     const out = ctx.createGain();
     out.gain.value = gain;
@@ -90,6 +127,102 @@ export class AudioEngine {
     out.connect(panner).connect(this.master);
     this.synth(kind, out, now);
   }
+
+  /**
+   * One sample voice: the dry hit and its echo share a distance lowpass and a panner. Far away, the direct sound
+   * thins and dulls while the echo carries, the way a distant gun sounds.
+   */
+  private voice(ctx: BaseAudioContext, dest: AudioNode, s: SfxSample, t: number, gain: number, pan: number, dist: number, rate: number, track: boolean): void {
+    const r = rate * (1 + (Math.random() * 2 - 1) * s.recipe.jitter);
+    // the shared end of the voice: a panner if it is off to one side, a distance lowpass in front if it is far enough to dull
+    let lp: AudioNode = dest;
+    if (Math.abs(pan) > 0.01) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      panner.connect(lp);
+      lp = panner;
+    }
+    const cutoff = 20000 / (1 + dist / 50);
+    if (cutoff < 16000) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = Math.max(1400, cutoff);
+      f.Q.value = 0.5;
+      f.connect(lp);
+      lp = f;
+    }
+    const dry = ctx.createBufferSource();
+    dry.buffer = s.dry;
+    dry.playbackRate.value = r;
+    const gd = ctx.createGain();
+    gd.gain.value = gain / (1 + dist / 300);
+    dry.connect(gd).connect(lp);
+    const tail = ctx.createBufferSource();
+    tail.buffer = s.tail;
+    tail.playbackRate.value = r;
+    const gt = ctx.createGain();
+    gt.gain.value = gain * (1 + Math.min(1, dist / 200));
+    tail.connect(gt).connect(lp);
+    dry.start(t);
+    tail.start(t);
+    if (track) {
+      const v: Voice = { gain, start: t, len: s.tail.duration / r, dry, tail, gd, gt };
+      this.active.add(v);
+      tail.onended = () => { this.active.delete(v); };
+    }
+  }
+
+  /**
+   * At the voice cap: fade out the least audible voice (by its level and how far into its decay it is) if the new
+   * sound would be louder than it is now. False if the new sound should be dropped instead.
+   */
+  private steal(ctx: BaseAudioContext, gain: number): boolean {
+    const now = ctx.currentTime;
+    let worst: Voice | null = null;
+    let worstP = Infinity;
+    for (const v of this.active) {
+      const p = v.gain * Math.max(0.02, 1 - (now - v.start) / v.len);
+      if (p < worstP) { worstP = p; worst = v; }
+    }
+    if (!worst || worstP >= gain) return false;
+    for (const g of [worst.gd.gain, worst.gt.gain]) {
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(0, now + 0.03);
+    }
+    worst.dry.stop(now + 0.035);
+    worst.tail.stop(now + 0.035);
+    this.active.delete(worst);
+    this.voiceStats.stolen++;
+    return true;
+  }
+
+  /** How often the voice cap dropped a new sound or cut an old one short (diagnostics). */
+  readonly voiceStats = { dropped: 0, stolen: 0 };
+  /** Sample voices sounding now (diagnostics). */
+  get voiceCount(): number { return this.active.size; }
+
+  /**
+   * Test hook: render a list of sound events into an OfflineAudioContext through the same voice path and master
+   * chain the game uses. `dist` in metres, `pan` -1..1, `vol` as passed to play(). False if a sound is not in the bank.
+   */
+  async renderEvents(ctx: OfflineAudioContext, events: { kind: SfxKind; t: number; dist?: number; pan?: number; vol?: number; rate?: number }[]): Promise<boolean> {
+    await this.bank.build(Math.min(48000, ctx.sampleRate));
+    const master = ctx.createGain();
+    master.gain.value = this.volume;
+    master.connect(masterChain(ctx));
+    for (const e of events) {
+      const s = this.bank.pick(e.kind);
+      if (!s) return false;
+      const dist = e.dist ?? 8;
+      this.voice(ctx, master, s, e.t, (e.vol ?? 1) / (1 + dist * 0.025), e.pan ?? 0, dist, e.rate ?? 1, false);
+    }
+    return true;
+  }
+
+  /** Milliseconds the sound bank took to render (0 until done). */
+  get bankBuildMs(): number { return this.bank.buildMs; }
+  get bankTimings(): Record<string, number> { return this.bank.timings; }
 
   private synth(kind: SfxKind, out: AudioNode, t: number): void {
     switch (kind) {

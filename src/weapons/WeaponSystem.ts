@@ -52,6 +52,12 @@ const SFX: Record<WeaponDef['category'], SfxKind> = {
   laser: 'laser', missile: 'missile', rocket: 'rocket', artillery: 'artillery', melee: 'melee',
 };
 
+/** Pitch of each weapon's shot within its family: heavier guns lower, lighter or faster ones higher. */
+const SFX_RATE: Record<string, number> = {
+  mg_sentry: 0.9, ac_hammer: 0.86, er_ion: 1.16, er_lantern: 0.88, ha_colossus: 0.9,
+  ml_lance: 0.92, ml_ashbrand: 0.84, ml_herald: 1.08, ml_lamplighter: 1.12,
+};
+
 const _dir = new THREE.Vector3();
 const _muz = new THREE.Vector3();
 const _tmp = new THREE.Vector3();
@@ -183,7 +189,7 @@ export class WeaponSystem {
     if (s.def.magazine > 0) s.ammo--;
 
     m.model.getMuzzleWorld(s.slot, _muz);
-    audio.play(SFX[s.def.category], _muz, s.def.category === 'machinegun' ? 0.6 : 1);
+    audio.play(SFX[s.def.category], _muz, s.def.category === 'machinegun' ? 0.6 : 1, SFX_RATE[s.def.id] ?? 1);
 
     if (s.def.projectile === 'melee') {
       m.model.triggerSwing(s.slot);
