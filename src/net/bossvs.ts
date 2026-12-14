@@ -21,6 +21,7 @@ export const PVP_BOSSES: PvpBoss[] = [
 
 export const ABILITY_NAMES: Record<BossAbility, string> = {
   barrage: 'Barrage', stomp: 'Stomp', shield: 'Shield', blink: 'Blink', lance: 'Ice Lance', lightning: 'Lightning', vortex: 'Vortex',
+  charge: 'Charge', siege: 'Siege Battery', pounce: 'Pounce', lockdown: 'Lockdown',
 };
 
 export const ABILITY_TEXT: Record<BossAbility, string> = {
@@ -31,6 +32,10 @@ export const ABILITY_TEXT: Record<BossAbility, string> = {
   lance: 'Three lines of ice spikes race toward the aim point.',
   lightning: 'Five bolts strike the nearest foe, a beat behind.',
   vortex: 'Pulls nearby foes in, then bursts.',
+  charge: 'Draws a lane, winds up, then runs it down.',
+  siege: 'Anchors and walks rows of shells toward the aim point.',
+  pounce: 'Marks the aim point, then leaps onto it and slams.',
+  lockdown: 'Burning fields box in the aim point, with gaps to escape.',
 };
 
 export const pvpBoss = (id: string): PvpBoss => PVP_BOSSES.find((b) => b.id === id) ?? PVP_BOSSES[0];

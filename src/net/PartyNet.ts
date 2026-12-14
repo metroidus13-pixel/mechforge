@@ -68,7 +68,15 @@ export interface NetEnemy { i: number; k: string; p: [number, number, number]; h
   /** Weapons fired in the last moment (bit per weapon index); the guest fires them too. */
   w?: number;
   /** Wind-up tell: weapon index + progress (0..0.99). */
-  tl?: number }
+  tl?: number;
+  /** Ram: wind-up progress (0..1) or 2 while charging; `ry` its lane yaw. */
+  rm?: number;
+  ry?: number;
+  /** Support: id of the ally its aegis link is on. */
+  ln?: number;
+  /** Boss: phase index, and 1 during a recovery window. */
+  ph?: number;
+  bx?: number }
 
 export type StartInfo = { mode: ModeId; arena: ArenaId; players: RosterEntry[]; seed: number };
 
@@ -82,7 +90,7 @@ export type NetMsg =
   | { t: 'engaged' }
   | NetState
   | { t: 'dead'; by: number }
-  | { t: 'ability'; id: string; x: number; y: number; z: number; i?: number }
+  | { t: 'ability'; id: string; x: number; y: number; z: number; i?: number; s?: number; tg?: number }
   // co-op
   | { t: 'en'; list: NetEnemy[]; left?: number }
   | { t: 'hit'; i: number; amt: number }

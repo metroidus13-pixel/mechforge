@@ -23,7 +23,12 @@ import { PlayerController } from './PlayerController';
 import { PROVOKE_TIME, AIController } from '../ai/AIController';
 import { worldWalkable, regionAt } from '../expedition/world';
 import { ScenePlayer, type SceneDef } from './Scene';
-import { BossController, PVP_MANUAL, PVP_CD } from '../ai/BossController';
+import { BossController, PVP_MANUAL, PVP_CD, BOSS_RAM } from '../ai/BossController';
+import { Squad } from '../ai/Squad';
+import { ROLE_LABEL, ROLE_OF } from '../data/roles';
+import { Hazards } from '../ai/Hazards';
+import { RoleFx } from '../effects/RoleFx';
+import { ramImpact } from '../ai/AIController';
 import { pvpInfo, pvpScale, tunePvpBoss, ABILITY_NAMES } from '../net/bossvs';
 import { DMG_BREACH, DMG_HULL, DMG_LETHAL, type CombatContext } from './CombatContext';
 import type { WeaponDef } from '../mech/types';
@@ -100,6 +105,10 @@ export class Battle {
   private physics!: Physics;
   private effects!: Effects;
   private tells!: Telegraphs;
+  /** Enemy squad blackboard (only where the AI runs: solo or the co-op host). */
+  private squad = new Squad(() => this.ais, (m) => this.mechs.includes(m));
+  private hazards!: Hazards;
+  private roleFx!: RoleFx;
   private projectiles!: ProjectileSystem;
   private arena!: Arena;
   private rig!: CameraRig;
@@ -209,6 +218,12 @@ export class Battle {
     this.effects.shakeScale = this.opts.shake ? 1 : 0;
     this.projectiles = new ProjectileSystem(scene);
     this.tells = new Telegraphs(scene);
+    this.hazards = new Hazards(scene);
+    // co-op host: every denial field goes to the guest too (each game burns its own pilot)
+    this.hazards.onAdd = (h, owner) => {
+      if (this.coopHost) this.opts.online!.net.send({ t: 'ev', e: 'hz', d: { ...h, i: owner?.id ?? -1 } });
+    };
+    this.roleFx = new RoleFx(scene);
     let jamMsgT = -10;
     this.projectiles.onJam = (target, shooter) => {
       const now = performance.now() / 1000;
@@ -350,7 +365,8 @@ export class Battle {
       if (bossInfo) {
         m.reinforce(bossInfo.structureMult * DIFFICULTY.bossStructure);
         const bc = new BossController(m, bossInfo, this.renderer.scene, (text) => this.pushMessage(text, 'warn'));
-        if (this.coopHost) bc.onAiCast = (a, at) => this.opts.online!.net.send({ t: 'ability', id: a, x: at.x, y: at.y, z: at.z, i: m.id });
+        if (this.coopHost) bc.onAiCast = (a, at, seed, tg) => this.opts.online!.net.send({ t: 'ability', id: a, x: r2(at.x), y: r2(at.y), z: r2(at.z), i: m.id, s: seed, tg: tg ? this.slotOf(tg) : -1 });
+        bc.hazards = this.hazards;
         this.bosses.push(bc);
       }
       if (this.mission.modifier === 'armoured') m.reinforce(1.25);
@@ -391,7 +407,10 @@ export class Battle {
       if (leash) { ai.home = sp.pos.clone(); ai.leash = leash * 1.8; ai.aggroRange = cfg?.aggro ?? ai.aggroRange; }
       // big attacks come in turns; later Swarm waves and 4-5 star bounties let a third frame join in. Bosses are exempt.
       ai.tokenCap = bossInfo ? 0 : TOKEN_CAP + ((this.swarm && this.swarm.spec.level >= 2) || (this.mission.stars ?? 0) >= 4 ? 1 : 0);
+      ai.squad = this.squad;
+      ai.hazards = this.hazards;
       this.ais.push(ai);
+      if (bossInfo) { const bc = this.bosses.find((b) => b.mech === m); if (bc) bc.ai = ai; }
       if (late) { this.addMarker(m); this.pushMessage(`Reinforcement inbound: ${m.callsign}`, 'warn'); }
       if (at) this.addMarker(m);
       if (champ) this.markers.get(m.id)?.classList.add('champion');
@@ -402,6 +421,7 @@ export class Battle {
   private removeMech(m: Mech): void {
     const i = this.mechs.indexOf(m);
     if (i >= 0) this.mechs.splice(i, 1);
+    for (const a of this.ais) if (a.mech === m) this.squad.forget(a);
     this.ais = this.ais.filter((a) => a.mech !== m);
     const b = this.bosses.find((x) => x.mech === m);
     if (b) { b.dispose(); this.bosses = this.bosses.filter((x) => x !== b); }
@@ -854,7 +874,10 @@ export class Battle {
         if (typeof m.i === 'number') {
           const npc = this.npcs.get(m.i);
           const bc = npc && this.bosses.find((b) => b.mech === npc);
-          if (bc && npc.alive) bc.cast(m.id as BossAbility, new THREE.Vector3(m.x, m.y, m.z), this.ctx, true);
+          if (bc && npc.alive) {
+            if (typeof m.s === 'number') bc.replay(m.id as BossAbility, new THREE.Vector3(m.x, m.y, m.z), this.ctx, m.s, typeof m.tg === 'number' && m.tg >= 0 ? this.mechOfSlot(m.tg) : null);
+            else bc.cast(m.id as BossAbility, new THREE.Vector3(m.x, m.y, m.z), this.ctx, true);
+          }
           break;
         }
         const c = r && this.pvpBoss.get(r.mech);
@@ -1109,7 +1132,8 @@ export class Battle {
       b.update(combatLive ? dt : 0, ctx, combatLive ? (ai?.target ?? null) : null, !!ai?.canSee);
     }
 
-    // AI
+    // AI: the squad blackboard first (shared sightings, slots, the pilot's habits), then every frame
+    if (combatLive) this.squad.update(dt, this.ctx.time);
     for (const ai of this.ais) {
       if (!ai.mech.alive) continue;
       if (this.exp) {
@@ -1134,6 +1158,8 @@ export class Battle {
 
     this.projectiles.update(dt);
     this.tells.update(dt, this.renderer.camera.position, this.mechs, this.projectiles, this.physics, this.player);
+    this.hazards.update(combatLive ? dt : 0, ctx);
+    this.roleFx.update(dt, this.mechs);
     this.physics.step(dt);
     this.rig.update(dt, this.spectate?.alive ? this.spectate : this.player, this.physics, this.effects.shake);
     this.effects.listener.copy(this.renderer.camera.position);
@@ -1199,12 +1225,13 @@ export class Battle {
         const b = this.bosses.find((x) => x.mech.alive && x.engaged);
         if (!b) return null;
         const m = b.mech;
-        return { name: m.callsign, title: b.info.title, structure: m.structure, structureMax: m.stats.structure, armor: m.armor, armorMax: m.stats.armor, shielded: b.shielded };
+        return { name: m.callsign, title: b.info.title, structure: m.structure, structureMax: m.stats.structure, armor: m.armor, armorMax: m.stats.armor, shielded: b.shielded, exposed: m.exposed, phase: b.phase, phases: (b.info.phases?.length ?? 0) + 1, marks: b.info.phases?.map((q) => q.at) };
       })(),
       target: t
         ? {
             name: t.callsign,
-            archetype: ARCHETYPES[this.archOf.get(t) ?? 'scout']?.label ?? '',
+            // the label and its combat role (data/roles.ts), so a pilot learns what each frame will do
+            archetype: (() => { const id = this.archOf.get(t) ?? 'scout'; const r = ROLE_OF[id]; const l = ARCHETYPES[id]?.label ?? ''; return r && r !== 'boss' && ROLE_LABEL[r] !== l ? `${l} · ${ROLE_LABEL[r]}` : l; })(),
             structure: t.structure,
             structureMax: t.stats.structure,
             armor: t.armor,
@@ -1439,6 +1466,12 @@ export class Battle {
       for (let i = 0; i < st.length; i++) if (this.time - st[i].lastFire < 0.3) fw |= 1 << i;
       if (fw) e.w = fw;
       if (m.telegraph > 0 && m.telegraphWeapon >= 0) e.tl = m.telegraphWeapon + Math.min(0.99, Math.round(m.telegraph * 100) / 100);
+      // role tells: ram lane (wind-up progress, or 2 while charging) and its direction, the aegis link's ally
+      if (m.ramTele > 0 || m.ramRush) { e.rm = m.ramRush ? 2 : Math.round(m.ramTele * 100) / 100; e.ry = r2(m.ramYaw); }
+      if (m.linkTo && m.linkTo.alive) e.ln = m.linkTo.id;
+      if (m.exposed) e.bx = 1;
+      const bc = this.bosses.find((b) => b.mech === m);
+      if (bc) e.ph = bc.phase;
       // spawn details the first time (and every few seconds, in case a packet was lost)
       const last = c.seen.get(m.id) ?? -99;
       if (this.time - last > 3) {
@@ -1483,6 +1516,7 @@ export class Battle {
         if (e.b && def.boss) {
           const bc = new BossController(m, def.boss, this.renderer.scene, (text) => this.pushMessage(text, 'warn'));
           bc.grantAll();
+          bc.hazards = this.hazards;
           this.bosses.push(bc);
         }
       }
@@ -1515,12 +1549,22 @@ export class Battle {
         const p = e.tl - idx;
         if (m.telegraph <= 0 || p > m.telegraph || m.telegraph - p > 0.5) m.telegraph = Math.max(0.01, p);
       } else m.telegraph = 0;
+      m.ramTele = e.rm !== undefined && e.rm < 2 ? e.rm : 0;
+      const rush = e.rm === 2;
+      if (rush && !m.ramRush) this.ramHitDone.delete(m);
+      m.ramRush = rush;
+      if (e.ry !== undefined) m.ramYaw = e.ry;
+      m.linkTo = e.ln !== undefined ? this.npcs.get(e.ln) ?? null : null;
+      m.exposed = !!e.bx;
+      if (e.ph !== undefined) this.bosses.find((b) => b.mech === m)?.syncPhase(e.ph, this.ctx);
       m.lockTarget = e.tg >= 0 ? this.mechOfSlot(e.tg) : null;
       m.lockProgress = m.lockTarget ? m.stats.lockTime : 0;
     }
   }
   private npcCmd = new Map<Mech, ReturnType<typeof emptyCommand>>();
   private npcSeen = new Map<Mech, number>();
+  /** Guest: puppets whose current ram already hit us. */
+  private ramHitDone = new WeakSet<Mech>();
 
   /** Guest: drive the enemy puppets (their guns fire here, so their shots can hit us). */
   private coopGuestStep(dt: number, live: boolean): void {
@@ -1537,6 +1581,11 @@ export class Battle {
         m.telegraphCommit = spec ? spec.commit > 0 && (1 - m.telegraph) * windup <= spec.commit : m.telegraph > 0.7;
       } else m.telegraphCommit = false;
       m.update(dt, cmd, this.ctx);
+      // a host juggernaut charging down its lane: this game checks it against our own pilot
+      if (live && m.ramRush && !this.ramHitDone.has(m)) {
+        const big = m.model.scale > 1.4;
+        if (ramImpact(m, this.ctx, big ? BOSS_RAM.damage * DIFFICULTY.bossAbilityDamage : undefined, big ? BOSS_RAM.knock : undefined)) this.ramHitDone.add(m);
+      }
     }
     // wrecks of the last wave go when the next lands
   }
@@ -1664,6 +1713,13 @@ export class Battle {
 
   private coopEvent(e: string, d: Record<string, unknown>, from: number): void {
     const S = this.swarm;
+    if (e === 'hz') {
+      if (!this.coopGuest) return;
+      const h = d as unknown as { x: number; y: number; z: number; r: number; w: number; l: number; dps: number; team: number; i: number };
+      if (![h.x, h.y, h.z, h.r, h.w, h.l, h.dps].every((v) => typeof v === 'number' && Number.isFinite(v))) return;
+      this.hazards.add({ x: h.x, y: h.y, z: h.z, r: Math.min(20, h.r), w: h.w, l: Math.min(12, h.l), dps: h.dps, team: 1 }, this.npcs.get(h.i) ?? null, true);
+      return;
+    }
     if (e === 'quit') {
       const r = this.remotes.get(from);
       if (!r || r.gone) return;
@@ -1766,6 +1822,8 @@ export class Battle {
     for (const m of this.mechs) m.dispose(this.physics);
     this.effects?.dispose();
     this.tells?.dispose();
+    this.hazards?.dispose();
+    this.roleFx?.dispose();
     this.arena?.dispose();
     this.overlay?.remove();
     this.renderer.dispose();

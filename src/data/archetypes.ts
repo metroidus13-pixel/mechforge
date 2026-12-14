@@ -22,7 +22,7 @@ export const DEFAULT_PLAYER_LOADOUT: Loadout = {
 
 export type ArchetypeId = 'scout' | 'brawler' | 'sniper' | 'heavy' | 'tactical' | 'raider' | 'spotter' | 'rampart' | 'reaver' | 'marshal' | 'lancer' | 'ravager' | 'mimic_blade' | 'mimic_rifle' | 'mimic_templar' | 'boss_goliath' | 'boss_nightmare' | 'boss_colossus' | 'boss_warden' | 'boss_glacier' | 'boss_herald' | 'boss_maelstrom' | 'boss_anvil';
 
-export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink' | 'lance' | 'lightning' | 'vortex';
+export type BossAbility = 'barrage' | 'stomp' | 'shield' | 'blink' | 'lance' | 'lightning' | 'vortex' | 'charge' | 'siege' | 'pounce' | 'lockdown';
 
 /** Extra data for unique boss frames. */
 export interface BossInfo {
@@ -31,8 +31,11 @@ export interface BossInfo {
   structureMult: number;
   abilities: BossAbility[];
   reward: string; // rare part or weapon id, granted on the first kill
-  /** Phases: abilities added when structure falls below a fraction, with a line announced at the change. */
-  phases?: { at: number; add: BossAbility[]; line: string }[];
+  /**
+   * Phases: when structure falls below a fraction the boss breaks out with a shockwave, adds attacks and (tempo)
+   * shortens the breather between them (1 = the opening pace), with a line announced at the change.
+   */
+  phases?: { at: number; add: BossAbility[]; line: string; tempo?: number }[];
 }
 
 /** Tunable AI personality. The controller is shared; these numbers make it behave differently. */
@@ -389,7 +392,13 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['Goliath'],
     description: 'Foundry 7\'s rogue siege frame. Twice your height. Calls artillery barrages and stomps anything that gets close.',
     threat: 3.5,
-    boss: { title: 'Rogue Siege Frame', scale: 1.9, structureMult: 3.2, abilities: ['barrage', 'stomp'], reward: 'torso_goliath' },
+    boss: {
+      title: 'Rogue Siege Frame', scale: 1.9, structureMult: 3.2, abilities: ['barrage', 'stomp', 'charge'], reward: 'torso_goliath',
+      phases: [
+        { at: 0.6, add: ['siege'], tempo: 0.85, line: 'GOLIATH ANCHORS ITS SIEGE BATTERY. The shelling will walk toward you: find the gaps.' },
+        { at: 0.3, add: [], tempo: 0.7, line: 'GOLIATH VENTS ITS LIMITERS. Faster now, but every charge leaves it open.' },
+      ],
+    },
     loadout: {
       name: 'Goliath',
       parts: {
@@ -411,7 +420,13 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['Nightmare'],
     description: 'A stealth hunter that blinks across the yard and hides behind an energy shield when hurt.',
     threat: 3.5,
-    boss: { title: 'Phantom Hunter', scale: 1.55, structureMult: 2.6, abilities: ['blink', 'shield', 'barrage'], reward: 'head_nightmare' },
+    boss: {
+      title: 'Phantom Hunter', scale: 1.55, structureMult: 2.6, abilities: ['blink', 'shield', 'barrage'], reward: 'head_nightmare',
+      phases: [
+        { at: 0.65, add: ['pounce'], tempo: 0.85, line: 'NIGHTMARE STARTS HUNTING. When it marks you, leave the circle.' },
+        { at: 0.35, add: ['charge'], tempo: 0.7, line: 'NIGHTMARE GOES FERAL. Read the lanes and the marks.' },
+      ],
+    },
     loadout: {
       name: 'Nightmare',
       parts: {
@@ -433,7 +448,13 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['Colossus'],
     description: 'The Red Mesa warlord\'s war machine. Artillery storms, ground-shaking stomps and an energy shield.',
     threat: 4.5,
-    boss: { title: 'Warlord\'s War Machine', scale: 2.2, structureMult: 4.0, abilities: ['barrage', 'stomp', 'shield'], reward: 'ha_colossus' },
+    boss: {
+      title: 'Warlord\'s War Machine', scale: 2.2, structureMult: 4.0, abilities: ['barrage', 'stomp', 'shield', 'lockdown'], reward: 'ha_colossus',
+      phases: [
+        { at: 0.65, add: ['siege'], tempo: 0.85, line: 'COLOSSUS TAKES COMMAND OF THE FIELD. Its battery walks the ground now.' },
+        { at: 0.35, add: ['charge'], tempo: 0.72, line: 'COLOSSUS ADVANCES IN PERSON. Dodge the charge and hit it while it recovers.' },
+      ],
+    },
     loadout: {
       name: 'Colossus',
       parts: {
@@ -455,7 +476,13 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['Ashen Warden'],
     description: 'Keeper of the Ashfall Crucible. Stomps, blinks behind you and calls down artillery. Strikes in patterns you can learn.',
     threat: 4,
-    boss: { title: 'Keeper of the Crucible', scale: 2.0, structureMult: 3.0, abilities: ['stomp', 'blink', 'barrage'], reward: 'ml_ashbrand' },
+    boss: {
+      title: 'Keeper of the Crucible', scale: 2.0, structureMult: 3.0, abilities: ['stomp', 'blink', 'barrage'], reward: 'ml_ashbrand',
+      phases: [
+        { at: 0.6, add: ['pounce'], tempo: 0.85, line: 'THE WARDEN STOKES THE CRUCIBLE. It leaps on whoever it marks.' },
+        { at: 0.3, add: ['lockdown'], tempo: 0.72, line: 'THE WARDEN SEALS THE CRUCIBLE. The floor burns: keep to the gaps.' },
+      ],
+    },
     loadout: {
       name: 'Ashen Warden',
       parts: {
@@ -477,7 +504,12 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['Hoarfrost'],
     description: 'Custodian of the Frostline Reservoir. Sends ice lances racing across the floor, stomps, and shields itself.',
     threat: 4.5,
-    boss: { title: 'Reservoir Custodian', scale: 2.1, structureMult: 3.8, abilities: ['lance', 'stomp', 'shield'], reward: 'pwr_cryo' },
+    boss: {
+      title: 'Reservoir Custodian', scale: 2.1, structureMult: 3.8, abilities: ['lance', 'stomp', 'shield'], reward: 'pwr_cryo',
+      phases: [
+        { at: 0.5, add: ['charge'], tempo: 0.8, line: 'HOARFROST TEARS FREE OF ITS MOORINGS. It will slide at you: step aside.' },
+      ],
+    },
     loadout: {
       name: 'Hoarfrost',
       parts: {
@@ -499,7 +531,13 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['The Herald'],
     description: 'The first Mimic the Anvil printed at full size. Blinks, calls lightning that tracks you, and duels with a storm blade.',
     threat: 5,
-    boss: { title: 'The First Mimic', scale: 2.3, structureMult: 4.2, abilities: ['blink', 'lightning', 'stomp'], reward: 'ml_herald' },
+    boss: {
+      title: 'The First Mimic', scale: 2.3, structureMult: 4.2, abilities: ['blink', 'lightning', 'stomp'], reward: 'ml_herald',
+      phases: [
+        { at: 0.6, add: ['pounce'], tempo: 0.85, line: 'THE HERALD COPIES YOUR DASH. It strikes where it marks.' },
+        { at: 0.3, add: ['charge'], tempo: 0.7, line: 'THE HERALD FIGHTS LIKE A PILOT NOW. Punish it after every charge.' },
+      ],
+    },
     loadout: {
       name: 'The Herald',
       parts: {
@@ -521,7 +559,12 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     callsign: ['Maelstrom'],
     description: 'A Kessler siege-diver that never surfaced. Drags you into its vortex, then bursts; barrages and shields.',
     threat: 5,
-    boss: { title: 'The Drowned Siege-Diver', scale: 2.3, structureMult: 4.2, abilities: ['vortex', 'barrage', 'shield'], reward: 'arm_pearl' },
+    boss: {
+      title: 'The Drowned Siege-Diver', scale: 2.3, structureMult: 4.2, abilities: ['vortex', 'barrage', 'shield'], reward: 'arm_pearl',
+      phases: [
+        { at: 0.5, add: ['charge', 'lockdown'], tempo: 0.8, line: 'MAELSTROM FLOODS ITS BALLAST. It rams and burns the floor around you.' },
+      ],
+    },
     loadout: {
       name: 'Maelstrom',
       parts: {
@@ -546,8 +589,8 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeDef> = {
     boss: {
       title: 'Forge-Mind of Harrow', scale: 2.7, structureMult: 5.2, abilities: ['barrage', 'stomp'], reward: 'torso_anvil',
       phases: [
-        { at: 0.7, add: ['lightning', 'blink'], line: 'THE ANVIL: PATTERN ADAPTING. LIGHTNING AND BLINK ONLINE.' },
-        { at: 0.4, add: ['lance', 'vortex', 'shield'], line: 'THE ANVIL: ALL PATTERNS RELEASED. IT IS FIGHTING LIKE EVERY BOSS AT ONCE.' },
+        { at: 0.7, add: ['lightning', 'blink', 'pounce'], tempo: 0.85, line: 'THE ANVIL: PATTERN ADAPTING. LIGHTNING, BLINK AND POUNCE ONLINE.' },
+        { at: 0.4, add: ['lance', 'vortex', 'shield', 'charge', 'siege', 'lockdown'], tempo: 0.7, line: 'THE ANVIL: ALL PATTERNS RELEASED. IT IS FIGHTING LIKE EVERY BOSS AT ONCE.' },
       ],
     },
     loadout: {
