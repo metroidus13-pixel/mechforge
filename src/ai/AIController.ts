@@ -3,12 +3,31 @@ import type { AIProfile, ArchetypeId } from '../data/archetypes';
 import type { CombatContext } from '../game/CombatContext';
 import { emptyCommand, type Mech, type MechCommand } from '../game/Mech';
 import type { WeaponState } from '../weapons/WeaponSystem';
+import { LUNGE, TELLS, TOKEN_CAP, type TellSpec } from '../data/telegraphs';
 
 export type AIState = 'patrol' | 'engage' | 'charge' | 'flank' | 'reposition' | 'retreat' | 'search' | 'evade';
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
+// scratch for the per-frame update (no allocations in the hot path)
+const _eye = new THREE.Vector3();
+const _aim = new THREE.Vector3();
+const _org = new THREE.Vector3();
+const _ray = new THREE.Vector3();
+const _push = new THREE.Vector3();
+const _dirT = new THREE.Vector2();
+const _move = new THREE.Vector2();
+const _tw = new THREE.Vector2();
+const _sep = new THREE.Vector2();
+
+/**
+ * Attack tokens: frames that are winding up a big attack on a target. Per kind (0 sight-line shots, 1 shells,
+ * 2 lunges) only `tokenCap` of them may do so at once, so big hits come in turns instead of all landing in the
+ * same second, and the pilot never has more tells of one kind to read than they can answer.
+ */
+const tokenHolders = new WeakMap<Mech, AIController[][]>();
+const tokenKind = (w: WeaponState | null): number => (!w ? 2 : w.def.projectile === 'artillery' ? 1 : 0);
 
 /**
  * Shared combat brain. Perception (sensor range, FOV, line of sight), a state machine for tactics,
@@ -49,6 +68,30 @@ export class AIController {
   private spotT = 0;
   private flankSide = Math.random() < 0.5 ? -1 : 1;
   private wanderT = 0;
+  /** Heavy shot being wound up (data/telegraphs.ts). */
+  private charge: WeaponState | null = null;
+  private chargeIdx = -1;
+  private chargeT = 0;
+  private chargeSpec: TellSpec | null = null;
+  private committed = false;
+  /** Melee lunge: crouch (lungeT ≥ 0), then rush (rushT ≥ 0). */
+  private lungeT = -1;
+  private rushT = -1;
+  private lungeCd = 0;
+  private meleeIdx = -1;
+  /** Seconds the target has kept its guns on this frame (flankers juke, snipers relocate). */
+  private aimedT = 0;
+  private evadeCd = 0;
+  /** Share of total health lost recently (decays ~55% a second); `hpPrev` is the last sample. */
+  private hurt = 0;
+  private hpPrev = -1;
+  /** True while this frame holds an attack token on its target; `holdStamp` is the last time it confirmed it. */
+  holding = false;
+  holdKind = 0;
+  holdStamp = 0;
+  private now = 0;
+  /** How many frames may wind up a big attack on one target at once; 0 = no limit (bosses). */
+  tokenCap = TOKEN_CAP;
   /** Expedition: only notice enemies this close (unless shot), and forget them past `leash` from `home`. */
   aggroRange = Infinity;
   home: THREE.Vector3 | null = null;
@@ -57,6 +100,7 @@ export class AIController {
   constructor(readonly mech: Mech, readonly profile: AIProfile, readonly archetype: ArchetypeId, private navPoints: THREE.Vector3[], private arenaHalf: number) {
     this.lastPos.copy(mech.position);
     this.reaction = profile.reaction;
+    this.meleeIdx = mech.weapons.states.findIndex((w) => w.def.projectile === 'melee');
   }
 
   private enemiesOf(ctx: CombatContext): Mech[] {
@@ -88,7 +132,7 @@ export class AIController {
 
   private perceive(ctx: CombatContext): void {
     const m = this.mech;
-    const eye = this.eye(new THREE.Vector3());
+    const eye = this.eye(_eye);
     let best: Mech | null = null;
     let bestScore = Infinity;
     let seenAny = false;
@@ -134,6 +178,9 @@ export class AIController {
     const m = this.mech;
     const p = this.profile;
     const t = this.target;
+    const hp = m.structure + m.armor;
+    this.hurt = this.hurt * 0.82 + (this.hpPrev >= 0 ? Math.max(0, this.hpPrev - hp) : 0) / Math.max(1, m.stats.structure + m.stats.armor);
+    this.hpPrev = hp;
     if (!t) {
       this.setState(ctx.time - this.lastSeenTime < 10 && this.lastSeenTime > 0 ? 'search' : 'patrol');
       return;
@@ -153,13 +200,26 @@ export class AIController {
     }
     if (this.state === 'retreat' && this.stateTime < 5) return;
 
+    // juke: a flanker that has been tracked for a moment breaks the line with a boosted sidestep
+    if (this.state === 'evade' && this.stateTime < 0.9) return;
+    if (p.flanker && this.evadeCd <= 0 && this.aimedT > 0.6 && this.lungeT < 0 && this.rushT < 0 && !this.charge) {
+      this.setState('evade');
+      this.evadeCd = 3 + Math.random() * 1.5;
+      this.strafeDir *= -1;
+      this.flankSide *= -1;
+      this.cmd.jump = Math.random() < 0.6;
+      return;
+    }
+
     if (p.meleeHunter) {
       this.setState('charge');
       return;
     }
     if (this.archetype === 'sniper' || this.archetype === 'spotter' || this.archetype === 'lancer') {
       const tooClose = dist < p.preferredRange[0] * 0.75;
-      if (this.state !== 'reposition' && (tooClose || this.stateTime > p.repositionAfter || !this.visible)) {
+      // taking real punishment at its firing spot, a marksman relocates instead of trading shots
+      const pressured = this.stateTime > 2.5 && this.hurt > 0.07;
+      if (this.state !== 'reposition' && !this.charge && (tooClose || pressured || this.stateTime > p.repositionAfter || !this.visible)) {
         this.setState('reposition');
         return;
       }
@@ -266,9 +326,12 @@ export class AIController {
     const m = this.mech;
     const p = this.profile;
     const c = this.cmd;
+    this.now = ctx.time;
     this.stateTime += dt;
     this.retreatCd -= dt;
     this.dodgeCd -= dt;
+    this.evadeCd -= dt;
+    this.lungeCd -= dt;
     c.jump = false;
     c.reload = false;
     c.firePrimary = c.fireSecondary = false;
@@ -276,16 +339,16 @@ export class AIController {
     this.perceiveT -= dt;
     if (this.perceiveT <= 0) { this.perceiveT = 0.2; this.perceive(ctx); }
     this.thinkT -= dt;
-    if (this.thinkT <= 0) { this.thinkT = 0.25; this.think(ctx); this.chooseDestination(ctx); }
+    if (this.thinkT <= 0) { this.thinkT = 0.25; this.trackAimedAt(0.25); this.think(ctx); this.chooseDestination(ctx); }
     if (this.target && this.reaction > 0) this.reaction -= dt;
 
     const t = this.target;
     const toT = t ? tmpA.subVectors(t.position, m.position).setY(0) : null;
     const dist = toT ? toT.length() : Infinity;
-    const dirT = toT && dist > 0.01 ? new THREE.Vector2(toT.x / dist, toT.z / dist) : new THREE.Vector2();
+    const dirT = toT && dist > 0.01 ? _dirT.set(toT.x / dist, toT.z / dist) : _dirT.set(0, 0);
 
     /* movement intent */
-    const move = new THREE.Vector2();
+    const move = _move.set(0, 0);
     let wantBoost = false;
     if (this.state === 'engage' && t) {
       let [lo, hi] = p.preferredRange;
@@ -309,8 +372,12 @@ export class AIController {
       wantBoost = dist > 18;
       this.strafeT -= dt;
       if (this.strafeT <= 0) { this.strafeT = 2; this.strafeDir *= -1; }
-      if (dist > 18 && dist < 90) move.add(new THREE.Vector2(-dirT.y, dirT.x).multiplyScalar(this.strafeDir * 0.35));
+      if (dist > 18 && dist < 90) { move.x += -dirT.y * this.strafeDir * 0.35; move.y += dirT.x * this.strafeDir * 0.35; }
       if (!this.visible) move.copy(this.towards(this.lastSeen));
+    } else if (this.state === 'evade' && t) {
+      // boosted sidestep, slightly away from the target
+      move.set(-dirT.y * this.strafeDir - dirT.x * 0.25, dirT.x * this.strafeDir - dirT.y * 0.25);
+      wantBoost = true;
     } else if (this.hasDest) {
       move.copy(this.towards(this.dest));
       const dd = Math.hypot(this.dest.x - m.position.x, this.dest.z - m.position.z);
@@ -324,10 +391,10 @@ export class AIController {
     this.unstick(move, dt);
     c.move.copy(move);
     const energyFrac = m.energy / m.stats.energyCapacity;
-    c.boost = wantBoost && energyFrac > 1 - p.boostUse * 0.8 && move.lengthSq() > 0.1;
+    c.boost = wantBoost && energyFrac > 1 - p.boostUse * (this.state === 'evade' ? 1 : 0.8) && move.lengthSq() > 0.1;
 
     /* evasion: react to projectiles heading this way */
-    if (this.dodgeCd <= 0 && t && this.reaction <= 0) {
+    if (this.dodgeCd <= 0 && t && this.reaction <= 0 && this.lungeT < 0) {
       const threats = ctx.projectiles.threatsTo(m, 0.9);
       if (threats > 0) {
         this.dodgeCd = 0.9;
@@ -340,17 +407,171 @@ export class AIController {
       }
     }
 
+    /* melee lunge: plant, glow, then rush */
+    if (this.lungeT >= 0 || this.rushT >= 0 || (p.meleeHunter && this.state === 'charge')) this.stepLunge(dt, dist, dirT);
+
     /* aiming */
     this.aim(dt, ctx);
     c.jumpHeld = c.jump || (m.airborne && m.velocity.y > -2 && this.state !== 'patrol' && Math.random() < 0.5);
 
     /* firing */
+    if (this.charge) this.stepCharge(dt, ctx, dist);
     if (t && this.visible && this.reaction <= 0) this.fire(ctx, dist);
+    if (!this.charge && this.lungeT < 0) { m.telegraph = 0; m.telegraphCommit = false; }
+    if (this.holding && !this.charge && this.lungeT < 0 && this.rushT < 0) this.releaseToken();
+    if (this.holding) this.holdStamp = ctx.time;
     return c;
   }
 
+  /** Stop every wind-up at once (stagger, phase change, death). */
+  cancelTells(): void {
+    this.charge = null;
+    this.committed = false;
+    if (this.lungeT >= 0) this.lungeCd = 1.2;
+    this.lungeT = this.rushT = -1;
+    this.mech.telegraph = 0;
+    this.mech.telegraphCommit = false;
+    this.releaseToken();
+  }
+
+  /* ───────── attack tokens ───────── */
+
+  private takeToken(t: Mech, kind: number): boolean {
+    if (this.tokenCap <= 0) return true;
+    let lists = tokenHolders.get(t);
+    if (!lists) tokenHolders.set(t, (lists = [[], [], []]));
+    if (this.holding && this.holdKind !== kind) this.releaseToken();
+    const list = lists[kind];
+    // drop holders that died, moved on, or stopped updating (removed from the battle, asleep)
+    for (let i = list.length - 1; i >= 0; i--) {
+      const h = list[i];
+      if (h !== this && (!h.mech.alive || !h.holding || h.holdKind !== kind || h.target !== t || this.now - h.holdStamp > 0.5)) list.splice(i, 1);
+    }
+    if (!list.includes(this)) {
+      if (list.length >= this.tokenCap) return false;
+      list.push(this);
+    }
+    this.holding = true;
+    this.holdKind = kind;
+    this.holdStamp = this.now;
+    return true;
+  }
+
+  private releaseToken(): void {
+    if (!this.holding) return;
+    this.holding = false;
+    const t = this.target;
+    const list = t ? tokenHolders.get(t)?.[this.holdKind] : undefined;
+    if (list) { const i = list.indexOf(this); if (i >= 0) list.splice(i, 1); }
+  }
+
+  /** How long the target has kept its aim on this frame (checked every think tick). */
+  private trackAimedAt(step: number): void {
+    const t = this.target;
+    if (!t || !this.visible) { this.aimedT = 0; return; }
+    const m = this.mech;
+    // distance from this frame to the target's line of fire (its eye → aim point)
+    _org.set(t.position.x, t.position.y + t.model.height * 0.8, t.position.z);
+    _ray.subVectors(t.aimPoint, _org);
+    const len = _ray.length();
+    if (len < 1) { this.aimedT = 0; return; }
+    _ray.divideScalar(len);
+    const c = m.center;
+    tmpB.subVectors(c, _org);
+    const along = tmpB.dot(_ray);
+    const off = along > 0 ? tmpB.addScaledVector(_ray, -along).length() : Infinity;
+    if (off < m.model.radius * 1.8 + 1) this.aimedT += step;
+    else this.aimedT = Math.max(0, this.aimedT - step * 2);
+  }
+
+  /* ───────── heavy shot wind-up ───────── */
+
+  private beginCharge(w: WeaponState, idx: number, spec: TellSpec): void {
+    this.charge = w;
+    this.chargeIdx = idx;
+    this.chargeT = 0; // starts while the weapon still cools down (fire() waits until cooldown ≤ windup)
+    this.chargeSpec = spec;
+    this.committed = false;
+  }
+
+  private stepCharge(dt: number, ctx: CombatContext, dist: number): void {
+    const w = this.charge!;
+    const spec = this.chargeSpec!;
+    const m = this.mech;
+    const t = this.target;
+    if (!t || !t.alive || !this.visible || m.staggerT > 0 || m.overheated || w.reloading || dist > w.def.range * 1.15 || this.state === 'evade') {
+      this.cancelTells();
+      return;
+    }
+    this.chargeT += dt;
+    const left = spec.windup - this.chargeT;
+    if (!this.committed && spec.commit > 0 && left <= spec.commit) {
+      // lock the aim: lead the target as it moves now; a pilot who changes course at the flash slips the shot
+      this.committed = true;
+      const speed = w.def.projectileSpeed;
+      const flight = speed > 0 ? t.center.distanceTo(m.center) / speed : 0;
+      this.cmd.aimPoint.copy(t.center).addScaledVector(t.velocity, (left + flight) * 0.9).add(this.aimErr);
+    }
+    m.telegraph = Math.min(1, this.chargeT / spec.windup);
+    m.telegraphWeapon = this.chargeIdx;
+    m.telegraphCommit = this.committed;
+    // brace: the frame plants itself for the shot
+    this.cmd.move.multiplyScalar(spec.brace);
+    this.cmd.boost = false;
+    if (left > 0 || w.cooldown > 0) return;
+    const aimDir = Math.atan2(this.cmd.aimPoint.x - m.position.x, this.cmd.aimPoint.z - m.position.z);
+    // wait (still telegraphed) for the torso to come round, but not for long
+    if (Math.abs(wrap(aimDir - m.torsoYaw)) > 0.35 && left > -0.6) return;
+    if (Math.abs(wrap(aimDir - m.torsoYaw)) <= 0.35) m.weapons.tryFire(w, ctx);
+    this.charge = null;
+    this.committed = false;
+  }
+
+  /* ───────── melee lunge ───────── */
+
+  private stepLunge(dt: number, dist: number, dirT: THREE.Vector2): void {
+    const m = this.mech;
+    const t = this.target;
+    const c = this.cmd;
+    const melee = this.meleeIdx >= 0 ? m.weapons.states[this.meleeIdx] : null;
+    if (!t || !t.alive || !melee || m.staggerT > 0) { if (this.lungeT >= 0 || this.rushT >= 0) this.cancelTells(); return; }
+    const gap = dist - t.model.radius - m.model.radius;
+    if (this.lungeT < 0 && this.rushT < 0) {
+      if (this.lungeCd > 0 || !this.visible || this.reaction > 0 || gap < LUNGE.min || gap > LUNGE.max || !m.grounded || this.charge) return;
+      if (!this.takeToken(t, 2)) { this.lungeCd = 0.6; return; }
+      this.lungeT = 0;
+      m.model.land(0.55); // crouch into it
+    }
+    if (this.lungeT >= 0) {
+      this.lungeT += dt;
+      c.move.multiplyScalar(0.12);
+      c.boost = false;
+      c.jump = false;
+      m.telegraph = Math.min(1, this.lungeT / LUNGE.windup);
+      m.telegraphWeapon = this.meleeIdx;
+      m.telegraphCommit = this.lungeT > LUNGE.windup * 0.7;
+      if (this.lungeT >= LUNGE.windup) {
+        this.lungeT = -1;
+        this.rushT = 0;
+        m.push(_push.set(dirT.x, 0, dirT.y), LUNGE.push);
+        m.telegraph = 0;
+        m.telegraphCommit = false;
+      }
+      return;
+    }
+    // rush: straight in on boost until the blade is in reach
+    this.rushT += dt;
+    c.move.set(dirT.x, dirT.y);
+    c.boost = true;
+    if (gap < melee.def.range * 0.9 || this.rushT > LUNGE.rush) {
+      this.rushT = -1;
+      this.lungeCd = LUNGE.cooldown * (0.8 + Math.random() * 0.4);
+      this.releaseToken();
+    }
+  }
+
   private towards(p: THREE.Vector3): THREE.Vector2 {
-    const v = new THREE.Vector2(p.x - this.mech.position.x, p.z - this.mech.position.z);
+    const v = _tw.set(p.x - this.mech.position.x, p.z - this.mech.position.z);
     const l = v.length();
     return l > 0.01 ? v.divideScalar(l) : v;
   }
@@ -359,12 +580,11 @@ export class AIController {
   private avoid(move: THREE.Vector2, ctx: CombatContext): void {
     const m = this.mech;
     if (move.lengthSq() < 0.01) return;
-    const origin = new THREE.Vector3(m.position.x, m.position.y + 2.2, m.position.z);
+    const origin = _org.set(m.position.x, m.position.y + 2.2, m.position.z);
     const base = Math.atan2(move.x, move.y);
     const look = 6 + m.horizontalSpeed * 0.6;
     const probe = (a: number) => {
-      const d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
-      const h = ctx.physics.raycast(origin, d, look, undefined, true);
+      const h = ctx.physics.raycast(origin, _ray.set(Math.sin(a), 0, Math.cos(a)), look, undefined, true);
       return h ? h.distance : look;
     };
     const f = probe(base);
@@ -383,7 +603,7 @@ export class AIController {
       const dx = m.position.x - o.position.x, dz = m.position.z - o.position.z;
       const d = Math.hypot(dx, dz);
       const minD = (o.model.radius + m.model.radius) * 2.2;
-      if (d < minD && d > 0.01) move.add(new THREE.Vector2(dx / d, dz / d).multiplyScalar((1 - d / minD) * 1.2));
+      if (d < minD && d > 0.01) move.add(_sep.set(dx / d, dz / d).multiplyScalar((1 - d / minD) * 1.2));
     }
     const lim = this.arenaHalf - 10;
     if (m.position.x > lim) move.x -= 1;
@@ -431,8 +651,12 @@ export class AIController {
       c.aimPoint.set(look.x, m.position.y + m.model.height * 0.7, look.z);
       return;
     }
-    const aimAt = this.visible ? t.center.clone() : this.lastSeen.clone().setY(t.position.y + t.model.height * 0.55);
-    const ref = this.primaryRef();
+    // a locked heavy shot keeps the aim it committed to
+    if (this.committed) return;
+    const aimAt = this.visible ? _aim.copy(t.center) : _aim.copy(this.lastSeen).setY(t.position.y + t.model.height * 0.55);
+    // while winding up a direct-fire heavy shot, lead with that weapon (a beam needs no lead)
+    const ch = this.charge && this.charge.def.projectile !== 'artillery' ? this.charge : null;
+    const ref = ch ?? this.primaryRef();
     const speed = ref?.def.projectileSpeed ?? 0;
     const dist = aimAt.distanceTo(m.center);
     if (speed > 0 && this.visible) {
@@ -464,9 +688,11 @@ export class AIController {
     const p = this.profile;
     const aimDir = Math.atan2(this.cmd.aimPoint.x - m.position.x, this.cmd.aimPoint.z - m.position.z);
     const aligned = Math.abs(wrap(aimDir - m.torsoYaw)) < 0.3;
-    if (!aligned) return;
+    if (!aligned || m.staggerT > 0) return;
     this.spotT += 0.016;
-    for (const w of m.weapons.states) {
+    const states = m.weapons.states;
+    for (let i = 0; i < states.length; i++) {
+      const w = states[i];
       const d = w.def;
       if (m.heat + d.heat > p.heatLimit && d.heat > 1) continue;
       if (m.energy - d.energy < m.stats.energyCapacity * 0.15 && d.energy > 0 && d.projectile !== 'melee') continue;
@@ -478,6 +704,16 @@ export class AIController {
       if (d.projectile === 'missile' && !m.lockedTarget && dist > 60) continue;
       if (d.projectile === 'artillery' && dist < 35) continue;
       if (d.category === 'shotgun' && dist > d.range * 0.9) continue;
+      const tell = TELLS[d.category];
+      if (tell) {
+        // heavy weapons are announced: wind up (in turns with the other frames on this target), then release
+        if (this.charge || this.lungeT >= 0 || this.rushT >= 0 || this.state === 'evade') continue;
+        if (w.reloading || w.burstLeft > 0 || w.cooldown > tell.windup) continue;
+        if (d.magazine > 0 && w.ammo <= 0) { m.weapons.tryFire(w, ctx); continue; } // starts the reload
+        if (m.energy < d.energy || !this.takeToken(t, tokenKind(w))) continue;
+        this.beginCharge(w, i, tell);
+        continue;
+      }
       m.weapons.tryFire(w, ctx);
     }
   }

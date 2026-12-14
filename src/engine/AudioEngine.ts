@@ -4,7 +4,8 @@ import { Music } from './Music';
 export type SfxKind =
   | 'machinegun' | 'autocannon' | 'shotgun' | 'sniper' | 'energyRifle' | 'laser' | 'missile' | 'rocket' | 'artillery' | 'melee'
   | 'explosionSmall' | 'explosionLarge' | 'mechDeath' | 'impactMetal' | 'impactGround' | 'impactEnergy'
-  | 'step' | 'heavyStep' | 'jump' | 'dash' | 'land' | 'reload' | 'reloadDone' | 'overheat' | 'lock' | 'hitmarker' | 'empty' | 'ui';
+  | 'step' | 'heavyStep' | 'jump' | 'dash' | 'land' | 'reload' | 'reloadDone' | 'overheat' | 'lock' | 'hitmarker' | 'empty' | 'ui'
+  | 'hitHull' | 'hitKill' | 'armorBreak' | 'hullHit' | 'armorHit' | 'stagger' | 'boostIgnite' | 'teleCharge' | 'shellWarn';
 
 /**
  * Procedural sound effects synthesised with the Web Audio API.
@@ -194,6 +195,49 @@ export class AudioEngine {
         break;
       case 'hitmarker':
         this.tone(out, t, 0.04, 2600, 2400, 'triangle', 0.08);
+        break;
+      // your rounds getting through the armour: a lower, meatier tick with a crunch
+      case 'hitHull':
+        this.tone(out, t, 0.06, 1500, 1100, 'triangle', 0.1);
+        this.noiseBurst(out, t, 0.05, 2200, 'bandpass', 0.12, 2);
+        break;
+      // kill confirm: three rising pings
+      case 'hitKill':
+        this.tone(out, t, 0.07, 1300, 1300, 'triangle', 0.13);
+        this.tone(out, t + 0.07, 0.07, 1700, 1700, 'triangle', 0.13);
+        this.tone(out, t + 0.14, 0.16, 2300, 2200, 'triangle', 0.14);
+        break;
+      // armour plating giving way (on the target you broke, or your own frame)
+      case 'armorBreak':
+        this.noiseBurst(out, t, 0.35, 1800, 'bandpass', 0.45, 3, 400);
+        this.tone(out, t, 0.25, 420, 120, 'sawtooth', 0.12);
+        break;
+      // you take a hit on bare structure: a deep hull thump you feel more than hear
+      case 'hullHit':
+        this.tone(out, t, 0.22, 95, 40, 'sine', 0.75);
+        this.noiseBurst(out, t, 0.12, 600, 'lowpass', 0.4, 1);
+        break;
+      // you take a hit on armour: a ringing plate strike
+      case 'armorHit':
+        this.tone(out, t, 0.16, 520 + Math.random() * 80, 380, 'triangle', 0.16);
+        this.noiseBurst(out, t, 0.07, 2600, 'bandpass', 0.22, 1.5);
+        break;
+      case 'stagger':
+        this.tone(out, t, 0.3, 160, 55, 'sawtooth', 0.22);
+        this.noiseBurst(out, t, 0.25, 900, 'lowpass', 0.45, 1, 250);
+        break;
+      case 'boostIgnite':
+        this.noiseBurst(out, t, 0.32, 300, 'lowpass', 0.6, 0.8, 1400);
+        this.tone(out, t, 0.2, 70, 140, 'sine', 0.35);
+        break;
+      // an enemy charging a heavy shot: a rising whine
+      case 'teleCharge':
+        this.tone(out, t, 0.6, 600, 2400, 'sine', 0.12);
+        this.tone(out, t, 0.6, 603, 2410, 'sine', 0.08);
+        break;
+      // incoming shell: a falling whistle
+      case 'shellWarn':
+        this.tone(out, t, 0.9, 2200, 700, 'sine', 0.1);
         break;
       case 'empty':
         this.tone(out, t, 0.04, 300, 300, 'square', 0.1);

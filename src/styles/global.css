@@ -244,6 +244,21 @@ small { font-size: 0.75em; opacity: 0.7; }
 .hit-indicator { position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; border-radius: 50%;
   border-top: 6px solid rgba(255, 50, 30, 0.9); filter: drop-shadow(0 0 6px rgba(255, 40, 20, 0.8));
   -webkit-mask: conic-gradient(from -25deg, #000 50deg, transparent 0); mask: conic-gradient(from -25deg, #000 50deg, transparent 0); }
+/* part 4 feedback: hull vs armour vs kill, stagger/breach tags, torso aim marker */
+.dmg-number.hull { color: #ff8a4a; }
+.dmg-number.tag { font-family: inherit; font-size: 12px; letter-spacing: 0.16em; color: #ffd166; font-weight: 700; }
+.dmg-number.tag.breach { color: #9fd3ff; }
+.hitmarker.hull::before, .hitmarker.hull::after { background: #ff9a4a; }
+.hitmarker.kill { width: 38px; height: 38px; }
+.hitmarker.kill::before { left: 18px; height: 38px; width: 3px; background: #ff3a2a; }
+.hitmarker.kill::after { top: 18px; width: 38px; height: 3px; background: #ff3a2a; }
+.hitmarker.kill.show { animation: hitKill 0.45s ease-out; }
+@keyframes hitKill { from { opacity: 1; transform: translate(-50%, -50%) rotate(45deg) scale(1.6); } 40% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -50%) rotate(45deg) scale(1); } }
+.hit-indicator.hull { border-top-color: rgba(255, 120, 40, 0.95); border-top-width: 8px; }
+.torso-mark { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
+.torso-mark::before { content: ''; position: absolute; left: -6px; top: -6px; width: 9px; height: 9px; border: 1.5px solid rgba(140, 220, 255, 0.85); transform: rotate(45deg); box-shadow: 0 0 4px rgba(0, 0, 0, 0.6); }
+.torso-mark.clamped::before { border-color: rgba(255, 170, 60, 0.95); }
+.aim-clamped .crosshair { opacity: 0.45; }
 .damage-vignette { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 30, 10, 0.55)); }
 .damage-vignette.hit { animation: vign 0.45s ease-out; }
 .damage-vignette.critical { opacity: 0.6; animation: pulse 0.8s infinite alternate; }
