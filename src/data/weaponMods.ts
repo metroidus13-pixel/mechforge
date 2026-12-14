@@ -31,13 +31,13 @@ export const WEAPON_MODS: WeaponModDef[] = [
   {
     id: 'b_extended', slot: 'barrel', name: 'Extended Barrel', price: 1800,
     description: 'Longer barrel: +25% range and tighter grouping, slightly slower cycling.',
-    fits: cats('machinegun', 'autocannon', 'shotgun', 'sniper', 'energyRifle', 'laser', 'artillery'),
+    fits: cats('machinegun', 'assaultRifle', 'smg', 'autocannon', 'shotgun', 'sniper', 'energyRifle', 'laser', 'artillery'),
     range: 1.25, accuracy: 0.03, fireRate: 0.92, weight: 1,
   },
   {
     id: 'b_comp', slot: 'barrel', name: 'Recoil Compensator', price: 1500,
     description: 'Muzzle compensator: much tighter spread at a small range cost.',
-    fits: cats('machinegun', 'autocannon', 'shotgun', 'energyRifle'),
+    fits: cats('machinegun', 'assaultRifle', 'smg', 'autocannon', 'shotgun', 'energyRifle'),
     accuracy: 0.07, range: 0.95,
   },
   {
@@ -50,7 +50,7 @@ export const WEAPON_MODS: WeaponModDef[] = [
   {
     id: 'c_ap', slot: 'core', name: 'Armour-Piercing Rounds', price: 2600,
     description: 'Hardened penetrators: +15% damage, faster rounds, more heat.',
-    fits: cats('machinegun', 'autocannon', 'shotgun', 'sniper'),
+    fits: cats('machinegun', 'assaultRifle', 'smg', 'autocannon', 'shotgun', 'sniper'),
     damage: 1.15, projectileSpeed: 1.1, heat: 1.1,
   },
   {

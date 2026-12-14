@@ -12,6 +12,10 @@ import { armourPaint, mechMats } from './mechMaterials';
 import { abdomen, actuator, bellows, boltCircle, boltRow, cable, dome, gorget, hatch, jointHub, lens, V, vent } from './kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bladedRotor, blurAlpha, blurDisc, compressorStage, containmentRing, coreLitMetal, ductLip, fingerGuard, hub, impeller, spinner, statorRing, wallRing } from './turbine';
+import { Hand, handStyleFor } from './hand';
+import { solveArm, wristFor, type ArmAngles, type ArmChain } from './armIK';
+import { evalMove, moveSetFor, type GripPose, type Move, type MoveSet } from './meleeMoves';
+import { GUN_RAKE } from '../weapons/heldModels';
 
 /** The hull material set under the names the builders use (see mechMaterials for the actual finishes). */
 function mats() {
@@ -100,6 +104,26 @@ function unitZ(r: number) {
 }
 
 const _Z = new THREE.Vector3(0, 0, 1);
+const _XA = new THREE.Vector3(1, 0, 0);
+
+const _tq = new THREE.Quaternion();
+function copyPose(to: GripPose, from: GripPose): void {
+  to.p.copy(from.p);
+  to.q.copy(from.q);
+  to.tw = from.tw;
+  to.ln = from.ln;
+  to.dip = from.dip;
+}
+/** pose = from blended toward pose by k (0 = all from, 1 = pose). */
+function blendPose(pose: GripPose, from: GripPose, k: number): void {
+  pose.p.lerp(from.p, 1 - k);
+  _tq.copy(pose.q);
+  pose.q.copy(from.q).slerp(_tq, k);
+  pose.tw += (from.tw - pose.tw) * (1 - k);
+  pose.ln += (from.ln - pose.ln) * (1 - k);
+  pose.dip += (from.dip - pose.dip) * (1 - k);
+}
+
 class Piston {
   readonly group = new THREE.Group();
   private sleeve: THREE.Mesh;
@@ -131,28 +155,49 @@ class Piston {
 export const SWING_TIME = 0.55;
 export const SWING_HIT = 0.4;
 
-/** Additive ribbon swept by a blade between its base and tip, fading out over a few frames. */
+/**
+ * Additive ribbon swept by a blade, fading out over a few frames. It is brightest along the path of the tip and fades
+ * to nothing toward the hilt and toward its tail, so a cut reads as a crescent streak rather than a solid sheet. The
+ * frame-rate samples are smoothed with Catmull-Rom (SUB points per sample), so a fast cut stays round at 30 fps.
+ * Samples live in a ring buffer: nothing is allocated per frame.
+ */
 class BladeTrail {
-  static readonly N = 18;
+  static readonly N = 20;
+  static readonly SUB = 3;
+  static readonly LIFE = 0.16;
+  /** Rows across the ribbon (0 = trail root partway up the blade, 1 = tip) and their brightness. */
+  static readonly ROWS = [0, 0.62, 0.9, 1];
+  static readonly GAIN = [0, 0.16, 0.62, 1.05];
   readonly mesh: THREE.Mesh;
   private pos: Float32Array;
   private col: Float32Array;
   private base: THREE.Vector3[] = [];
   private tip: THREE.Vector3[] = [];
-  private age: number[] = [];
+  private age: Float32Array;
+  private head = 0;
+  private count = 0;
   private color: THREE.Color;
-  private tmpA = new THREE.Vector3();
-  private tmpB = new THREE.Vector3();
+  private inv = new THREE.Matrix4();
+  private _b = new THREE.Vector3();
+  private _t = new THREE.Vector3();
   constructor(color: string) {
-    const N = BladeTrail.N;
-    this.color = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.25);
-    this.pos = new Float32Array(N * 2 * 3);
-    this.col = new Float32Array(N * 2 * 3);
+    const { N, SUB, ROWS } = BladeTrail;
+    const R = ROWS.length, V = (N - 1) * SUB + 1;
+    this.color = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.3);
+    for (let i = 0; i < N; i++) { this.base.push(new THREE.Vector3()); this.tip.push(new THREE.Vector3()); }
+    this.age = new Float32Array(N);
+    this.pos = new Float32Array(V * R * 3);
+    this.col = new Float32Array(V * R * 3);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
     const idx: number[] = [];
-    for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    for (let i = 0; i < V - 1; i++) {
+      for (let r = 0; r < R - 1; r++) {
+        const a = i * R + r, c = a + R;
+        idx.push(a, a + 1, c, a + 1, c + 1, c);
+      }
+    }
     g.setIndex(idx);
     this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
     this.mesh.frustumCulled = false;
@@ -160,31 +205,62 @@ class BladeTrail {
     this.mesh.visible = false;
     this.mesh.castShadow = false;
   }
+  /** i-th newest sample's slot in the ring. */
+  private at(i: number): number {
+    const N = BladeTrail.N;
+    return (this.head - i + N) % N;
+  }
   update(dt: number, active: boolean, blade: THREE.Object3D, tip: THREE.Object3D, space: THREE.Object3D): void {
-    for (let i = 0; i < this.age.length; i++) this.age[i] += dt;
-    while (this.age.length && this.age[this.age.length - 1] > 0.16) { this.age.pop(); this.base.pop(); this.tip.pop(); }
+    const { N, SUB, LIFE, ROWS } = BladeTrail;
+    for (let i = 0; i < this.count; i++) this.age[this.at(i)] += dt;
+    while (this.count && this.age[this.at(this.count - 1)] > LIFE) this.count--;
     if (active) {
-      space.updateMatrixWorld(true);
-      const b = space.worldToLocal(blade.getWorldPosition(this.tmpA).clone());
-      const t = space.worldToLocal(tip.getWorldPosition(this.tmpB).clone());
-      b.lerp(t, 0.3); // the trail starts partway up the blade
-      this.base.unshift(b); this.tip.unshift(t); this.age.unshift(0);
-      if (this.age.length > BladeTrail.N) { this.age.pop(); this.base.pop(); this.tip.pop(); }
+      // world positions (these update the parent chain) into the space the ribbon is drawn in
+      blade.getWorldPosition(this._b);
+      tip.getWorldPosition(this._t);
+      this.inv.copy(space.matrixWorld).invert();
+      this.head = (this.head + 1) % N;
+      const h = this.head;
+      this.tip[h].copy(this._t).applyMatrix4(this.inv);
+      this.base[h].copy(this._b).applyMatrix4(this.inv).lerp(this.tip[h], 0.3); // the trail starts partway up the blade
+      this.age[h] = 0;
+      this.count = Math.min(N, this.count + 1);
     }
-    const n = this.age.length;
+    const n = this.count;
     this.mesh.visible = n >= 2;
     if (n < 2) return;
-    for (let i = 0; i < BladeTrail.N; i++) {
-      const k = Math.min(i, n - 1);
-      const f = Math.max(0, 1 - this.age[k] / 0.16) * (1 - k / BladeTrail.N);
-      const a = this.base[k], t = this.tip[k];
-      this.pos.set([a.x, a.y, a.z, t.x, t.y, t.z], i * 6);
-      const c = this.color;
-      this.col.set([c.r * f * 0.25, c.g * f * 0.25, c.b * f * 0.25, c.r * f * 1.6, c.g * f * 1.6, c.b * f * 1.6], i * 6);
-    }
+    let v = 0;
+    for (let j = 0; j < n - 1; j++) for (let s = 0; s < SUB; s++) this.emit(v++, j, s / SUB, n);
+    this.emit(v++, n - 1, 0, n);
     const g = this.mesh.geometry;
+    g.setDrawRange(0, (v - 1) * (ROWS.length - 1) * 6);
     g.attributes.position.needsUpdate = true;
     g.attributes.color.needsUpdate = true;
+  }
+  /** Writes ribbon column v: Catmull-Rom between samples j and j+1 (newest first) at u, ends clamped. */
+  private emit(v: number, j: number, u: number, n: number): void {
+    const { LIFE, ROWS, GAIN } = BladeTrail;
+    const i0 = this.at(Math.max(0, j - 1)), i1 = this.at(j), i2 = this.at(Math.min(n - 1, j + 1)), i3 = this.at(Math.min(n - 1, j + 2));
+    const u2 = u * u, u3 = u2 * u;
+    const w0 = -0.5 * u3 + u2 - 0.5 * u, w1 = 1.5 * u3 - 2.5 * u2 + 1, w2 = -1.5 * u3 + 2 * u2 + 0.5 * u, w3 = 0.5 * u3 - 0.5 * u2;
+    const B = this.base, T = this.tip;
+    const bx = B[i0].x * w0 + B[i1].x * w1 + B[i2].x * w2 + B[i3].x * w3;
+    const by = B[i0].y * w0 + B[i1].y * w1 + B[i2].y * w2 + B[i3].y * w3;
+    const bz = B[i0].z * w0 + B[i1].z * w1 + B[i2].z * w2 + B[i3].z * w3;
+    const tx = T[i0].x * w0 + T[i1].x * w1 + T[i2].x * w2 + T[i3].x * w3;
+    const ty = T[i0].y * w0 + T[i1].y * w1 + T[i2].y * w2 + T[i3].y * w3;
+    const tz = T[i0].z * w0 + T[i1].z * w1 + T[i2].z * w2 + T[i3].z * w3;
+    const age = this.age[i1] + (this.age[i2] - this.age[i1]) * u;
+    // fade with age (eased) and along the ribbon toward its tail
+    const life = Math.max(0, 1 - age / LIFE);
+    const tail = 1 - (j + u) / (n - 1);
+    const f = life * life * (0.35 + 0.65 * tail);
+    const R = ROWS.length, c = this.color, pos = this.pos, col = this.col;
+    for (let r = 0; r < R; r++) {
+      const k = ROWS[r], o = (v * R + r) * 3, g = GAIN[r] * f;
+      pos[o] = bx + (tx - bx) * k; pos[o + 1] = by + (ty - by) * k; pos[o + 2] = bz + (tz - bz) * k;
+      col[o] = c.r * g; col[o + 1] = c.g * g; col[o + 2] = c.b * g;
+    }
   }
   dispose(): void {
     this.mesh.geometry.dispose();
@@ -222,7 +298,32 @@ interface ArmRig {
   restUpper: number;
   piston: Piston;
   pistonB: THREE.Vector3;
+  /** The arm's hand and wrist; absent when its weapon is built into the forearm. */
+  hand: Hand | null;
+  wrist: THREE.Group | null;
+  chain: ArmChain;
+  jointBase: THREE.Vector3;
+  /**
+   * gun: aiming a held gun; blade: a hand-held blade (IK-driven moves); offhand: gripping the other arm's two-handed
+   * weapon; empty: nothing in the hand; built: a weapon built into the forearm (no hand).
+   */
+  mode: 'gun' | 'blade' | 'offhand' | 'empty' | 'built';
+  moves: MoveSet | null;
+  move: Move | null;
+  moveT: number;
+  moveDur: number;
+  /** Grip pose this frame (blade arms). */
+  pose: GripPose;
+  reloadT: number;
+  reloadDur: number;
+  pumpT: number;
+  trig: number;
+  /** A move started mid-motion eases in from the pose it interrupted over BLEND_IN seconds. */
+  from: GripPose;
+  blend: number;
 }
+
+const BLEND_IN = 0.09;
 
 export interface MechAnimInput {
   localVel: THREE.Vector3; // velocity in mech root space (z forward)
@@ -262,6 +363,8 @@ export class MechModel {
   private legs: LegRig[] = [];
   private torsoStyle = 'standard';
   private arms: Record<'L' | 'R', ArmRig>;
+  /** Two-handed weapon: which arm holds it and which grips below. */
+  private twoHand: { main: 'L' | 'R'; off: 'L' | 'R' } | null = null;
   private shoulderMounts: Record<'L' | 'R', THREE.Group | null> = { L: null, R: null };
   private flames: THREE.Mesh[] = [];
   /** Spinning machinery (engine fans, compressor stages, reactor rings): each with its axis, direction and speeds. */
@@ -371,10 +474,11 @@ export class MechModel {
     this.buildUtility(P.utility.style, TD, secondary, glow);
     [this.torso, this.head, this.pelvis].forEach((o, i) => o.children.slice(before[i]).forEach((c) => (c.userData.slot = 'utility')));
 
-    /* arms + shoulders */
+    /* arms + shoulders: an arm keeps its hand unless its weapon is built into the forearm */
+    const handOn = (slot: 'armL' | 'armR') => { const wd = W[slot]; return !wd || !!wd.held; };
     this.arms = {
-      L: this.buildArm(1, P.armL, TD, primary, secondary),
-      R: this.buildArm(-1, P.armR, TD, primary, secondary),
+      L: this.buildArm(1, P.armL, TD, primary, secondary, handOn('armL')),
+      R: this.buildArm(-1, P.armR, TD, primary, secondary, handOn('armR')),
     };
     this.buildShoulder(1, P.shoulderL, TD, primary, secondary);
     this.buildShoulder(-1, P.shoulderR, TD, primary, secondary);
@@ -383,15 +487,35 @@ export class MechModel {
     for (const slot of WEAPON_SLOTS) {
       const wd = W[slot];
       if (!wd) continue;
-      const wm = buildWeaponModel(wd, primary, loadout.tuning?.[slot]);
+      const armRig = slot === 'armL' ? this.arms.L : slot === 'armR' ? this.arms.R : null;
+      const hand = armRig?.hand ?? null;
+      const wm = buildWeaponModel(wd, primary, loadout.tuning?.[slot], hand && wd.held ? hand.height : undefined);
       this.weapons[slot] = wm;
       wm.group.userData.slot = `w:${slot}`;
-      if (slot === 'armL' || slot === 'armR') {
-        const arm = this.arms[slot === 'armL' ? 'L' : 'R'];
-        arm.mount.add(wm.group);
+      if (armRig) {
+        if (wm.hold && hand) {
+          // held: the fist closes round its grip or hilt
+          (wm.hold === 'reverse' ? hand.gripLow : hand.grip).add(wm.group);
+          if (wm.hold === 'gun') wm.group.rotation.x = -GUN_RAKE;
+          armRig.mode = wd.category === 'melee' ? 'blade' : 'gun';
+          armRig.moves = wd.category === 'melee' ? moveSetFor(wd.blade) : null;
+          if (armRig.mode === 'blade' && !armRig.moves) armRig.mode = 'built';
+          hand.setGrip(wm.hold === 'gun' ? 'gun' : 'fist', true);
+        } else armRig.mount.add(wm.group);
       } else {
         const mount = this.shoulderMounts[slot === 'shoulderL' ? 'L' : 'R'];
         mount?.add(wm.group);
+      }
+    }
+
+    // a two-handed weapon: the free arm grips it below the weapon hand
+    for (const [main, off] of [['L', 'R'], ['R', 'L']] as const) {
+      const md = W[main === 'L' ? 'armL' : 'armR'];
+      const offArm = this.arms[off];
+      if (md?.twoHanded && this.arms[main].mode === 'blade' && !W[off === 'L' ? 'armL' : 'armR'] && offArm.hand) {
+        offArm.mode = 'offhand';
+        offArm.hand.setGrip('fist', true);
+        this.twoHand = { main, off };
       }
     }
 
@@ -1954,7 +2078,7 @@ export class MechModel {
     }
   }
 
-  private buildArm(side: 1 | -1, part: PartDef, TD: { W: number; H: number; D: number }, primary: THREE.Material, secondary: THREE.Material): ArmRig {
+  private buildArm(side: 1 | -1, part: PartDef, TD: { W: number; H: number; D: number }, primary: THREE.Material, secondary: THREE.Material, withHand: boolean): ArmRig {
     const M = mats();
     const AD = ARM_DIMS[part.style] ?? ARM_DIMS.standard;
     const { U, F, t } = AD;
@@ -2019,7 +2143,7 @@ export class MechModel {
       elbow.add(mesh(plate(t * 1.12, t * 0.6, F * 0.8, 0.12, 0.1), primary, 0, t * 0.36, F * 0.4));
       for (let i = 0; i < 3; i++) elbow.add(mesh(torusZ(t * 0.68, 0.075), i === 1 ? glow : M.frame, 0, 0, F * (0.56 + i * 0.12), i !== 1));
       elbow.add(mesh(zcyl(t * 0.5, t * 0.58, F * 0.12, 18), M.darkMetal, 0, 0, F * 0.94));
-      elbow.add(mesh(zcyl(t * 0.32, t * 0.32, 0.03, 18), glow, 0, 0, F * 1.0 + 0.01, false));
+      if (!withHand) elbow.add(mesh(zcyl(t * 0.32, t * 0.32, 0.03, 18), glow, 0, 0, F * 1.0 + 0.01, false));
       const guard = mesh(plate(t * 0.9, t * 0.7, 0.16, 0.1, 0.2), primary, 0, 0.05, -t * 0.42);
       guard.rotation.x = Math.PI * 0.55;
       elbow.add(guard);
@@ -2030,17 +2154,6 @@ export class MechModel {
       vam.rotation.x = Math.PI / 2;
       elbow.add(vam);
       elbow.add(mesh(zcyl(t * 0.36, t * 0.36, F * 0.07, 14), M.frame, 0, 0, F * 0.84));
-      const hand = group(0, -t * 0.12, F * 0.92);
-      hand.add(mesh(rbox(t * 0.62, t * 0.5, t * 0.62, 0.05), M.darkMetal, 0, 0, 0));
-      for (let i = 0; i < 4; i++) {
-        const finger = mesh(rbox(t * 0.13, t * 0.13, t * 0.42, 0.03), M.frame, -t * 0.22 + i * t * 0.15, -t * 0.28, t * 0.18);
-        finger.rotation.x = 0.9;
-        hand.add(finger);
-      }
-      const thumb = mesh(rbox(t * 0.14, t * 0.14, t * 0.36, 0.03), M.frame, side * t * 0.34, -t * 0.05, t * 0.2);
-      thumb.rotation.y = -side * 0.6;
-      hand.add(thumb);
-      elbow.add(hand);
     } else if (prism) {
       elbow.add(mesh(triZ(t * 0.55, t * 0.45, F), secondary, 0, 0, F / 2 - 0.1));
       elbow.add(mesh(triZ(t * 0.66, t * 0.62, F * 0.16), primary, 0, 0, F * 0.15));
@@ -2056,7 +2169,7 @@ export class MechModel {
       for (let i = 0; i < 3; i++) elbow.add(mesh(zcyl(t * 0.52, t * 0.52, F * 0.14, 18), i === 2 ? primary : M.frame, 0, 0, F * (0.12 + i * 0.3)));
       const fin = mesh(plate(t * 0.12, t * 0.5, F * 0.7, 0.04, 0.3), primary, 0, t * 0.5, F * 0.42);
       elbow.add(fin);
-    } else this.buildStdForearm(elbow, part.style, side, F, t, primary, secondary);
+    } else this.buildStdForearm(elbow, part.style, side, F, t, primary, secondary, withHand);
     if (!std) {
       // the same engineered hardware as the plated arms: elbow guard, wrist actuator, weapon cradle and feed line
       const K = mechMats();
@@ -2067,12 +2180,30 @@ export class MechModel {
         elbow.add(guard);
       }
       if (!human) actuator(elbow, V(-side * t * (cw * 0.5 + 0.06), t * 0.12, F * 0.12), V(-side * t * (cw * 0.5 + 0.06), t * 0.06, F * 0.8), t * 0.075);
-      for (const s of [-1, 1] as const) elbow.add(mesh(rbox(0.07, t * 0.62, F * 0.3, 0.02), K.frame, s * t * (cw * 0.5 + 0.08), -t * 0.32, F * 0.7));
-      cable(elbow, `ffs${part.style}${t}${F}`, [V(0, -t * 0.34, F * 0.18), V(0, -t * 0.64, F * 0.42), V(0, -t * 0.4, F * 0.64)], t * 0.07);
+      if (!withHand) {
+        for (const s of [-1, 1] as const) elbow.add(mesh(rbox(0.07, t * 0.62, F * 0.3, 0.02), K.frame, s * t * (cw * 0.5 + 0.08), -t * 0.32, F * 0.7));
+        cable(elbow, `ffs${part.style}${t}${F}`, [V(0, -t * 0.34, F * 0.18), V(0, -t * 0.64, F * 0.42), V(0, -t * 0.4, F * 0.64)], t * 0.07);
+      }
       vent(elbow, -side * t * (cw * 0.5 + 0.02), 0, F * 0.42, F * 0.3, t * 0.4, 4, -side * Math.PI / 2);
     }
     const mount = group(0, -t * 0.2, F * 0.75, 'mount');
     elbow.add(mount);
+
+    // wrist and hand: a socket at the end of the forearm, the hand turning on a ball joint inside it
+    let wrist: THREE.Group | null = null;
+    let hand: Hand | null = null;
+    const wz = part.style === 'tube' ? F * 0.95 : part.style === 'prism' ? F * 0.93 : brk ? F * 1.0 : human ? F * 0.88 : F * 0.92;
+    const wy = human ? -t * 0.04 : 0;
+    if (withHand) {
+      wrist = group(0, wy, wz, 'wrist');
+      wrist.rotation.order = 'ZXY';
+      elbow.add(wrist);
+      hand = new Hand(handStyleFor(part.style), t, side, primary, secondary);
+      wrist.add(hand.root);
+      const K = mechMats();
+      elbow.add(mesh(zcyl(t * 0.25, t * 0.31, F * 0.09, 16), K.gunmetal, 0, wy, wz - F * 0.05));
+      elbow.add(mesh(torusZ(t * 0.27, t * 0.035), K.frame, 0, wy, wz - F * 0.01, false));
+    }
 
     // bicep/elbow piston (shoulder -> forearm)
     const piston = new Piston(new THREE.Vector3(-side * t * 0.1, -U * 0.25, -t * 0.4), t * 0.12);
@@ -2080,7 +2211,13 @@ export class MechModel {
     const pistonB = new THREE.Vector3(-side * t * 0.1, -t * 0.35, F * 0.25);
 
     this.debrisParts.push(joint);
-    return { side, joint, upper, elbow, mount, swing: 0, swingDir: 1, trail: null, restUpper, piston, pistonB };
+    return {
+      side, joint, upper, elbow, mount, swing: 0, swingDir: 1, trail: null, restUpper, piston, pistonB,
+      hand, wrist, chain: { U, rest: restUpper, wy, wz }, jointBase: joint.position.clone(), mode: withHand ? 'empty' : 'built',
+      moves: null, move: null, moveT: 0, moveDur: 1, pose: { p: new THREE.Vector3(), q: new THREE.Quaternion(), tw: 0, ln: 0, dip: 0 },
+      reloadT: 0, reloadDur: 1, pumpT: 0, trig: 0,
+      from: { p: new THREE.Vector3(), q: new THREE.Quaternion(), tw: 0, ln: 0, dip: 0 }, blend: 1,
+    };
   }
 
   /** Upper arm for the plated arm styles: an exposed frame beam under a layered bicep shell and outer plate. */
@@ -2111,7 +2248,7 @@ export class MechModel {
    * plates, an exposed wrist actuator on the inner side, and the weapon cradle: clamp jaws either side of
    * the hardpoint and a feed line running into the weapon.
    */
-  private buildStdForearm(elbow: THREE.Group, style: string, side: 1 | -1, F: number, t: number, primary: THREE.Material, secondary: THREE.Material): void {
+  private buildStdForearm(elbow: THREE.Group, style: string, side: 1 | -1, F: number, t: number, primary: THREE.Material, secondary: THREE.Material, withHand: boolean): void {
     const K = mechMats();
     const heavy = style === 'heavy', light = style === 'light';
     jointHub(elbow, 0, 0, 0, t * 0.42, t * 0.98, side);
@@ -2135,10 +2272,12 @@ export class MechModel {
     // wrist actuator along the inner side, wrist collar
     actuator(elbow, V(-side * t * cw * 0.56, t * 0.1, F * 0.1), V(-side * t * cw * 0.56, t * 0.06, F * 0.82), t * 0.08);
     elbow.add(mesh(rbox(t * (cw + 0.1), t * cw, 0.14, 0.04), K.gunmetal, 0, -0.02, F * 0.86));
-    // weapon cradle: clamp jaws and a feed line
-    for (const s of [-1, 1] as const) elbow.add(mesh(rbox(0.07, t * 0.62, F * 0.3, 0.02), K.frame, s * t * (cw * 0.5 + 0.06), -t * 0.32, F * 0.7));
-    cable(elbow, `ff${t}${F}`, [V(0, -t * 0.34, F * 0.18), V(0, -t * 0.62, F * 0.42), V(0, -t * 0.4, F * 0.64)], t * 0.07);
-    if (heavy) {
+    // weapon cradle: clamp jaws and a feed line (a hand-held weapon needs neither)
+    if (!withHand) {
+      for (const s of [-1, 1] as const) elbow.add(mesh(rbox(0.07, t * 0.62, F * 0.3, 0.02), K.frame, s * t * (cw * 0.5 + 0.06), -t * 0.32, F * 0.7));
+      cable(elbow, `ff${t}${F}`, [V(0, -t * 0.34, F * 0.18), V(0, -t * 0.62, F * 0.42), V(0, -t * 0.4, F * 0.64)], t * 0.07);
+    }
+    if (heavy && !withHand) {
       // knuckle guard over the wrist
       const kg = mesh(plate(t * 1.2, t * 0.7, 0.24, 0.12, 0.2), secondary, 0, t * 0.08, F * 0.98);
       kg.rotation.x = 0.2;
@@ -2267,6 +2406,47 @@ export class MechModel {
   addRecoil(slot: WeaponSlot, amount: number): void {
     this.recoil[slot] = Math.min(1.5, this.recoil[slot] + amount);
     this.spin[slot] = 1;
+    const arm = this.armOf(slot);
+    if (arm?.mode === 'gun') {
+      arm.trig = 1;
+      // a pump gun is racked after every shot
+      if (this.weapons[slot]?.pump && arm.pumpT === 0) arm.pumpT = 1e-4;
+    }
+  }
+
+  private armOf(slot: WeaponSlot): ArmRig | null {
+    return slot === 'armL' ? this.arms.L : slot === 'armR' ? this.arms.R : null;
+  }
+
+  /** The move set of a hand-held blade in this slot; null for guns and for blades built into the forearm. */
+  moveSet(slot: WeaponSlot): MoveSet | null {
+    const arm = this.armOf(slot);
+    return arm?.mode === 'blade' ? arm.moves : null;
+  }
+
+  /**
+   * Starts melee move `idx` (wrapping) of the hand-held blade in `slot`, `scale` times its nominal length. A move
+   * started during another eases in from the pose it interrupts. Returns the move, or null if the slot has none.
+   */
+  triggerMove(slot: WeaponSlot, idx: number, scale: number): Move | null {
+    const arm = this.armOf(slot);
+    if (!arm || arm.mode !== 'blade' || !arm.moves) return null;
+    const list = arm.moves.moves;
+    const m = list[((idx % list.length) + list.length) % list.length];
+    copyPose(arm.from, arm.pose);
+    arm.blend = 0;
+    arm.move = m;
+    arm.moveT = 0;
+    arm.moveDur = m.dur * scale;
+    return m;
+  }
+
+  /** Reload animation for a hand-held gun: lower it, swap the magazine (or feed shells), rack it, raise it. */
+  startReload(slot: WeaponSlot, duration: number): void {
+    const arm = this.armOf(slot);
+    if (!arm || arm.mode !== 'gun') return;
+    arm.reloadT = 1e-4;
+    arm.reloadDur = Math.max(0.4, duration);
   }
 
   /**
@@ -2420,10 +2600,26 @@ export class MechModel {
     }
 
     // melee body motion: the whole frame turns and leans into the swing
-    let swingTwist = 0, swingLean = 0;
+    let swingTwist = 0, swingLean = 0, swingDip = 0;
     const poses: Partial<Record<'L' | 'R', ReturnType<MechModel['swingPose']>>> = {};
     for (const key of ['L', 'R'] as const) {
       const arm = this.arms[key];
+      if (arm.mode === 'blade' && arm.moves) {
+        // hand-held blade: the grip follows the move's key poses, or holds the guard
+        if (arm.move) {
+          arm.moveT += dt / arm.moveDur;
+          if (arm.moveT >= 1) { arm.move = null; arm.moveT = 0; }
+        }
+        evalMove(arm.moves, arm.move, arm.moveT, arm.side, this.reachScale(arm), arm.pose);
+        if (arm.blend < 1) {
+          arm.blend = Math.min(1, arm.blend + dt / BLEND_IN);
+          blendPose(arm.pose, arm.from, arm.blend * arm.blend * (3 - 2 * arm.blend));
+        }
+        swingTwist -= arm.side * arm.pose.tw;
+        swingLean += arm.pose.ln;
+        swingDip = Math.max(swingDip, arm.pose.dip);
+        continue;
+      }
       if (arm.swing <= 0) continue;
       arm.swing += dt / SWING_TIME;
       if (arm.swing >= 1) { arm.swing = 0; continue; }
@@ -2432,6 +2628,7 @@ export class MechModel {
       swingTwist += pose.twist;
       swingLean += pose.lean;
     }
+    if (swingDip > 0) this.pelvis.position.y -= swingDip * (legLen / 4.3);
 
     // torso twist with slight lag/sway
     // recoil carries into the torso: heavy shots rock the frame back a little
@@ -2448,22 +2645,37 @@ export class MechModel {
     for (const key of ['L', 'R'] as const) {
       const arm = this.arms[key];
       const slot: WeaponSlot = key === 'L' ? 'armL' : 'armR';
-      const conv = Math.atan2(-arm.joint.position.x, Math.max(12, a.aimDistance));
-      let px = -pitch, py = conv;
-      const pose = poses[key];
-      if (pose) { px += pose.px; py += pose.py; }
-      const r = this.recoil[slot];
-      arm.joint.rotation.x = px - r * 0.12;
-      arm.joint.rotation.y = py;
-      arm.elbow.rotation.x = -arm.restUpper + (pose ? pose.elbow : 0);
-      arm.joint.position.z = 0.05 + (pose ? pose.reach : 0);
-      if (arm.trail) {
-        const wm = this.weapons[slot];
-        const active = !!pose && arm.swing > 0.22 && arm.swing < SWING_HIT + 0.22;
-        if (wm?.blade) arm.trail.update(dt, active, wm.blade, wm.muzzle, this.root);
-      }
       const wm = this.weapons[slot];
-      if (wm) wm.barrel.position.z = -r * 0.35;
+      const r = this.recoil[slot];
+      switch (arm.mode) {
+        case 'blade': this.poseBlade(arm, pitch); break;
+        case 'offhand': this.poseOffhand(arm, pitch); break;
+        case 'empty': this.poseEmpty(arm, pitch); break;
+        case 'gun': this.poseGun(arm, slot, pitch, a.aimDistance, dt); break;
+        default: {
+          // forearm-built weapon: the forearm aims it
+          const conv = Math.atan2(-arm.joint.position.x, Math.max(12, a.aimDistance));
+          let px = -pitch, py = conv;
+          const pose = poses[key];
+          if (pose) { px += pose.px; py += pose.py; }
+          arm.joint.rotation.x = px - r * 0.12;
+          arm.joint.rotation.y = py;
+          arm.elbow.rotation.x = -arm.restUpper + (pose ? pose.elbow : 0);
+          arm.joint.position.z = 0.05 + (pose ? pose.reach : 0);
+          if (wm) wm.barrel.position.z = -r * 0.35;
+        }
+      }
+      if (arm.trail && wm?.blade) {
+        const active = arm.mode === 'blade'
+          ? !!arm.move && arm.moveT > arm.move.trail[0] && arm.moveT < arm.move.trail[1]
+          : !!poses[key] && arm.swing > 0.22 && arm.swing < SWING_HIT + 0.22;
+        arm.trail.update(dt, active, wm.blade, wm.muzzle, this.root);
+      }
+      if (arm.hand) {
+        arm.trig = Math.max(0, arm.trig - dt * 6);
+        arm.hand.trigger = arm.trig;
+        arm.hand.update(dt);
+      }
       // elbow piston
       const e = arm.elbow;
       const b = this.tmpV.copy(arm.pistonB).applyEuler(e.rotation).add(e.position);
@@ -2518,6 +2730,110 @@ export class MechModel {
   }
 
   private tmpV = new THREE.Vector3();
+  private _ik: ArmAngles = { yaw: 0, pitch: 0, elbow: 0 };
+  private _gp = new THREE.Vector3();
+  private _gq = new THREE.Quaternion();
+  private _qp = new THREE.Quaternion();
+  private _wt = new THREE.Vector3();
+  private _org = new THREE.Vector3();
+
+  /** Move keys are authored for a standard arm (reach 2.73 m); two-handed keys use both arms' mean reach. */
+  private reachScale(arm: ArmRig): number {
+    const one = (r: ArmRig) => (r.chain.U + Math.hypot(r.chain.wy, r.chain.wz)) / 2.73;
+    return arm.moves?.twoHanded && this.twoHand ? (one(this.arms.L) + one(this.arms.R)) / 2 : one(arm);
+  }
+
+  /**
+   * IK: puts the arm's grip at p with orientation q (torso space; p relative to the shoulder joint, or to the chest
+   * centre for two-handed keys).
+   */
+  private reachGrip(arm: ArmRig, p: THREE.Vector3, q: THREE.Quaternion, chest: boolean): void {
+    const hand = arm.hand!;
+    // wrist target: the grip target minus the grip's offset inside the hand, turned with the hand
+    this._wt.copy(hand.grip.position).applyQuaternion(q).negate().add(p);
+    if (chest) this._wt.add(this._org.set(0, arm.jointBase.y, arm.jointBase.z)).sub(arm.joint.position);
+    else this._wt.add(arm.jointBase).sub(arm.joint.position);
+    solveArm(arm.chain, this._wt, this._ik);
+    arm.joint.rotation.set(this._ik.pitch, this._ik.yaw, 0);
+    arm.elbow.rotation.x = this._ik.elbow;
+    wristFor(arm.chain, this._ik, q, arm.wrist!.quaternion);
+  }
+
+  /** The grip pose tilted with the aim: the guard and the cuts follow the pilot's aim up and down a little. */
+  private tilted(arm: ArmRig, pitch: number): void {
+    this._qp.setFromAxisAngle(_XA, -pitch * 0.45);
+    this._gp.copy(arm.pose.p).applyQuaternion(this._qp);
+    this._gq.copy(this._qp).multiply(arm.pose.q);
+  }
+
+  private poseBlade(arm: ArmRig, pitch: number): void {
+    arm.joint.position.copy(arm.jointBase);
+    this.tilted(arm, pitch);
+    this.reachGrip(arm, this._gp, this._gq, !!arm.moves?.twoHanded);
+  }
+
+  /** Two-handed weapon: the free arm grips the hilt just below the weapon hand's fist. */
+  private poseOffhand(arm: ArmRig, pitch: number): void {
+    const main = this.arms[this.twoHand!.main];
+    arm.joint.position.copy(arm.jointBase);
+    this.tilted(main, pitch);
+    this._wt.set(0, -(main.hand!.height + 0.05), 0).applyQuaternion(this._gq);
+    this._gp.add(this._wt);
+    this.reachGrip(arm, this._gp, this._gq, true);
+  }
+
+  /** Nothing in the hand: the arm hangs relaxed and swings a little with the stride. */
+  private poseEmpty(arm: ArmRig, pitch: number): void {
+    const sw = Math.sin(this.gaitPhase * Math.PI * 2 + (arm.side > 0 ? 0 : Math.PI)) * 0.2 * this.walkBlend;
+    arm.joint.position.copy(arm.jointBase);
+    arm.joint.rotation.set(0.62 - pitch * 0.12 + sw, arm.side * 0.07, 0);
+    arm.elbow.rotation.x = -arm.restUpper + 0.38 - sw * 0.6;
+    arm.wrist!.rotation.set(0.28, 0, arm.side * 0.12);
+  }
+
+  /** Held gun: the forearm aims, the wrist bends to the grip's rake; recoil, trigger, pump and reload ride on top. */
+  private poseGun(arm: ArmRig, slot: WeaponSlot, pitch: number, aimDistance: number, dt: number): void {
+    const r = this.recoil[slot];
+    const wm = this.weapons[slot]!;
+    let tilt = 0, bolt = 0, pumpZ = 0;
+    if (arm.reloadT > 0) {
+      arm.reloadT += dt / arm.reloadDur;
+      if (arm.reloadT >= 1) arm.reloadT = 0;
+    }
+    const u = arm.reloadT;
+    if (u > 0) {
+      // lower the gun and roll it out to show the magazine well, swap the magazine, rack it, bring it back up
+      tilt = THREE.MathUtils.smoothstep(u, 0, 0.14) * (1 - THREE.MathUtils.smoothstep(u, 0.8, 1));
+      if (u > 0.7 && u < 0.84) bolt = -0.16 * Math.sin(((u - 0.7) / 0.14) * Math.PI);
+      if (wm.pump && u > 0.22 && u < 0.78) pumpZ = -0.2 * Math.abs(Math.sin(((u - 0.22) / 0.56) * Math.PI * 3));
+    }
+    const mag = wm.mag;
+    if (mag) {
+      const base = (mag.userData.base ??= { y: mag.position.y, rx: mag.rotation.x }) as { y: number; rx: number };
+      let dy = 0, drx = 0, vis = true;
+      if (u > 0.14 && u < 0.32) { const k = (u - 0.14) / 0.18; dy = -0.75 * k * k; drx = -0.6 * k; }
+      else if (u >= 0.32 && u < 0.46) vis = false;
+      else if (u >= 0.46 && u < 0.66) { const k = (u - 0.46) / 0.2; dy = -0.6 * (1 - k) ** 3; }
+      mag.position.y = base.y + dy;
+      mag.rotation.x = base.rx + drx;
+      mag.visible = vis;
+    }
+    if (wm.pump) {
+      if (arm.pumpT > 0) {
+        arm.pumpT += dt / 0.45;
+        if (arm.pumpT >= 1) arm.pumpT = 0;
+        else if (arm.pumpT > 0.25) pumpZ = -0.24 * Math.sin(((arm.pumpT - 0.25) / 0.75) * Math.PI);
+      }
+      wm.pump.position.z = pumpZ;
+    }
+    const conv = Math.atan2(-arm.joint.position.x, Math.max(12, aimDistance));
+    arm.joint.position.copy(arm.jointBase);
+    arm.joint.rotation.set(-pitch - r * 0.12 + tilt * 0.34, conv - arm.side * tilt * 0.12, 0);
+    arm.elbow.rotation.x = -arm.restUpper - tilt * 0.3;
+    // the wrist takes the kick: the muzzle climbs and settles
+    arm.wrist!.rotation.set(GUN_RAKE - r * 0.32 + tilt * 0.3, 0, -arm.side * tilt * 0.75);
+    wm.barrel.position.z = -Math.min(1, r) * 0.07 + bolt;
+  }
 
   /** Two-bone analytic IK in the leg's sagittal plane, plus hip roll for lateral offset. */
   private solveLeg(leg: LegRig, x: number, y: number, z: number, lift: number): void {
@@ -2547,7 +2863,10 @@ export class MechModel {
   }
 
   dispose(): void {
-    for (const k of ['L', 'R'] as const) this.arms[k].trail?.dispose();
+    for (const k of ['L', 'R'] as const) {
+      this.arms[k].trail?.dispose();
+      this.arms[k].hand?.dispose();
+    }
     for (const g of this.mergedGeos) g.dispose();
     this.contact?.dispose();
     this.nozzleGlow.dispose();

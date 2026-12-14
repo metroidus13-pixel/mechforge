@@ -10,6 +10,10 @@ import { DMG_BREACH, DMG_HULL, DMG_LETHAL, type CombatContext } from './CombatCo
 import { audio } from '../engine/AudioEngine';
 import { getPart } from '../data/parts';
 import { locoProfile, type LocoProfile } from '../data/locomotion';
+import { Hand, skinnedVariant } from '../mech/hand';
+import { armourPaint } from '../mech/mechMaterials';
+import { WEAPONS } from '../data/weapons';
+import { buildWeaponModel } from '../weapons/weaponModels';
 
 /** Per-frame intent for a mech, produced by the player controller or the AI. */
 export interface MechCommand {
@@ -622,12 +626,36 @@ export class Mech {
 
 const burnt = new THREE.MeshStandardMaterial({ color: '#1a1816', metalness: 0.6, roughness: 0.8 });
 burnt.userData.shared = true;
-/** A small hidden mesh in the wreck material, so its shader is compiled with the rest during loading. */
-export function wreckWarmMesh(): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), burnt);
-  m.visible = false;
-  m.position.set(0, -50, 0);
-  return m;
+/** Hands are skinned: they burn with their own copy of the material (one material on both kinds swaps programs). */
+const burntSkinned = skinnedVariant(burnt);
+
+/**
+ * Hidden objects whose shaders must be compiled during loading, not on first sight mid-fight: the wreck material
+ * (rigid and skinned), a hand in hull paint and a burnt one (the skinned variant of every hand material), and every
+ * hand-held weapon. `dispose` frees them once they have been drawn.
+ */
+export function warmUpObjects(): { root: THREE.Object3D; dispose: () => void } {
+  const root = new THREE.Group();
+  root.position.set(0, -50, 0);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), burnt);
+  root.add(box);
+  const primary = armourPaint('#7a7f86', 'armour'), secondary = armourPaint('#4a4d52', 'trim');
+  const hands = [new Hand('standard', 0.55, 1, primary, secondary), new Hand('standard', 0.55, 1, primary, secondary)];
+  darken(hands[1].root);
+  for (const h of hands) root.add(h.root);
+  for (const w of WEAPONS) if (w.held) root.add(buildWeaponModel(w, primary, undefined, hands[0].height).group);
+  root.traverse((o) => { o.visible = false; });
+  return {
+    root,
+    dispose: () => {
+      root.removeFromParent();
+      for (const h of hands) h.dispose();
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !m.geometry.userData.shared) m.geometry.dispose();
+      });
+    },
+  };
 }
 function darken(o: THREE.Object3D): void {
   o.traverse((c) => {
@@ -635,7 +663,7 @@ function darken(o: THREE.Object3D): void {
     if (m.isMesh) {
       const mat = m.material as THREE.MeshBasicMaterial;
       if (mat.blending === THREE.AdditiveBlending) m.visible = false;
-      else m.material = burnt;
+      else m.material = (m as THREE.SkinnedMesh).isSkinnedMesh ? burntSkinned : burnt;
     }
   });
 }

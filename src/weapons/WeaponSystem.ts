@@ -6,6 +6,7 @@ import { audio, type SfxKind } from '../engine/AudioEngine';
 import { getPart } from '../data/parts';
 import { fireGroup } from '../mech/stats';
 import { SWING_HIT, SWING_TIME } from '../mech/MechModel';
+import { moveSpeed, type Move } from '../mech/meleeMoves';
 
 /** Runtime state of one mounted weapon. */
 export class WeaponState {
@@ -17,6 +18,12 @@ export class WeaponState {
   burstTimer = 0;
   meleeTimer = -1;
   lastFire = -10;
+  /** Hand-held blades: the next move of the combo, the game time until which a new attack continues it, and the move in flight. */
+  combo = 0;
+  chainUntil = -1;
+  move: Move | null = null;
+  /** Called when a reload starts, with its length (the arm animates it). */
+  onReload?: (duration: number) => void;
   readonly mountAccuracy: number;
   readonly meleeBonus: number;
 
@@ -43,20 +50,27 @@ export class WeaponState {
     this.reloading = true;
     this.reloadTimer = this.reloadDuration;
     this.burstLeft = 0;
+    this.onReload?.(this.reloadDuration);
     return true;
   }
 }
 
 const SFX: Record<WeaponDef['category'], SfxKind> = {
   machinegun: 'machinegun', autocannon: 'autocannon', shotgun: 'shotgun', sniper: 'sniper', energyRifle: 'energyRifle',
-  laser: 'laser', missile: 'missile', rocket: 'rocket', artillery: 'artillery', melee: 'melee',
+  laser: 'laser', missile: 'missile', rocket: 'rocket', artillery: 'artillery', melee: 'melee', assaultRifle: 'assaultRifle', smg: 'smg',
 };
+/** Seconds from the start of each blade swing sound to the loudest moment of the swish: it is timed to the strike. */
+const SWISH_PEAK: Record<Move['sfx'], number> = { slashLight: 0.11, slashHeavy: 0.17, thrust: 0.07 };
 
 /** Pitch of each weapon's shot within its family: heavier guns lower, lighter or faster ones higher. */
 const SFX_RATE: Record<string, number> = {
   mg_sentry: 0.9, ac_hammer: 0.86, er_ion: 1.16, er_lantern: 0.88, ha_colossus: 0.9,
   ml_lance: 0.92, ml_ashbrand: 0.84, ml_herald: 1.08, ml_lamplighter: 1.12,
+  ml_katana: 1.1, ml_spear: 0.95, ml_dagger: 1.2, ml_longsword: 0.88,
 };
+
+/** Model recoil per shot (arm kick and muzzle climb), by weapon family. */
+const RECOIL: Partial<Record<WeaponDef['category'], number>> = { machinegun: 0.15, smg: 0.12, assaultRifle: 0.3, sniper: 1.2, artillery: 1.2 };
 
 const _dir = new THREE.Vector3();
 const _muz = new THREE.Vector3();
@@ -91,6 +105,7 @@ export function ballisticDirection(from: THREE.Vector3, target: THREE.Vector3, v
 }
 
 const _lead = new THREE.Vector3();
+const _hits: { o: Mech; d: number }[] = [];
 
 /** High mortar lob: direction at ~60 degrees (lower if out of reach) and the launch speed that lands on target. */
 export function mortarShot(from: THREE.Vector3, target: THREE.Vector3, vMax: number, g: number, out: THREE.Vector3): number {
@@ -121,7 +136,9 @@ export class WeaponSystem {
       if (!wid) continue;
       const def = mech.model.weaponDefs[slot];
       if (!def) continue;
-      this.states.push(new WeaponState(def, slot, l.parts[slot], mech.stats.reloadMul));
+      const st = new WeaponState(def, slot, l.parts[slot], mech.stats.reloadMul);
+      st.onReload = (d) => this.mech.model.startReload(slot, d);
+      this.states.push(st);
     }
   }
 
@@ -189,15 +206,33 @@ export class WeaponSystem {
     if (s.def.magazine > 0) s.ammo--;
 
     m.model.getMuzzleWorld(s.slot, _muz);
-    audio.play(SFX[s.def.category], _muz, s.def.category === 'machinegun' ? 0.6 : 1, SFX_RATE[s.def.id] ?? 1);
-
     if (s.def.projectile === 'melee') {
-      m.model.triggerSwing(s.slot);
       m.onShot?.(s.def);
-      s.meleeTimer = SWING_TIME * SWING_HIT;
-      m.push(m.torsoForward(new THREE.Vector3()), 3); // step into the swing
+      const set = m.model.moveSet(s.slot);
+      const mv = set ? m.model.triggerMove(s.slot, ctx.time <= s.chainUntil ? s.combo : 0, moveSpeed(s.def.fireRate, set)) : null;
+      if (set && mv) {
+        // hand-held blade: an attack soon after the last continues the combo, a pause starts it over
+        const len = mv.dur * moveSpeed(s.def.fireRate, set);
+        s.combo = (set.moves.indexOf(mv) + 1) % set.moves.length;
+        s.move = mv;
+        s.cooldown *= mv.cd;
+        s.chainUntil = ctx.time + Math.max(len, s.cooldown) + set.chain;
+        s.meleeTimer = len * mv.hit;
+        m.push(m.torsoForward(_tmp), mv.step ?? 3);
+        // the swish is timed so its loudest moment lands with the strike
+        audio.play(mv.sfx, _muz, 1, SFX_RATE[s.def.id] ?? 1, Math.max(0, len * mv.hit - SWISH_PEAK[mv.sfx]));
+        // a blade in each hand: they fight as a pair, the other hand striking half a beat later
+        const other = this.pairedBlade(s);
+        if (other) other.cooldown = Math.max(other.cooldown, s.cooldown * 0.5);
+      } else {
+        audio.play('melee', _muz, 1, SFX_RATE[s.def.id] ?? 1);
+        m.model.triggerSwing(s.slot);
+        s.meleeTimer = SWING_TIME * SWING_HIT;
+        m.push(m.torsoForward(_tmp), 3); // step into the swing
+      }
       return true;
     }
+    audio.play(SFX[s.def.category], _muz, s.def.category === 'machinegun' ? 0.6 : s.def.category === 'smg' ? 0.55 : 1, SFX_RATE[s.def.id] ?? 1);
     if (s.def.burst && s.def.burst > 1) {
       this.launch(s, ctx);
       s.burstLeft = s.def.burst - 1;
@@ -238,10 +273,10 @@ export class WeaponSystem {
     m.onShot?.(def);
     const moving = m.horizontalSpeed / Math.max(1, m.stats.speed);
     const baseSpread = (1 - def.accuracy) * 0.25 * m.stats.spreadMul * s.mountAccuracy * (1 + moving * 0.35) * (m.airborne ? 1.4 : 1);
-    m.model.addRecoil(s.slot, def.category === 'machinegun' ? 0.15 : def.category === 'sniper' || def.category === 'artillery' ? 1.2 : 0.6);
+    m.model.addRecoil(s.slot, RECOIL[def.category] ?? 0.6);
 
     const fx = ctx.effects;
-    const flashSize = def.category === 'machinegun' ? 0.9 : def.category === 'shotgun' || def.category === 'artillery' ? 2.2 : def.category === 'sniper' ? 2.0 : 1.4;
+    const flashSize = def.category === 'machinegun' || def.category === 'smg' ? 0.9 : def.category === 'assaultRifle' ? 1.1 : def.category === 'shotgun' || def.category === 'artillery' ? 2.2 : def.category === 'sniper' ? 2.0 : 1.4;
 
     switch (def.projectile) {
       case 'beam': {
@@ -350,36 +385,60 @@ export class WeaponSystem {
     }
   }
 
+  /** The blade in the other hand, when both hands hold one-handed blades (they fight as a pair). */
+  private pairedBlade(s: WeaponState): WeaponState | null {
+    if (s.slot !== 'armL' && s.slot !== 'armR') return null;
+    const model = this.mech.model;
+    const mine = model.moveSet(s.slot);
+    if (!mine || mine.twoHanded) return null;
+    const otherSlot: WeaponSlot = s.slot === 'armL' ? 'armR' : 'armL';
+    const theirs = model.moveSet(otherSlot);
+    return theirs && !theirs.twoHanded ? this.get(otherSlot) ?? null : null;
+  }
+
   private resolveMelee(s: WeaponState, ctx: CombatContext): void {
     const m = this.mech;
+    const mv = s.move;
+    s.move = null;
     if (!m.alive) return;
     const fwd = m.torsoForward(new THREE.Vector3());
-    let best: Mech | null = null;
-    let bestD = Infinity;
+    // the strike: the move's arc and reach (a cleaving move hits every enemy in its arc, others the nearest)
+    const cosArc = Math.cos(mv?.arc ?? s.def.arc ?? 1.0);
+    const range = s.def.range * (1 + (mv?.reach ?? 0));
+    const cleave = mv?.cleave ?? !!s.def.cleave;
+    const hits = _hits;
+    hits.length = 0;
     for (const o of ctx.mechs) {
       if (!o.alive || o.team === m.team) continue;
       const to = _tmp.subVectors(o.position, m.position);
       to.y = 0;
       const d = to.length() - o.model.radius - m.model.radius;
-      if (d > s.def.range) continue;
-      if (to.normalize().dot(fwd) < Math.cos(1.0)) continue;
-      if (d < bestD) { bestD = d; best = o; }
+      if (d > range) continue;
+      if (to.normalize().dot(fwd) < cosArc) continue;
+      hits.push({ o, d });
     }
-    m.model.getMuzzleWorld(s.slot, _muz);
-    if (best) {
-      const dmg = s.def.damage * s.meleeBonus;
+    if (!hits.length) return;
+    hits.sort((a, b) => a.d - b.d);
+    if (!cleave) hits.length = 1;
+    const dmg = s.def.damage * s.meleeBonus * (mv?.dmg ?? 1);
+    const held = !!mv;
+    for (let i = 0; i < hits.length; i++) {
+      const best = hits[i].o;
       const p = best.center.clone().lerp(m.center, 0.3);
       best.applyDamage(dmg, m, p, ctx);
-      best.push(_tmp.subVectors(best.position, m.position).setY(0).normalize(), 9 * (1 - best.stats.stability));
-      m.push(fwd, 6); // lunge
+      best.push(_tmp.subVectors(best.position, m.position).setY(0).normalize(), (held ? 7 + (mv.lunge ?? 6) * 0.25 : 9) * (1 - best.stats.stability));
       const back = _tmp.subVectors(m.center, best.center).normalize().clone();
-      ctx.effects.sparks(p, back, 45, s.def.color, 22);
-      ctx.effects.sparks(p, back, 20, '#ffffff', 14);
+      // a cleave throws fewer sparks per frame it cuts through, so a crowd doesn't drown the screen
+      const k = i === 0 ? 1 : 0.45;
+      ctx.effects.sparks(p, back, Math.round(45 * k), s.def.color, 22);
+      ctx.effects.sparks(p, back, Math.round(20 * k), '#ffffff', 14);
       ctx.effects.impact(p, back, 'energy', 2.6, s.def.color);
-      ctx.effects.muzzleFlash(p, back.clone().negate(), s.def.color, 3.2);
-      ctx.effects.addShake(m.isPlayer || best.isPlayer ? 0.5 : 0.1, p);
-      audio.play('impactMetal', p, 1.2);
-      audio.play('explosionSmall', p, 0.5);
+      if (i === 0) ctx.effects.muzzleFlash(p, back.clone().negate(), s.def.color, 3.2);
+      if (i < 3) audio.play(held ? 'bladeHit' : 'impactMetal', p, 1.2, held ? SFX_RATE[s.def.id] ?? 1 : 1);
+      if (i === 0) audio.play('explosionSmall', p, held ? 0.35 : 0.5);
     }
+    m.push(fwd, mv?.lunge ?? 6); // follow through into the target
+    const shake = mv ? mv.shake ?? 0.2 : 0.5;
+    ctx.effects.addShake(m.isPlayer ? Math.max(0.2, shake) : hits.some((h) => h.o.isPlayer) ? 0.5 : 0.1, hits[0].o.center);
   }
 }

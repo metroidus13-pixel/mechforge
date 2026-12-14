@@ -26,6 +26,7 @@ function masterChain(ctx: BaseAudioContext): AudioNode {
 
 export type SfxKind =
   | 'machinegun' | 'autocannon' | 'shotgun' | 'sniper' | 'energyRifle' | 'laser' | 'missile' | 'rocket' | 'artillery' | 'melee'
+  | 'assaultRifle' | 'smg' | 'slashLight' | 'slashHeavy' | 'thrust' | 'bladeHit'
   | 'explosionSmall' | 'explosionLarge' | 'mechDeath' | 'impactMetal' | 'impactGround' | 'impactEnergy'
   | 'step' | 'heavyStep' | 'jump' | 'dash' | 'land' | 'reload' | 'reloadDone' | 'overheat' | 'lock' | 'hitmarker' | 'empty' | 'ui'
   | 'hitHull' | 'hitKill' | 'armorBreak' | 'hullHit' | 'armorHit' | 'stagger' | 'boostIgnite' | 'teleCharge' | 'shellWarn';
@@ -93,8 +94,11 @@ export class AudioEngine {
     this.boostFilter.frequency.setTargetAtTime(400 + level * 1400, t, 0.1);
   }
 
-  /** `rate` shifts a sample's pitch and speed (a heavier or lighter weapon of the same family). */
-  play(kind: SfxKind, pos?: THREE.Vector3, vol = 1, rate = 1): void {
+  /**
+   * `rate` shifts a sample's pitch and speed (a heavier or lighter weapon of the same family); `delay` (s) schedules it
+   * a little ahead, e.g. a blade's swish timed to land with the strike.
+   */
+  play(kind: SfxKind, pos?: THREE.Vector3, vol = 1, rate = 1, delay = 0): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     // Throttle identical sounds so rapid-fire weapons don't stack into noise.
@@ -117,7 +121,7 @@ export class AudioEngine {
     const sample = this.bank.pick(kind);
     if (sample) {
       if (this.active.size >= MAX_VOICES && !this.steal(ctx, gain)) { this.voiceStats.dropped++; return; }
-      this.voice(ctx, this.master, sample, now, gain, pan, dist, rate, true);
+      this.voice(ctx, this.master, sample, now + delay, gain, pan, dist, rate, true);
       return;
     }
     const out = ctx.createGain();
@@ -125,7 +129,7 @@ export class AudioEngine {
     const panner = ctx.createStereoPanner();
     panner.pan.value = pan;
     out.connect(panner).connect(this.master);
-    this.synth(kind, out, now);
+    this.synth(kind, out, now + delay);
   }
 
   /**
@@ -263,6 +267,29 @@ export class AudioEngine {
       case 'artillery':
         this.noiseBurst(out, t, 0.9, 500, 'lowpass', 1.0, 0.6);
         this.tone(out, t, 0.7, 70, 25, 'sine', 1.2);
+        break;
+      case 'assaultRifle':
+        this.noiseBurst(out, t, 0.09, 1700, 'bandpass', 0.7, 1.1);
+        this.tone(out, t, 0.07, 150, 70, 'square', 0.3);
+        break;
+      case 'smg':
+        this.noiseBurst(out, t, 0.05, 2800, 'bandpass', 0.45, 1.3);
+        this.tone(out, t, 0.035, 220, 120, 'square', 0.18);
+        break;
+      case 'slashLight':
+        this.noiseBurst(out, t, 0.2, 1200, 'bandpass', 0.45, 1.4, 4200);
+        break;
+      case 'slashHeavy':
+        this.noiseBurst(out, t, 0.32, 500, 'bandpass', 0.6, 1.1, 2000);
+        this.tone(out, t, 0.3, 75, 50, 'sine', 0.3);
+        break;
+      case 'thrust':
+        this.noiseBurst(out, t, 0.14, 900, 'bandpass', 0.5, 1.3, 3000);
+        break;
+      case 'bladeHit':
+        this.tone(out, t, 0.25, 2300, 1900, 'triangle', 0.25);
+        this.noiseBurst(out, t, 0.18, 3000, 'bandpass', 0.5, 1.2, 1500);
+        this.tone(out, t, 0.2, 110, 45, 'sine', 0.7);
         break;
       case 'melee':
         this.noiseBurst(out, t, 0.25, 700, 'bandpass', 0.5, 1, 2400);

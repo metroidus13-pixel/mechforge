@@ -31,6 +31,7 @@ const GROUPS: { title: string; slots: SlotId[] }[] = [
   { title: 'SYSTEMS', slots: ['engine', 'power', 'armor', 'utility'] },
 ];
 const SIZE = ['', 'Light', 'Medium', 'Heavy'];
+const otherArm = (s: WeaponSlot): WeaponSlot | null => (s === 'armL' ? 'armR' : s === 'armR' ? 'armL' : null);
 
 export const PAINTS: { name: string; primary: string; secondary: string; glow: string }[] = [
   { name: 'Foundry Olive', primary: '#5d6a63', secondary: '#2a2f33', glow: '#ff8a2a' },
@@ -74,6 +75,7 @@ function weaponLines(w: WeaponDef): [string, string][] {
     ['Energy', `${w.energy}/shot`],
     ['Weight', `${w.weight} t`],
     ['Mount', `${w.mount === 'any' ? 'Arm/Shoulder' : w.mount === 'arm' ? 'Arm' : 'Shoulder'} · ${SIZE[w.size]}`],
+    ...(w.mount !== 'shoulder' ? [['Grip', w.twoHanded ? 'Two-handed (both arms)' : w.held ? 'Held in the hand' : 'Built into the forearm'] as [string, string]] : []),
     ...(w.splash ? [['Blast', `${w.splash} m`] as [string, string]] : []),
     ...(w.homing ? [['Guidance', 'Homing (lock)'] as [string, string]] : []),
   ];
@@ -119,7 +121,16 @@ function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
   const withWeapon = (slot: WeaponSlot, id: string | null): Loadout => {
     const tuning = { ...(loadout.tuning ?? {}) };
     delete tuning[slot]; // mods belong to the weapon that was mounted
-    return { ...loadout, weapons: { ...loadout.weapons, [slot]: id }, tuning };
+    const weapons = { ...loadout.weapons, [slot]: id };
+    // a two-handed weapon takes both arms: fitting one empties the other arm, and fitting anything to the other arm
+    // takes the two-hander off
+    const other = otherArm(slot);
+    const o = other && weapons[other];
+    if (other && o && id && (getWeapon(id).twoHanded || getWeapon(o).twoHanded)) {
+      weapons[other] = null;
+      delete tuning[other];
+    }
+    return { ...loadout, weapons, tuning };
   };
   const withTuning = (slot: WeaponSlot, t: WeaponTuning): Loadout => ({ ...loadout, tuning: { ...(loadout.tuning ?? {}), [slot]: t } });
 
@@ -217,10 +228,12 @@ function GarageInner({ profile, onChange, onExit, sandbox, backLabel }: Props) {
             {WEAPON_SLOTS.map((s) => {
               const wid = loadout.weapons[s];
               const bad = stats.issues.some((i) => wid && i.startsWith(getWeapon(wid).name));
+              const o = otherArm(s);
+              const both = !wid && o && loadout.weapons[o] && getWeapon(loadout.weapons[o]!).twoHanded ? getWeapon(loadout.weapons[o]!) : null;
               return (
                 <button key={s} className={`slot-btn weapon ${sel.kind === 'weapon' && sel.slot === s ? 'sel' : ''} ${bad ? 'bad' : ''}`} onClick={() => { click(); setSel({ kind: 'weapon', slot: s }); setWeaponTab(loadout.weapons[s] ? 'tune' : 'swap'); }}>
                   <span className="slot-name">{WSLOT_NAMES[s]} <em>{fireGroup(loadout, s) === 'primary' ? 'LMB' : 'RMB'}</em></span>
-                  <span className="slot-part">{wid ? `${getWeapon(wid).name} ${LEVEL_NAMES[profile.weaponLevels[wid] ?? 0]}` : '— empty —'}</span>
+                  <span className="slot-part">{wid ? `${getWeapon(wid).name} ${LEVEL_NAMES[profile.weaponLevels[wid] ?? 0]}` : both ? `— both hands: ${both.name} —` : '— empty —'}</span>
                 </button>
               );
             })}
@@ -493,6 +506,9 @@ function WeaponCatalog({ slot, loadout, profile, completed, filter, setFilter, o
   const mount = slot.startsWith('arm') ? 'arm' : 'shoulder';
   const hardpoint = getPart(loadout.parts[slot]).stats.hardpoint ?? 2;
   const current = loadout.weapons[slot];
+  const other = otherArm(slot);
+  const otherHardpoint = other ? getPart(loadout.parts[other]).stats.hardpoint ?? 2 : 0;
+  const otherWeapon = other && loadout.weapons[other] ? getWeapon(loadout.weapons[other]!) : null;
   const all = WEAPONS.filter((w) => weaponFitsMount(w, mount));
   const items = all.filter((w) => w.id === current || passes(filter, w.id, w.price, tierUnlocked(w.tier, completed) && !w.rare, profile));
   return (
@@ -507,14 +523,19 @@ function WeaponCatalog({ slot, loadout, profile, completed, filter, setFilter, o
         {items.map((w) => {
           const unlocked = tierUnlocked(w.tier, completed);
           const owned = profile.owned.includes(w.id);
-          const fits = w.size <= hardpoint;
+          const bothArms = !w.twoHanded || w.size <= otherHardpoint;
+          const fits = w.size <= hardpoint && bothArms;
           const can = fits && (owned || (!w.rare && unlocked && profile.credits >= w.price));
+          // what fitting it takes off the other arm
+          const displaces = w.id !== current && otherWeapon && (w.twoHanded || otherWeapon.twoHanded) ? otherWeapon : null;
           return (
             <button key={w.id} className={`cat-item ${w.id === current ? 'equipped' : ''} ${!can ? 'disabled' : ''}`} aria-disabled={!can || w.id === current}
               onMouseEnter={() => onHover(w.id)} onMouseLeave={() => onHover(undefined)} onClick={() => { if (!can || w.id === current) return; onPick(w); onHover(undefined); }}>
               <div className="cat-top"><b>{w.name}</b><Price id={w.id} price={w.price} profile={profile} unlocked={unlocked} req={tierRequirement(w.tier)} rare={w.rare} /></div>
               <div className="cat-maker">{w.maker} · Tier {w.tier} · {w.category.replace(/([A-Z])/g, ' $1')}{w.id === current ? ' · EQUIPPED' : ''}</div>
-              {!fits && <div className="cat-warn">Requires {SIZE[w.size]} hardpoint — fit a heavier {mount}.</div>}
+              {w.size > hardpoint && <div className="cat-warn">Requires {SIZE[w.size]} hardpoint — fit a heavier {mount}.</div>}
+              {w.size <= hardpoint && !bothArms && <div className="cat-warn">Two-handed: both arms need a {SIZE[w.size]} hardpoint.</div>}
+              {fits && displaces && <div className="cat-warn">{w.twoHanded ? `Takes both hands: fitting it removes the ${displaces.name} from your other arm.` : `The ${displaces.name} needs both hands: fitting this takes it off your other arm.`}</div>}
               <div className="cat-desc">{w.description}</div>
               <div className="cat-stats">{weaponLines(w).map(([k, v]) => <span key={k}><i>{k}</i>{v}</span>)}</div>
               {owned && w.price > 0 && <SellLine id={w.id} price={w.price} usedBy={usedBy} onSell={onSell} />}

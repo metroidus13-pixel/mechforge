@@ -120,6 +120,14 @@ export function computeMechStats(l: Loadout): MechStats {
     const hp = part.stats.hardpoint ?? 2;
     if (wd.size > hp) issues.push(`${wd.name} (size ${wd.size}) exceeds ${part.name} hardpoint (${hp})`);
   }
+  // a two-handed weapon takes both arms: the other arm holds nothing and must carry its size too
+  for (const [s, o] of [['armL', 'armR'], ['armR', 'armL']] as const) {
+    const wd = w[s];
+    if (!wd?.twoHanded) continue;
+    if (w[o]) issues.push(`${wd.name} is two-handed: empty the ${o === 'armL' ? 'left' : 'right'} arm`);
+    const hp = p[o].stats.hardpoint ?? 2;
+    if (wd.size > hp) issues.push(`${wd.name} (size ${wd.size}) is two-handed: ${p[o].name} hardpoint (${hp}) can't carry it`);
+  }
 
   const headAcc = p.head.stats.accuracy ?? 1;
   const spreadMul = headAcc * (utility === 'targeting' ? 1 - uv : 1);
