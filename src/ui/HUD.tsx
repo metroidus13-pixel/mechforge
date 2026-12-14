@@ -89,11 +89,16 @@ export function HUD({ s }: { s: HudState }) {
       </div>
 
       {s.boss && (
-        <div className={`hud-boss ${s.boss.shielded ? 'shielded' : ''}`}>
-          <div className="hb-name"><b>{s.boss.name}</b><span>{s.boss.title}</span>{s.boss.shielded && <em>SHIELDED</em>}</div>
+        <div className={`hud-boss ${s.boss.shielded ? 'shielded' : ''} ${s.boss.exposed ? 'exposed' : ''}`}>
+          <div className="hb-name">
+            <b>{s.boss.name}</b><span>{s.boss.title}</span>
+            {(s.boss.phases ?? 1) > 1 && <i className="hb-phase">PHASE {(s.boss.phase ?? 0) + 1}/{s.boss.phases}</i>}
+            {s.boss.shielded ? <em>SHIELDED</em> : s.boss.exposed ? <em className="hb-open">OPENING · HIT IT</em> : null}
+          </div>
           <div className="hb-track">
             <div className="hb-armor" style={{ width: `${(s.boss.armor / Math.max(1, s.boss.armorMax)) * 100}%` }} />
             <div className="hb-fill" style={{ width: `${(s.boss.structure / Math.max(1, s.boss.structureMax)) * 100}%` }} />
+            {s.boss.marks?.map((at) => <div key={at} className="hb-mark" style={{ left: `${at * 100}%` }} />)}
           </div>
         </div>
       )}

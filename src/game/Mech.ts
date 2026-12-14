@@ -129,6 +129,19 @@ export class Mech {
   telegraphWeapon = -1;
   /** The shot is aimed and can no longer be re-aimed (last moments of the wind-up). */
   telegraphCommit = false;
+  /** Ram wind-up progress (0 = none, 0..1; ≥0.7 the lane is locked); `ramYaw` is the lane direction. */
+  ramTele = 0;
+  ramYaw = 0;
+  /** Charging down the lane right now (the co-op guest checks the ram against its own pilot). */
+  ramRush = false;
+  /** Support frame: the ally its aegis beam is on (drawn by effects/RoleFx.ts). */
+  linkTo: Mech | null = null;
+  /** Boss recovery window: vents open, takes extra damage. */
+  exposed = false;
+  /** Stagger resistance on top of the legs' poise (juggernauts). */
+  poiseMult = 1;
+  /** Incoming damage multiplier from a support frame's aegis link (1 = none). */
+  aegisMult = 1;
   /** Fired when this frame staggers (HUD / AI reactions). */
   onStagger?: (m: Mech) => void;
   /** Fired for every round this frame sends out (camera recoil for the pilot). */
@@ -225,7 +238,7 @@ export class Mech {
       ctx.effects.sparks(point, new THREE.Vector3(0, 1, 0), 6, '#7fd0ff', 8);
       return;
     }
-    amount *= this.damageMult * this.takenMult;
+    amount *= this.damageMult * this.takenMult * this.aegisMult;
     if (attacker && !raw) amount *= attacker.outMult * attacker.stats.damageMul;
     if (this.stats.lastStand > 0 && this.structure < this.stats.structure * 0.35) amount *= 1 - this.stats.lastStand;
     // AI opponents hit a little softer (difficulty tuning); duel opponents are unaffected
@@ -284,7 +297,7 @@ export class Mech {
     this.model.hitReact(lx, lz, Math.min(1, (frac * 9) / this.loco.poise) * (big ? 0.35 : 1));
     if (!canStagger || big) return;
     this.poiseDmg += frac;
-    const threshold = 0.1 * this.loco.poise * (1 + s.stability);
+    const threshold = 0.1 * this.loco.poise * this.poiseMult * (1 + s.stability);
     if (this.poiseDmg > threshold && this.staggerCd <= 0) {
       this.staggerT = (0.32 + Math.min(0.3, (this.poiseDmg - threshold) * 2)) * (this.isPlayer ? 0.6 : 1);
       this.staggerCd = 2.4;

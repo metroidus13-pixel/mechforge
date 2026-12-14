@@ -80,7 +80,7 @@ export interface HudState {
   lockOn: boolean;
 }
 
-export interface HudBoss { name: string; title: string; structure: number; structureMax: number; armor: number; armorMax: number; shielded: boolean }
+export interface HudBoss { name: string; title: string; structure: number; structureMax: number; armor: number; armorMax: number; shielded: boolean; exposed?: boolean; phase?: number; phases?: number; marks?: number[] }
 
 export function initialHud(): HudState {
   return {
