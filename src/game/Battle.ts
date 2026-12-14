@@ -15,7 +15,7 @@ import { ARCHETYPES, type ArchetypeId, type BossAbility } from '../data/archetyp
 import type { MissionDef } from '../data/missions';
 import type { Loadout } from '../mech/types';
 import { fireGroup } from '../mech/stats';
-import { Mech, emptyCommand, wreckWarmMesh } from './Mech';
+import { Mech, emptyCommand, warmUpObjects } from './Mech';
 import type { PartyNet, Envelope, RosterEntry, NetEnemy } from '../net/PartyNet';
 import { MODES, onlineFrame, type ModeId } from '../net/modes';
 import { CameraRig } from './CameraRig';
@@ -83,6 +83,7 @@ interface FloatText { el: HTMLDivElement; pos: THREE.Vector3; t: number }
 /** View punch per round fired by the pilot's own weapons (rad/s into the camera's spring), by weapon category. */
 const RECOIL_KICK: Record<WeaponDef['category'], number> = {
   machinegun: 0.12, autocannon: 0.38, shotgun: 0.95, sniper: 1.45, energyRifle: 0.2, laser: 0.55, missile: 0.12, rocket: 0.1, artillery: 1.25, melee: 0,
+  assaultRifle: 0.2, smg: 0.07,
 };
 const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const _ov = new THREE.Vector3();
@@ -301,12 +302,11 @@ export class Battle {
     // every projectile look and the wreck material join in, and the start region's sky lighting is built now:
     // anything first drawn mid-fight would otherwise compile right then and freeze the game for a moment
     this.projectiles.warmup();
-    const wreck = wreckWarmMesh();
-    scene.add(wreck);
+    const warm = warmUpObjects();
+    scene.add(warm.root);
     this.renderer.updateSkyEnvironment((scene.fog as THREE.Fog | null)?.color ?? '#3a3530');
     await this.renderer.prewarm();
-    wreck.removeFromParent();
-    wreck.geometry.dispose();
+    warm.dispose();
     if (this.disposed) return;
     this.opts.onProgress?.(1, 'Drop link established');
     this.phase = 'intro';

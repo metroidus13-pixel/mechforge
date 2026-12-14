@@ -116,7 +116,12 @@ export type WeaponCategory =
   | 'missile'
   | 'rocket'
   | 'artillery'
-  | 'melee';
+  | 'melee'
+  | 'assaultRifle'
+  | 'smg';
+
+/** Shape and move set of a melee weapon. Hand-held blades swing with the hand; cleaver and lance are forearm-built. */
+export type BladeStyle = 'cleaver' | 'lance' | 'katana' | 'sword' | 'greatblade' | 'spear' | 'dagger' | 'longsword';
 
 export type ProjectileKind = 'bullet' | 'shell' | 'pellet' | 'slug' | 'bolt' | 'beam' | 'missile' | 'rocket' | 'artillery' | 'melee';
 
@@ -156,6 +161,18 @@ export interface WeaponDef {
   rare?: boolean;
   /** Lamplighter relic: found in an Expedition cache. */
   cache?: boolean;
+  /**
+   * Held in the arm's hand (a gun grip or a hilt). Weapons without it are built into the forearm and replace the hand.
+   */
+  held?: boolean;
+  /** Swung with both hands: takes both arm slots. Stored in one arm slot; the other arm stays empty and grips it too. */
+  twoHanded?: boolean;
+  /** Melee: blade shape and move set. */
+  blade?: BladeStyle;
+  /** Melee: half-angle of the strike arc (rad, default 1). */
+  arc?: number;
+  /** Melee: every enemy in the arc is hit, not only the nearest. */
+  cleave?: boolean;
 }
 
 export interface Loadout {

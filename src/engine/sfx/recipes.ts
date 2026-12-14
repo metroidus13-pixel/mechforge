@@ -24,6 +24,11 @@ export interface Recipe {
   punch?: number;
   /** Random playback-rate spread at runtime (±fraction). */
   jitter: number;
+  /**
+   * Level each variant by its loudest 30 ms instead of its sample peak. For noise-like sounds (swishes), whose sample
+   * peaks fall at random: peak-levelled, their variants would differ in loudness by 3 dB.
+   */
+  rms?: boolean;
   build(s: Synth): void;
 }
 
@@ -64,7 +69,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // shotgun: a wide, heavy blast with a long low tail, then the pump racking
   shotgun: {
-    variants: 4, dry: 0.75, tail: 2.0, wet: 0.75, peak: 0.92, punch: 4, jitter: 0.025,
+    variants: 4, dry: 0.75, tail: 2.0, wet: 0.75, peak: 0.855, punch: 4.0, jitter: 0.025,
     build(s) {
       s.crack(T, 1, s.v(1300), 0.009, 3.5);
       s.noiseBurst(T, s.v(0.19), 1, { color: 'pink', filter: 'lowpass', f0: s.v(3200), f1: 420, q: 0.6, attack: 0.001, drive: 3.5 });
@@ -81,7 +86,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // LR-90 Longbow: a supersonic crack, a deep cannon drop and a rail whine, with a long rolling echo
   sniper: {
-    variants: 4, dry: 1.0, tail: 3.0, wet: 1.2, peak: 0.92, punch: 6, jitter: 0.02,
+    variants: 4, dry: 1.0, tail: 3.0, wet: 1.2, peak: 0.707, punch: 6.0, jitter: 0.02,
     build(s) {
       // N-wave crack: a very short, very bright snap
       s.crack(T, 1, 3500, 0.0025, 5);
@@ -101,6 +106,34 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
     },
   },
 
+  // AR-22 Vanguard: a sharp rifle crack with a fuller body than the HMG, a solid low push and the bolt carrier cycling
+  assaultRifle: {
+    variants: 6, dry: 0.3, tail: 1.4, wet: 0.55, peak: 0.467, punch: 3.5, jitter: 0.03,
+    build(s) {
+      s.crack(T, 1, s.v(3000), 0.004, 3.5);
+      s.noiseBurst(T, s.v(0.03), 0.6, { filter: 'bandpass', f0: s.v(3400, 0.1), q: 0.9, attack: 0.0004, drive: 2.5 });
+      s.noiseBurst(T, s.v(0.06), 0.85, { filter: 'bandpass', f0: s.v(1300, 0.1), q: 1.0, attack: 0.0006, drive: 2.8 });
+      s.noiseBurst(T, s.v(0.1), 0.5, { color: 'pink', filter: 'lowpass', f0: 2800, f1: 500, q: 0.7, attack: 0.0008 });
+      s.thump(T, s.v(0.09), s.v(150), 55, 0.62, 3.5);
+      s.thump(T, s.v(0.04), s.v(330), 160, 0.35, 2.5);
+      const bolt = T + s.v(0.022, 0.15);
+      s.click(bolt, s.v(2600), 0.16, s.v(1900));
+      s.click(bolt + s.v(0.03, 0.2), s.v(3600), 0.1);
+    },
+  },
+
+  // MP-9 Wasp: a light, snappy pistol-calibre bark, high and short, with a fast-cycling action
+  smg: {
+    variants: 6, dry: 0.16, tail: 0.9, wet: 0.35, peak: 0.604, punch: 2.5, jitter: 0.045,
+    build(s) {
+      s.crack(T, 0.9, s.v(3600), 0.003, 3);
+      s.noiseBurst(T, s.v(0.018), 0.6, { filter: 'bandpass', f0: s.v(3800, 0.12), q: 1, attack: 0.0003, drive: 2.2 });
+      s.noiseBurst(T, s.v(0.035), 0.7, { filter: 'bandpass', f0: s.v(1900, 0.12), q: 1.2, attack: 0.0005, drive: 2.2 });
+      s.thump(T, s.v(0.04), s.v(230), 110, 0.35, 2.5);
+      s.click(T + s.v(0.012), s.v(4200), 0.1, s.v(5200));
+    },
+  },
+
   // energy rifles: a bright plasma snap that drops in pitch, a sizzle and a short sub kick
   energyRifle: {
     variants: 6, dry: 0.32, tail: 1.2, wet: 0.45, peak: 0.5, punch: 2, jitter: 0.04,
@@ -115,7 +148,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // Sunspear: a crackling, buzzing beam discharge with a heavy low hit and a hot tail
   laser: {
-    variants: 4, dry: 0.75, tail: 2.2, wet: 0.8, peak: 0.73, punch: 2, jitter: 0.03,
+    variants: 4, dry: 0.75, tail: 2.2, wet: 0.8, peak: 0.562, punch: 2.0, jitter: 0.03,
     build(s) {
       s.crack(T, 0.9, 2500, 0.005, 4);
       for (const det of [-14, 0, 11]) s.osc('sawtooth', T, s.v(0.42), s.v(190), 95, 0.17, { attack: 0.004, hold: 0.05, detune: det, drive: 2 });
@@ -143,7 +176,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // rockets: a harder, dirtier launch than the missiles, with a short roar
   rocket: {
-    variants: 5, dry: 0.6, tail: 1.6, wet: 0.55, peak: 0.41, punch: 2, jitter: 0.05,
+    variants: 5, dry: 0.6, tail: 1.6, wet: 0.55, peak: 0.384, punch: 2.0, jitter: 0.05,
     build(s) {
       s.crack(T, 0.6, 1600, 0.006, 3);
       s.noiseBurst(T, s.v(0.07), 0.8, { color: 'pink', filter: 'lowpass', f0: 2600, f1: 500, q: 0.8, attack: 0.0008, drive: 3 });
@@ -155,7 +188,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // HA-155 Quake: a huge muzzle blast with a pressure push, a rolling roar and a long canyon echo
   artillery: {
-    variants: 3, dry: 1.4, tail: 4.0, wet: 1.4, peak: 0.81, punch: 4, jitter: 0.02,
+    variants: 3, dry: 1.4, tail: 4.0, wet: 1.4, peak: 0.648, punch: 4.0, jitter: 0.02,
     build(s) {
       s.crack(T, 1, 1200, 0.012, 4);
       s.noiseBurst(T, s.v(0.5), 1, { color: 'pink', filter: 'lowpass', f0: s.v(2200), f1: 180, q: 0.7, attack: 0.0015, drive: 4 });
@@ -175,7 +208,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // blade swing: a weighted whoosh past the hull, with a ringing edge
   melee: {
-    variants: 5, dry: 0.6, tail: 1.2, wet: 0.3, peak: 0.64, jitter: 0.06,
+    variants: 5, dry: 0.6, tail: 1.2, wet: 0.3, peak: 0.54, jitter: 0.06,
     build(s) {
       const d = s.v(0.34, 0.1);
       s.noiseBurst(T, d * 0.55, 0.85, { color: 'pink', filter: 'bandpass', f0: s.v(500), f1: s.v(2600), sweep: d * 0.5, q: 1.2, attack: d * 0.45 });
@@ -185,11 +218,71 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
     },
   },
 
+  // Hand-held blades. Each swish peaks a fixed time into the sample (0.11 / 0.17 / 0.07 s, SWISH_PEAK in WeaponSystem):
+  // it is started early so that moment lands with the strike.
+
+  // a light blade's cut (katana, daggers): a fast swish that sweeps up as the edge passes and drops away behind it, a
+  // thin shimmer off the edge and the arm servo spinning up under it
+  slashLight: {
+    variants: 6, dry: 0.42, tail: 1.0, wet: 0.25, peak: 0.399, punch: 2.0, jitter: 0.06, rms: true,
+    build(s) {
+      const pk = 0.11;
+      s.noiseBurst(T, 0.03, 0.8, { color: 'pink', filter: 'bandpass', f0: s.v(700), f1: s.v(3800), sweep: pk, q: 1.4, attack: pk - T });
+      s.noiseBurst(T + pk - 0.015, s.v(0.13), 0.75, { color: 'pink', filter: 'bandpass', f0: s.v(3600), f1: s.v(900), sweep: 0.14, q: 1.2, attack: 0.012 });
+      // edge shimmer: soft partials, no strike (a struck ring's click would set the sample's peak at random)
+      const sh = s.v(3200, 0.05);
+      for (const [k, r] of [[1, 0.05], [1.34, 0.032], [1.87, 0.022]]) s.osc('sine', T + pk - 0.03, 0.2, sh * k, sh * k * 0.985, r, { attack: 0.025 });
+      s.osc('sawtooth', T, pk + 0.06, s.v(170), s.v(320), 0.035, { attack: pk * 0.8 });
+    },
+  },
+
+  // a heavy blade's cut (longsword, greatblade, swords): a deep, weighted whoosh with the air pushed ahead of it, the
+  // shoulder actuators straining and the long edge ringing faintly
+  slashHeavy: {
+    variants: 5, dry: 0.6, tail: 1.3, wet: 0.3, peak: 0.758, punch: 1.5, jitter: 0.05, rms: true,
+    build(s) {
+      const pk = 0.17;
+      s.noiseBurst(T, 0.05, 0.9, { color: 'pink', filter: 'bandpass', f0: s.v(260), f1: s.v(1500), sweep: pk, q: 1.1, attack: pk - T });
+      s.noiseBurst(T + pk - 0.02, s.v(0.22), 0.85, { color: 'pink', filter: 'bandpass', f0: s.v(1400), f1: s.v(320), sweep: 0.24, q: 1.0, attack: 0.02 });
+      s.osc('sine', T + pk * 0.4, s.v(0.18), s.v(75), 48, 0.35, { attack: pk * 0.6, drive: 2.5 });
+      s.ring(T + pk - 0.03, s.v(1850, 0.05), [1, 1.42, 2.13, 2.97], 0.35, 0.05);
+      s.osc('sawtooth', T, pk + 0.1, s.v(95), s.v(165), 0.04, { attack: pk * 0.7, fm: { ratio: 0.5, i0: 0.15, i1: 0.05 } });
+    },
+  },
+
+  // a thrust (spear, dagger stab): a short, sharp "fwip" as the point drives forward, the ram's hiss and its stop
+  thrust: {
+    variants: 5, dry: 0.32, tail: 0.9, wet: 0.22, peak: 0.611, jitter: 0.06, rms: true,
+    build(s) {
+      const pk = 0.07;
+      s.noiseBurst(T, 0.02, 0.85, { color: 'pink', filter: 'bandpass', f0: s.v(900), f1: s.v(3400), sweep: pk, q: 1.6, attack: pk - T });
+      s.noiseBurst(T + pk - 0.01, s.v(0.08), 0.6, { color: 'pink', filter: 'bandpass', f0: s.v(3000), f1: s.v(1100), sweep: 0.09, q: 1.3, attack: 0.008 });
+      s.noiseBurst(T, pk, 0.12, { filter: 'highpass', f0: 5000, attack: pk * 0.8 });
+      s.click(T + pk + s.v(0.012), s.v(1300), 0.2, s.v(700));
+      s.thump(T + pk, s.v(0.07), s.v(160), 70, 0.3, 2.5);
+    },
+  },
+
+  // a blade biting into armour: a bright strike, the edge shearing through plate, a heavy ringing clang, the edge
+  // singing and the knock through the frame
+  bladeHit: {
+    variants: 6, dry: 0.75, tail: 1.6, wet: 0.6, peak: 0.637, punch: 4.0, jitter: 0.05,
+    build(s) {
+      s.crack(T, 1, s.v(2200), 0.005, 3.5);
+      s.noiseBurst(T, s.v(0.14), 0.6, { filter: 'bandpass', f0: s.v(4200), f1: s.v(2400), q: 1.6, attack: 0.001, hold: 0.03, drive: 3 });
+      s.noiseBurst(T, s.v(0.06), 0.7, { filter: 'bandpass', f0: s.v(1500), q: 1.1, attack: 0.0006, drive: 2.5 });
+      s.ring(T, s.v(780, 0.12), [1, 2.18, 3.47, 5.11, 6.9], s.v(0.45, 0.2), 0.28);
+      s.ring(T + 0.004, s.v(3100, 0.06), [1, 1.31, 1.79], 0.5, 0.06);
+      s.thump(T, s.v(0.22), s.v(130), 42, 0.7, 4);
+      s.crackle(T + 0.01, 0.25, 7, 5200, 3, 0.12);
+    },
+  },
+
   /* ───────── impacts ───────── */
 
   // rounds striking armour: a hard tick, a clang with inharmonic partials, sometimes a ricochet whine
   impactMetal: {
-    variants: 8, dry: 0.45, tail: 1.0, wet: 0.3, peak: 0.45, punch: 2, jitter: 0.07,
+    variants: 8, dry: 0.45, tail: 1.0, wet: 0.3, peak: 0.387, punch: 2.0, jitter: 0.07,
     build(s) {
       s.crack(T, 0.8, 2500, 0.003, 3);
       s.ring(T, s.v(1350, 0.3), [1, 2.32, 4.25, 6.63], s.v(0.11, 0.3), 0.22);
@@ -200,7 +293,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // rounds striking the ground: a dull thud and crumbling grit
   impactGround: {
-    variants: 6, dry: 0.4, tail: 0.9, wet: 0.25, peak: 0.43, punch: 2, jitter: 0.08,
+    variants: 6, dry: 0.4, tail: 0.9, wet: 0.25, peak: 0.371, punch: 2.0, jitter: 0.08,
     build(s) {
       s.noiseBurst(T, s.v(0.06), 0.7, { color: 'pink', filter: 'lowpass', f0: s.v(1600), f1: 400, q: 0.8, attack: 0.0008, drive: 2 });
       s.thump(T, 0.07, s.v(110), 50, 0.3, 2);
@@ -210,7 +303,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // bolts splashing on a surface: a plasma pop and a sizzle that cools
   impactEnergy: {
-    variants: 6, dry: 0.45, tail: 1.0, wet: 0.3, peak: 0.37, punch: 1, jitter: 0.06,
+    variants: 6, dry: 0.45, tail: 1.0, wet: 0.3, peak: 0.341, punch: 1.0, jitter: 0.06,
     build(s) {
       s.crack(T, 0.55, 3500, 0.003, 2);
       s.osc('sine', T, s.v(0.09), s.v(700), s.v(1900), 0.25, { attack: 0.001, fm: { ratio: 2.4, i0: 1.6, i1: 0.1 } });
@@ -222,7 +315,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
   /* ───────── explosions ───────── */
 
   explosionSmall: {
-    variants: 4, dry: 1.3, tail: 2.6, wet: 1.0, peak: 0.87, punch: 3, jitter: 0.05,
+    variants: 4, dry: 1.3, tail: 2.6, wet: 1.0, peak: 0.661, punch: 3.0, jitter: 0.05,
     build(s) {
       s.crack(T, 1, 1100, 0.01, 4);
       s.noiseBurst(T, s.v(0.45), 1, { color: 'pink', filter: 'lowpass', f0: s.v(2600), f1: 220, q: 0.7, attack: 0.0015, drive: 4 });
@@ -234,7 +327,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
   },
 
   explosionLarge: {
-    variants: 3, dry: 2.4, tail: 4.0, wet: 1.3, peak: 0.97, punch: 3, jitter: 0.04,
+    variants: 3, dry: 2.4, tail: 4.0, wet: 1.3, peak: 0.773, punch: 3.0, jitter: 0.04,
     build(s) {
       s.crack(T, 1, 900, 0.014, 5);
       s.noiseBurst(T, s.v(0.85), 1, { color: 'pink', filter: 'lowpass', f0: s.v(2200), f1: 140, q: 0.7, attack: 0.002, drive: 5 });
@@ -249,7 +342,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // a frame coming apart: the blast, metal tearing and groaning, debris clanging down
   mechDeath: {
-    variants: 2, dry: 3.2, tail: 4.5, wet: 1.2, peak: 0.81, punch: 3, jitter: 0.03,
+    variants: 2, dry: 3.2, tail: 4.5, wet: 1.2, peak: 0.764, punch: 3.0, jitter: 0.03,
     build(s) {
       s.crack(T, 1, 900, 0.014, 5);
       s.noiseBurst(T, s.v(0.9), 1, { color: 'pink', filter: 'lowpass', f0: 2400, f1: 150, q: 0.7, attack: 0.002, drive: 5 });
@@ -268,7 +361,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // a light foot coming down: a soft thud, gravel, the ankle joint clanking and a short servo
   step: {
-    variants: 8, dry: 0.35, tail: 0.6, wet: 0.12, peak: 0.4, punch: 2, jitter: 0.06,
+    variants: 8, dry: 0.35, tail: 0.6, wet: 0.12, peak: 0.365, punch: 2.0, jitter: 0.06,
     build(s) {
       s.thump(T, s.v(0.12), s.v(85), 40, 0.55, 3);
       s.noiseBurst(T, s.v(0.07), 0.8, { color: 'pink', filter: 'lowpass', f0: s.v(900), f1: 250, q: 0.7, attack: 0.001, drive: 2 });
@@ -281,7 +374,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // a heavy frame's foot: a deep impact, the ground giving, the leg ringing and the hydraulics venting
   heavyStep: {
-    variants: 8, dry: 0.6, tail: 1.0, wet: 0.25, peak: 0.46, punch: 3, jitter: 0.05,
+    variants: 8, dry: 0.6, tail: 1.0, wet: 0.25, peak: 0.464, punch: 3.0, jitter: 0.05,
     build(s) {
       s.thump(T, s.v(0.22), s.v(62), 24, 0.75, 4);
       s.thump(T, s.v(0.06), s.v(180), 80, 0.55, 2);
@@ -294,7 +387,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // coming down from a jump: a slam, debris, the suspension hissing and a hydraulic thunk as it catches
   land: {
-    variants: 4, dry: 0.9, tail: 1.6, wet: 0.5, peak: 0.9, punch: 3, jitter: 0.05,
+    variants: 4, dry: 0.9, tail: 1.6, wet: 0.5, peak: 0.572, punch: 3.0, jitter: 0.05,
     build(s) {
       s.thump(T, s.v(0.35), s.v(70), 22, 0.8, 5);
       s.thump(T, 0.08, s.v(200), 80, 0.7, 3);
@@ -308,7 +401,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // jump jets: an ignition pop and a rising roar with flame crackle
   jump: {
-    variants: 4, dry: 0.8, tail: 1.4, wet: 0.4, peak: 0.31, punch: 1, jitter: 0.05,
+    variants: 4, dry: 0.8, tail: 1.4, wet: 0.4, peak: 0.242, punch: 1.0, jitter: 0.05,
     build(s) {
       s.noiseBurst(T, 0.04, 0.6, { filter: 'lowpass', f0: 2500, q: 0.7, attack: 0.0008, drive: 2.5 });
       s.thump(T, 0.12, s.v(110), 45, 0.5, 2.5);
@@ -320,7 +413,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // a sideways boost: a hard blast of the thrusters that falls away
   dash: {
-    variants: 4, dry: 0.6, tail: 1.2, wet: 0.35, peak: 0.45, punch: 1, jitter: 0.05,
+    variants: 4, dry: 0.6, tail: 1.2, wet: 0.35, peak: 0.323, punch: 1.0, jitter: 0.05,
     build(s) {
       s.noiseBurst(T, 0.03, 0.6, { filter: 'lowpass', f0: 3000, q: 0.7, attack: 0.0008, drive: 2 });
       s.noiseBurst(T, s.v(0.32), 0.8, { color: 'pink', filter: 'bandpass', f0: s.v(1800), f1: s.v(500), q: 0.9, attack: 0.01, hold: 0.05, drive: 2 });
@@ -331,7 +424,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // boost lighting up: a soft "fwoomp" spooling into the roar (the sustained roar itself is the live boost loop)
   boostIgnite: {
-    variants: 3, dry: 0.7, tail: 1.2, wet: 0.35, peak: 0.19, punch: 1, jitter: 0.05,
+    variants: 3, dry: 0.7, tail: 1.2, wet: 0.35, peak: 0.163, punch: 1.0, jitter: 0.05,
     build(s) {
       s.noiseBurst(T, 0.05, 0.5, { filter: 'lowpass', f0: 1800, q: 0.7, attack: 0.001, drive: 2.5 });
       s.osc('sine', T, 0.25, s.v(70), s.v(150), 0.4, { attack: 0.01, drive: 2 });
@@ -344,7 +437,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // a round getting through to bare structure: a crunch, a deep knock through the frame and a creak
   hullHit: {
-    variants: 5, dry: 0.6, tail: 1.0, wet: 0.2, peak: 0.7, punch: 3, jitter: 0.06,
+    variants: 5, dry: 0.6, tail: 1.0, wet: 0.2, peak: 0.722, punch: 3.0, jitter: 0.06,
     build(s) {
       s.crack(T, 0.6, 1500, 0.004, 3);
       s.thump(T, s.v(0.2), s.v(95), 35, 0.65, 4);
@@ -357,7 +450,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // a round glancing off your armour: a bright strike and a ringing plate
   armorHit: {
-    variants: 6, dry: 0.5, tail: 0.9, wet: 0.2, peak: 0.58, punch: 2, jitter: 0.06,
+    variants: 6, dry: 0.5, tail: 0.9, wet: 0.2, peak: 0.544, punch: 2.0, jitter: 0.06,
     build(s) {
       s.crack(T, 0.8, 2200, 0.003, 3);
       s.ring(T, s.v(520, 0.12), [1, 2.32, 4.25, 6.63], s.v(0.2), 0.3);
@@ -368,7 +461,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // plating giving way: a crack, tearing metal and fragments clattering off
   armorBreak: {
-    variants: 3, dry: 0.9, tail: 1.4, wet: 0.4, peak: 0.83, punch: 3, jitter: 0.05,
+    variants: 3, dry: 0.9, tail: 1.4, wet: 0.4, peak: 0.565, punch: 3.0, jitter: 0.05,
     build(s) {
       s.crack(T, 1, 1200, 0.008, 4);
       s.thump(T, 0.15, s.v(110), 45, 0.6, 3);
@@ -381,7 +474,7 @@ export const RECIPES: Partial<Record<string, Recipe>> = {
 
   // knocked off balance: the frame groaning under the load and the hydraulics venting
   stagger: {
-    variants: 3, dry: 0.7, tail: 1.2, wet: 0.3, peak: 0.74, punch: 2, jitter: 0.05,
+    variants: 3, dry: 0.7, tail: 1.2, wet: 0.3, peak: 0.454, punch: 2.0, jitter: 0.05,
     build(s) {
       s.thump(T, 0.25, s.v(120), 40, 0.5, 3);
       s.osc('sawtooth', T, s.v(0.35), s.v(160), 55, 0.25, { attack: 0.01, drive: 2.5, fm: { ratio: 0.5, i0: 0.3, i1: 0.05 } });

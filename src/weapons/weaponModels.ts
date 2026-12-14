@@ -3,6 +3,7 @@ import type { WeaponDef, WeaponTuning } from '../mech/types';
 import { cachedGeo, glowMaterial, mats } from '../engine/materials';
 import { group, mesh, plate, rbox, sphere, torusZ, xcyl, zcyl } from '../mech/geometry';
 import { mechMats } from '../mech/mechMaterials';
+import { buildHeldBlade, buildHeldGun } from './heldModels';
 
 export interface WeaponModel {
   group: THREE.Group;
@@ -10,13 +11,23 @@ export interface WeaponModel {
   barrel: THREE.Object3D; // part that kicks back on recoil / spins
   spinner?: THREE.Object3D; // rotary barrels
   blade?: THREE.Object3D;
+  /** Held in a hand: how the fist closes on it (index on the trigger, a fist round a hilt, or reversed). */
+  hold?: 'gun' | 'fist' | 'reverse';
+  /** Detachable magazine and pump forend (reload and pump animation). */
+  mag?: THREE.Object3D;
+  pump?: THREE.Object3D;
 }
 
 /**
  * Builds a detailed procedural model for a weapon. Models face +Z with the mount point at the origin.
- * `scale` lets heavier hardpoints carry slightly bulkier versions.
+ * Hand-held weapons (when the arm has a hand: `fistH` is its fist height) hang from the fist instead; see heldModels.
  */
-export function buildWeaponModel(w: WeaponDef, paint: THREE.Material, tuning?: WeaponTuning): WeaponModel {
+export function buildWeaponModel(w: WeaponDef, paint: THREE.Material, tuning?: WeaponTuning, fistH?: number): WeaponModel {
+  if (w.held && fistH !== undefined) {
+    const h = w.category === 'melee' ? buildHeldBlade(w, paint, fistH) : buildHeldGun(w, paint, fistH);
+    addModVisuals(w, h.group, h.barrel as THREE.Group, h.muzzle, tuning);
+    return { group: h.group, muzzle: h.muzzle, barrel: h.barrel, blade: h.blade, hold: h.grip, mag: h.mag, pump: h.pump };
+  }
   const M = mats();
   const glow = glowMaterial(w.color, 4);
   const g = group(0, 0, 0, `weapon:${w.id}`);
@@ -27,6 +38,8 @@ export function buildWeaponModel(w: WeaponDef, paint: THREE.Material, tuning?: W
   let blade: THREE.Object3D | undefined;
 
   switch (w.category) {
+    case 'assaultRifle':
+    case 'smg':
     case 'machinegun': {
       const s = w.mount === 'shoulder' ? 0.8 : 1;
       g.add(mesh(rbox(0.5 * s, 0.55 * s, 1.1 * s), M.gunmetal, 0, 0, 0.3 * s));

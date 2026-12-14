@@ -11,9 +11,10 @@ export interface SfxSample {
 
 /** Render batches, in order: what you hear first in a fight comes first. */
 const BATCHES = [
-  ['machinegun', 'autocannon', 'energyRifle', 'impactMetal', 'impactGround', 'impactEnergy', 'shotgun', 'rocket', 'missile', 'sniper', 'laser', 'reload', 'reloadDone', 'empty'],
-  ['artillery', 'explosionSmall', 'explosionLarge', 'melee', 'mechDeath', 'step', 'heavyStep', 'land', 'jump', 'dash', 'boostIgnite',
-    'hullHit', 'armorHit', 'armorBreak', 'stagger'],
+  ['machinegun', 'autocannon', 'energyRifle', 'assaultRifle', 'smg', 'impactMetal', 'impactGround', 'impactEnergy', 'shotgun', 'rocket', 'missile', 'sniper', 'laser',
+    'reload', 'reloadDone', 'empty'],
+  ['artillery', 'explosionSmall', 'explosionLarge', 'melee', 'slashLight', 'slashHeavy', 'thrust', 'bladeHit', 'mechDeath', 'step', 'heavyStep', 'land',
+    'jump', 'dash', 'boostIgnite', 'hullHit', 'armorHit', 'armorBreak', 'stagger'],
 ];
 /** Length of the generated echo. */
 const IR_SECONDS = 2.6;
@@ -201,6 +202,18 @@ function slice(src: AudioBuffer, at: number, seconds: number): AudioBuffer {
   return out;
 }
 
+/** Loudest 30 ms of a sound (RMS), times a typical crest factor of 3 so it lands near the sample peak it replaces. */
+function rmsPeakOf(d: Float32Array, sampleRate: number): number {
+  const w = Math.max(1, Math.round(sampleRate * 0.03)), hop = Math.max(1, Math.round(sampleRate * 0.005));
+  let best = 0;
+  for (let a = 0; a + w <= d.length; a += hop) {
+    let e = 0;
+    for (let i = a; i < a + w; i++) e += d[i] * d[i];
+    if (e > best) best = e;
+  }
+  return Math.sqrt(best / w) * 3;
+}
+
 function peakOf(d: Float32Array): number {
   let p = 0;
   for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > p) p = v; }
@@ -286,7 +299,7 @@ export class SfxBank {
       for (const j of jobs) {
         await breathe();
         const d = raw.get(j)!;
-        const peak = peakOf(d);
+        const peak = j.recipe.rms ? rmsPeakOf(d, sampleRate) : peakOf(d);
         if (peak > 1e-6) punch(d, (1 / peak) * Math.pow(10, (j.recipe.punch ?? 0) / 20));
         const buf = new AudioBuffer({ numberOfChannels: 1, length: d.length, sampleRate });
         buf.copyToChannel(d as Float32Array<ArrayBuffer>, 0);

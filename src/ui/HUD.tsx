@@ -3,7 +3,7 @@ import type { HudState, HudWeapon } from '../game/hudStore';
 
 const CAT_ICON: Record<string, string> = {
   machinegun: 'MG', autocannon: 'AC', shotgun: 'SG', sniper: 'RL', energyRifle: 'ER', laser: 'LZ',
-  missile: 'MS', rocket: 'RP', artillery: 'HA', melee: 'ML',
+  missile: 'MS', rocket: 'RP', artillery: 'HA', melee: 'ML', assaultRifle: 'AR', smg: 'MP',
 };
 
 function Bar({ value, max, cls, label, warn }: { value: number; max: number; cls: string; label: string; warn?: boolean }) {
